@@ -370,6 +370,8 @@ test('real outdoor GPS cleanup rechecks after native await and orders a newer st
       requestForegroundPermissionsAsync: async () => ({ status: 'granted' }), requestBackgroundPermissionsAsync: async () => ({ status: 'granted' }),
     },
     '../store/activeActivityStore': { useActiveActivityStore: { getState: () => state } },
+    '../store/settingsStore': { useSettingsStore: {} },
+    './voiceCoach': { waitForWorkoutVoicePlayback: async () => {} },
     './trackingTaskHydration': { waitForPersistedStoreHydration: async () => {} },
   }, '../../src/lib/activityGpsTracking');
   const stale = gps.stopActivityLocationTrackingWhen(() => allowed);
@@ -431,6 +433,8 @@ test('open workout never requests location permissions or resumes GPS', async ()
       getForegroundPermissionsAsync: forbidden, getBackgroundPermissionsAsync: forbidden,
       hasStartedLocationUpdatesAsync: forbidden, startLocationUpdatesAsync: forbidden },
     '../store/activeActivityStore': { useActiveActivityStore: { getState: () => ({ activityType: 'other', completionRequestedAt: null }) } },
+    '../store/settingsStore': { useSettingsStore: {} },
+    './voiceCoach': { waitForWorkoutVoicePlayback: async () => {} },
     './trackingTaskHydration': { waitForPersistedStoreHydration: async () => {} },
   }, '../../src/lib/activityGpsTracking');
   await gps.startActivityLocationTracking();

@@ -352,7 +352,9 @@ test('real GPS adapter checks ownership after native await and serializes a newe
       startLocationUpdatesAsync: async () => { events.push('start'); hasStarted = true; },
       requestForegroundPermissionsAsync: async () => ({ status: 'granted' }), requestBackgroundPermissionsAsync: async () => ({ status: 'granted' }),
     },
-    '../store/activeRunStore': { useActiveRunStore: {} }, './trackingTaskHydration': { waitForPersistedStoreHydration: async () => {} },
+    '../store/activeRunStore': { useActiveRunStore: {} }, '../store/settingsStore': { useSettingsStore: {} },
+    './voiceCoach': { waitForWorkoutVoicePlayback: async () => {} },
+    './trackingTaskHydration': { waitForPersistedStoreHydration: async () => {} },
   });
   const staleStop = gps.stopLocationTrackingWhen(() => guarded);
   await new Promise(resolve => setImmediate(resolve));
@@ -367,4 +369,27 @@ test('real GPS adapter checks ownership after native await and serializes a newe
   await oldStop; await newStart;
   assert.deepEqual(events, ['stop', 'start']);
   assert.equal(hasStarted, true);
+});
+
+test('background GPS waits for voice playback after applying the location batch', async () => {
+  let task!: (event: { data: { locations: unknown[] } }) => Promise<void>;
+  let releaseSpeech!: () => void;
+  const speaking = new Promise<void>(resolve => { releaseSpeech = resolve; });
+  const events: unknown[] = [];
+  loadWithMocks('../../src/lib/gpsTracking', {
+    'expo-task-manager': { defineTask: (_name: string, handler: typeof task) => { task = handler; } },
+    'expo-location': { Accuracy: { BestForNavigation: 1 }, ActivityType: { Fitness: 1 } },
+    '../store/activeRunStore': { useActiveRunStore: { getState: () => ({ isActive: true,
+      addLocationUpdate: (location: unknown) => { events.push(location); } }) } },
+    '../store/settingsStore': { useSettingsStore: { persist: { hasHydrated: () => false } } },
+    './trackingTaskHydration': { waitForPersistedStoreHydration: async () => { events.push('hydrate'); } },
+    './voiceCoach': { waitForWorkoutVoicePlayback: () => { events.push('voice'); return speaking; } },
+  });
+  const batch = task({ data: { locations: ['first point', 'second point'] } });
+  void batch.then(() => { events.push('complete'); });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['hydrate', 'hydrate', 'first point', 'second point', 'voice']);
+  releaseSpeech();
+  await batch;
+  assert.equal(events.at(-1), 'complete');
 });

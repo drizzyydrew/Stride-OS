@@ -205,6 +205,7 @@ test('retained completion disables presentation immediately and a stale Pause/Re
         pause: () => calls.push('pause'), resume: () => calls.push('resume') };
       const context = createContext({ active: { ...latest, completionRequestedAt: null },
         useActiveActivityStore: { getState: () => latest },
+        enqueueVoiceCue: (text: string) => { calls.push(text); },
         pauseStrideWatchWorkoutExplicit: () => { calls.push('native-pause'); return Promise.resolve(); },
         resumeStrideWatchWorkoutExplicit: () => { calls.push('native-resume'); return Promise.resolve(); },
       });
@@ -216,7 +217,7 @@ test('retained completion disables presentation immediately and a stale Pause/Re
       assert.equal(attributeValue(session, 'ending', context), false);
       latest.completionRequestedAt = null as any;
       attributeValue(session, 'onPauseResume', context)();
-      assert.deepEqual(calls, isPaused ? ['resume', 'native-resume'] : ['pause', 'native-pause']);
+      assert.deepEqual(calls, isPaused ? ['resume', 'Resuming workout.', 'native-resume'] : ['pause', 'Pausing workout.', 'native-pause']);
     }
   }
 });

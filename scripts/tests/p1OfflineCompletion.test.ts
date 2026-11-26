@@ -120,7 +120,7 @@ test('actual cold-navigation Stop uses persisted time and reports the durable fi
     selectedRoute: null, liveActivitySnapshot: { elapsedSeconds: 0 },
     endRunLiveActivity: async (value: any) => { nativeEnd = value; },
     endStrideWatchRun: async () => {}, setWatchStatus() {}, stopLocationTrackingWhen: async () => true,
-    speakCue() {}, finishRun: () => { finished = true; }, setElapsed() {}, setRouteSegmentIndex() {},
+    clearVoiceCueQueue() {}, imp: true, speakCue() {}, finishRun: () => { finished = true; }, setElapsed() {}, setRouteSegmentIndex() {},
     maxRouteProgressRef: { current: 0 }, segmentStartRef: { current: null }, onFinished: undefined,
     Alert: { alert: (...args: unknown[]) => { assert.notEqual(args[0], 'Run not yet saved'); } }, console,
   };
@@ -206,6 +206,8 @@ for (const handler of ['training-save', 'training-short-discard', 'tracking-save
           requestBackgroundPermissionsAsync: async () => ({ status: 'granted' }),
           startLocationUpdatesAsync: async () => { assert.fail('the newer run already owns active GPS'); } },
         '../store/activeRunStore': { useActiveRunStore: { getState: () => state } },
+        '../store/settingsStore': { useSettingsStore: {} },
+        './voiceCoach': { waitForWorkoutVoicePlayback: async () => {} },
         './trackingTaskHydration': { waitForPersistedStoreHydration: async () => {} },
       });
       let discard: (() => Promise<void>) | undefined;
@@ -224,7 +226,7 @@ for (const handler of ['training-save', 'training-short-discard', 'tracking-save
         currentWeek: 1, fatigueScore: 0, recoveryScore: 0, setFatigueScore() {}, setRecentEasyLoad() {},
         liveActivitySnapshot: {}, endRunLiveActivity: async () => {}, formatPace: () => '8:00',
         endStrideWatchRun: async () => {}, setWatchStatus() {}, stopLocationTrackingWhen: gps.stopLocationTrackingWhen,
-        speakCue() {}, enqueueVoiceCue() {}, finishRun: () => { clears += 1; }, cancelRun: () => { clears += 1; },
+        clearVoiceCueQueue() {}, imp: true, speakCue() {}, enqueueVoiceCue() {}, finishRun: () => { clears += 1; }, cancelRun: () => { clears += 1; },
         setElapsed() {}, setRouteSegmentIndex() {}, maxRouteProgressRef: { current: 0 },
         segmentStartRef: { current: null }, onFinished: undefined, router: { back: () => { navigations += 1; } },
         Alert: { alert: (title: string, _message: string, actions?: any[]) => {
@@ -294,7 +296,7 @@ for (const fail of [false, true]) {
         if (fail) throw new Error('disk locked');
       } }) }, currentWeek: 1, fatigueScore: 0, recoveryScore: 70,
       liveActivitySnapshot: {}, endRunLiveActivity: async () => { events.push('native'); },
-      endStrideWatchRun: async () => { events.push('watch'); }, setWatchStatus() {},
+      endStrideWatchRun: async () => { events.push('watch'); }, setWatchStatus() {}, clearVoiceCueQueue() {},
       finishRun: () => { events.push('finish'); }, setElapsed() {}, onFinished: undefined,
       Alert: { alert: (title: string) => { assert.equal(title, fail ? 'Run not yet saved' : 'Run discarded'); } }, console,
     };
@@ -336,7 +338,7 @@ test('actual confirmed indoor Save retains End-bounded telemetry without changin
       useWorkoutStore: { getState: () => ({ history: [] }) },
       currentWeek: 1, fatigueScore: 0, recoveryScore: 70, setFatigueScore() {}, setRecentEasyLoad() {},
       liveActivitySnapshot: {}, endRunLiveActivity: async () => { events.push('native'); },
-      endStrideWatchRun: async () => { events.push('watch'); }, setWatchStatus() {}, speakCue() {},
+      endStrideWatchRun: async () => { events.push('watch'); }, setWatchStatus() {}, clearVoiceCueQueue() {}, imp: true, speakCue() {},
       finishRun: () => { events.push('finish'); }, setElapsed() {}, onFinished: undefined,
       Alert: { alert: (title: string) => { assert.equal(title, 'Run saved'); } }, console,
     };

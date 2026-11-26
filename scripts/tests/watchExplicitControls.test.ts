@@ -75,10 +75,11 @@ test('actual outdoor manual controls pass the current recording ID for both acti
     const watch = (kind: string) => (id: string) => { calls.push([kind, id]); return Promise.resolve({}); };
     execute(`(${outdoorPause})();`, {
       active: { workoutInstanceId: 'outdoor-a' }, useActiveActivityStore: { getState: () => latest },
+      enqueueVoiceCue: (text: string) => { calls.push(text); },
       pauseStrideWatchWorkoutExplicit: watch('explicit-pause'), resumeStrideWatchWorkoutExplicit: watch('explicit-resume'),
     });
     const action = paused ? 'resume' : 'pause';
-    assert.deepEqual(calls, [`phone-${action}`, [`explicit-${action}`, 'outdoor-a']]);
+    assert.deepEqual(calls, [`phone-${action}`, paused ? 'Resuming workout.' : 'Pausing workout.', [`explicit-${action}`, 'outdoor-a']]);
   }
 });
 
