@@ -94,6 +94,7 @@ export type ActiveActivityStore = {
   navigationMode: 'off' | 'walking' | 'cycling';
   nextInstruction: string | null;
   lastRunWalkCueElapsedSeconds: number;
+  tickRunWalkCue: (elapsedSeconds: number) => void;
   completionRequestedAt: number | null;
   // Live workout instance identity — see src/utils/workoutInstance.ts.
   workoutInstanceId: string | null;
@@ -333,16 +334,6 @@ export const useActiveActivityStore = create<ActiveActivityStore>()(
           set({ aggregate: { ...state.aggregate, points: [...state.aggregate.points, point] } });
           return;
         }
-        let nextRunWalkCueElapsedSeconds = state.lastRunWalkCueElapsedSeconds;
-        if (state.intervalPromptsEnabled && state.runWalkIntervals.length > 0) {
-          const cue = evaluateRunWalkCue({
-            intervals: state.runWalkIntervals,
-            previousElapsedSeconds: state.lastRunWalkCueElapsedSeconds,
-            elapsedSeconds: activeSeconds,
-          });
-          nextRunWalkCueElapsedSeconds = activeSeconds;
-          if (cue) enqueueVoiceCue(cue.text, 'runWalk');
-        }
         set({
           aggregate: appendTrackingPoint(state.aggregate, {
             latitude: point.latitude,
@@ -351,8 +342,21 @@ export const useActiveActivityStore = create<ActiveActivityStore>()(
             altitudeMeters: point.altitudeMeters,
             accuracyMeters: point.accuracyMeters,
           }, state.activityType as ActivityType, activeSeconds),
-          lastRunWalkCueElapsedSeconds: nextRunWalkCueElapsedSeconds,
         });
+        get().tickRunWalkCue(activeSeconds);
+      },
+
+      tickRunWalkCue: elapsedSeconds => {
+        const state = get();
+        if (!state.isActive || state.isPaused || state.completionRequestedAt != null
+          || state.runWalkIntervals.length === 0 || elapsedSeconds <= state.lastRunWalkCueElapsedSeconds) return;
+        const cue = state.intervalPromptsEnabled ? evaluateRunWalkCue({
+          intervals: state.runWalkIntervals,
+          previousElapsedSeconds: state.lastRunWalkCueElapsedSeconds,
+          elapsedSeconds,
+        }) : null;
+        set({ lastRunWalkCueElapsedSeconds: elapsedSeconds });
+        if (cue) enqueueVoiceCue(cue.text, 'runWalk');
       },
 
       setNextInstruction: nextInstruction => set({ nextInstruction }),

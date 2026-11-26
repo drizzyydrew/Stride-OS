@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LAYOUT } from '../../../src/constants/layout';
 import { useSettingsStore, type VoiceCueMode, type VoiceCuePreferences } from '../../../src/store/settingsStore';
 import { useColors } from '../../../src/theme/useColors';
+import { voiceCueModeAllows } from '../../../src/utils/voiceCoaching';
 import { testVoiceCoaching } from '../../../src/lib/voiceCoach';
 
 const MODE_OPTIONS: { value: VoiceCueMode; label: string; example: string; detail: string }[] = [
@@ -45,7 +46,7 @@ const CUE_OPTIONS: { key: keyof VoiceCuePreferences; label: string; detail: stri
   { key: 'motivation', label: 'Motivation', detail: 'Occasional coach-style prompts in Coach mode.' },
   { key: 'technique', label: 'Technique', detail: 'Form cues such as posture, cadence, and relaxation.' },
   { key: 'fueling', label: 'Fueling', detail: 'Carbohydrate reminders from the run fueling plan.' },
-  { key: 'hydration', label: 'Hydration', detail: 'Fluid and sodium reminders from the hydration plan.' },
+  { key: 'hydration', label: 'Hydration', detail: 'Fluid reminders from the hydration plan.' },
   { key: 'navigation', label: 'Route guidance', detail: 'Route alerts and off-route prompts when route guidance is active.' },
 ];
 
@@ -110,7 +111,7 @@ export default function VoiceCoachingSettingsScreen() {
       <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
         <Text style={[styles.sectionLabel, { color: C.textDim }]}>DISTANCE UPDATES</Text>
         <Text style={[styles.caption, { color: C.textMuted }]}>
-          During every outdoor run, StrideOS can speak distance, split pace, average pace, and elapsed time.
+          Outdoor GPS runs can announce distance, split pace, average pace, and elapsed time at each split. Enable Pace and distance in Standard or Coach mode.
         </Text>
         <SegmentControl
           options={[{ label: distanceHalf, value: 'half' }, { label: distanceOne, value: 'one' }]}
@@ -128,11 +129,11 @@ export default function VoiceCoachingSettingsScreen() {
               <Text style={[styles.caption, { color: C.textMuted }]}>{option.detail}</Text>
             </View>
             <Switch
-              value={voiceCuePreferences[option.key]}
+              value={voiceCueModeAllows(voiceCueMode, option.key) && voiceCuePreferences[option.key]}
               onValueChange={enabled => setVoiceCuePreference(option.key, enabled)}
-              disabled={voiceCueMode === 'silent'}
+              disabled={!voiceCueModeAllows(voiceCueMode, option.key)}
               trackColor={{ false: C.border, true: C.primaryDim }}
-              thumbColor={voiceCuePreferences[option.key] && voiceCueMode !== 'silent' ? C.primary : C.textDim}
+              thumbColor={voiceCuePreferences[option.key] && voiceCueModeAllows(voiceCueMode, option.key) ? C.primary : C.textDim}
             />
           </View>
         ))}
@@ -143,7 +144,10 @@ export default function VoiceCoachingSettingsScreen() {
         activeOpacity={0.75}
         onPress={() => {
           const state = testVoiceCoaching();
-          setTestResult(state === 'unavailable' ? 'Voice is unavailable in this environment. Test on device before release.' : `Voice test ${state}.`);
+          setTestResult(state === 'unavailable' ? 'Voice preview is unavailable on this device.'
+            : state === 'queued' ? 'Listen for the preview.'
+            : voiceCueMode === 'silent' ? 'Choose another voice mode to hear a preview.'
+            : 'Enable a cue in this mode to hear a preview.');
         }}
       >
         <Ionicons name="volume-high-outline" size={18} color={C.primary} />

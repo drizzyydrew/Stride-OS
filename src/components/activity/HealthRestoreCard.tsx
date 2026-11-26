@@ -6,9 +6,8 @@ import { restoreHealthActivityHistory } from '../../lib/healthActivityRestore';
 import { useColors } from '../../theme/useColors';
 
 /**
- * Rebuilds the Activity log from Apple Health: every workout saved there by
- * StrideOS, the StrideOS watch app, Apple Workout, or other apps, including
- * GPS routes. Skips anything already in the log, so it is safe to run again.
+ * Adds supported missing Apple Health workouts and routes while preserving
+ * existing edits and excluding deleted StrideOS workouts.
  */
 export default function HealthRestoreCard({ compact = false }: { compact?: boolean }) {
   const C = useColors();
@@ -17,18 +16,21 @@ export default function HealthRestoreCard({ compact = false }: { compact?: boole
   const inFlight = useRef(false);
 
   async function restore() {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setProgress('Asking Apple Health…');
     try {
       const result = await restoreHealthActivityHistory((done, total, phase) => setProgress(`${phase === 'saving' ? 'Saving' : 'Reading'} workouts ${done} / ${total}…`));
-      const { restored, withRoutes } = result;
+      const { restored, withRoutes, deletedCount } = result;
+      const deletedSummary = deletedCount ? ' Previously deleted workouts stayed deleted.' : '';
       setProgress(null);
       Alert.alert(
         restored ? 'Activity log restored' : result.sampleCount ? 'Restore complete' : 'No readable workouts returned',
         restored
-          ? `Restored ${restored} workout${restored === 1 ? '' : 's'} from Apple Health${withRoutes ? `, ${withRoutes} with GPS routes` : ''}.`
+          ? `Restored ${restored} workout${restored === 1 ? '' : 's'} from Apple Health${withRoutes ? `, ${withRoutes} with GPS routes` : ''}.${deletedSummary}`
           : result.sampleCount
-            ? `${result.alreadyPresent} workout${result.alreadyPresent === 1 ? ' is' : 's are'} already saved. ${result.skippedCount + result.tooShort} unsupported, invalid, or under-one-minute workout${result.skippedCount + result.tooShort === 1 ? ' was' : 's were'} skipped.`
+            ? `${result.alreadyPresent} workout${result.alreadyPresent === 1 ? ' is' : 's are'} already saved. ${result.skippedCount + result.tooShort} unsupported, invalid, or under-one-minute workout${result.skippedCount + result.tooShort === 1 ? ' was' : 's were'} skipped.${deletedSummary}`
             : 'Apple Health returned no readable workouts. This does not mean your race is missing from Health. Enable StrideOS read access to Workouts and Workout Routes in Health > profile > Apps > StrideOS, then retry with your iPhone unlocked. Connected alone does not confirm read access.',
       );
     } catch (error) {
@@ -40,26 +42,16 @@ export default function HealthRestoreCard({ compact = false }: { compact?: boole
     }
   }
 
-  function confirmRestore() {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    Alert.alert('Restore from Apple Health?',
-      'Adds missing supported workouts saved in Apple Health, including workouts previously removed from Activity. Existing activity edits are kept. Nothing in Apple Health is changed.', [
-        { text: 'Cancel', style: 'cancel', onPress: () => { inFlight.current = false; } },
-        { text: 'Restore', onPress: () => { void restore(); } },
-      ], { cancelable: false });
-  }
-
   return (
     <View style={[styles.card, compact && styles.compact, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
       {!compact ? (
         <Text style={[styles.body, { color: C.textMuted }]}>
-          Missing history? Rebuild your Activity log from the workouts saved in Apple Health, including GPS routes.
+          Import missing workouts and GPS routes from Apple Health. StrideOS keeps your edits and leaves deleted workouts out of your history.
         </Text>
       ) : null}
       <TouchableOpacity
         style={[styles.button, { backgroundColor: C.primaryDim, opacity: busy ? 0.7 : 1 }]}
-        onPress={confirmRestore}
+        onPress={() => { void restore(); }}
         disabled={busy}
         accessibilityRole="button"
         accessibilityLabel="Restore activity history from Apple Health"

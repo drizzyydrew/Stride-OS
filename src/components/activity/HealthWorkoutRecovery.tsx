@@ -162,7 +162,7 @@ export default function HealthWorkoutRecovery({ targetActivityId, disabled, isCu
     Alert.alert(targetActivityId ? 'Use Health distance for this activity?' : 'Restore this Health workout?',
       `${displayLabel(candidate.activityType)} · ${new Date(candidate.startTime).toLocaleString()} · ${formatDuration(candidate.durationSeconds)}\n\n${targetActivityId
         ? 'Links this selected workout only if its StrideOS recording identity matches this activity. Adds distance evidence for splits; your existing totals, notes, route and training links stay unchanged. No new activity is created.'
-        : 'Restores only this selected workout, including a previously removed entry. Existing activity edits are kept. The unresolved old link is not reassigned.'}`, [
+        : 'Imports only this selected workout if it has not been deleted from StrideOS. Existing activity edits are kept. The unresolved old link is not reassigned.'}`, [
         { text: 'Cancel', style: 'cancel', onPress: () => { if (current()) busy.current = false; } },
         { text: targetActivityId ? 'Use Health Distance' : 'Restore', onPress: async () => {
           if (!current() || !recovery || restoring.current) return;

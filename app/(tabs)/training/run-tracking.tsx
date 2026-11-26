@@ -47,7 +47,7 @@ import { runCompletionKey } from '../../../src/utils/runCompletionIdentity';
 import { captureOwnerLease, ownerLeaseIsCurrent } from '../../../src/lib/localDataOwner';
 import { runScheduledSessionId } from '../../../src/utils/scheduledSessionIds';
 import { toYMD } from '../../../src/utils/calendarEngine';
-import { enqueueVoiceCue } from '../../../src/lib/voiceCue';
+import { clearVoiceCueQueue, enqueueVoiceCue } from '../../../src/lib/voiceCue';
 
 import { colors }  from '../../../src/theme/colors';
 import { spacing } from '../../../src/theme/spacing';
@@ -196,7 +196,7 @@ export default function RunTrackingScreen() {
       const workoutName = plannedWorkout?.title ?? 'run';
       enqueueVoiceCue(
         `${workoutName} started. ${plannedWorkout?.warmup?.instructions ?? 'Start easy.'}.`,
-        'motivation',
+        'interval',
       );
     }
 
@@ -366,7 +366,8 @@ export default function RunTrackingScreen() {
       if (!completionStillOwned()) return;
       await stopLocationTrackingWhen(completionStillOwned).catch(console.warn);
       if (!completionStillOwned()) return;
-      enqueueVoiceCue('Run complete. Great work.', 'motivation');
+      clearVoiceCueQueue();
+      enqueueVoiceCue('Run complete.', 'interval');
       finishRun();
 
       router.back();
@@ -520,7 +521,10 @@ export default function RunTrackingScreen() {
       <View style={[s.controls, { paddingBottom: insets.bottom + spacing.md }]}>
         <Pressable
           style={[s.ctrlBtn, s.ctrlBtnSecondary]}
-          onPress={() => { if (isPaused) resumeRun(); else pauseRun(); }}
+          onPress={() => {
+            if (isPaused) resumeRun(); else pauseRun();
+            enqueueVoiceCue(isPaused ? 'Resuming workout.' : 'Pausing workout.', 'interval');
+          }}
         >
           <Text style={s.ctrlBtnTxt}>{isPaused ? 'Resume' : 'Pause'}</Text>
         </Pressable>

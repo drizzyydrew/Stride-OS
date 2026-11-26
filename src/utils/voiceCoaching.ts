@@ -30,7 +30,11 @@ export function shouldSpeakVoiceCue(
   preferences: VoiceCuePreferences,
   category: VoiceCueCategory,
 ): boolean {
-  if (mode === 'silent' || !preferences[category]) return false;
+  return preferences[category] && voiceCueModeAllows(mode, category);
+}
+
+export function voiceCueModeAllows(mode: VoiceCueMode, category: VoiceCueCategory): boolean {
+  if (mode === 'silent') return false;
   if (mode === 'minimal') return MINIMAL_CATEGORIES.has(category);
   if (mode === 'standard') return STANDARD_CATEGORIES.has(category);
   return true;

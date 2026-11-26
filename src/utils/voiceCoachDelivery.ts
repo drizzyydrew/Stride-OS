@@ -20,6 +20,7 @@ export type VoiceCuePlanInput = {
   preferences: VoiceCuePreferences;
   now: number;
   lastCategoryPlayedAt?: Partial<Record<VoiceCueCategory, number>>;
+  lastCategoryText?: Partial<Record<VoiceCueCategory, string>>;
   platform?: string;
 };
 
@@ -64,7 +65,13 @@ export function planVoiceCueDelivery(input: VoiceCuePlanInput): VoiceCuePlan {
     return { state: 'suppressed', reason: 'settings_disabled', priority, cooldownSeconds };
   }
   const last = input.lastCategoryPlayedAt?.[input.category];
-  if (typeof last === 'number' && input.now - last < cooldownSeconds * 1000) {
+  // Each workout transition, split and route instruction has its own timing.
+  // Keep the repeat guard without suppressing a different instruction.
+  const previousText = input.lastCategoryText?.[input.category];
+  const distinctWorkoutCue = previousText !== undefined && previousText !== normalized
+    && (input.category === 'interval' || input.category === 'runWalk'
+      || input.category === 'navigation' || input.category === 'pace');
+  if (!distinctWorkoutCue && typeof last === 'number' && input.now - last < cooldownSeconds * 1000) {
     return { state: 'cooldown', reason: 'category_cooldown', priority, cooldownSeconds };
   }
   return { state: 'queued', priority, cooldownSeconds };

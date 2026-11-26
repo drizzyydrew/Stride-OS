@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import Module from 'node:module';
 import test from 'node:test';
+import type { WorkoutDeletion } from '../../src/utils/workoutDeletion';
 import { sameRecording } from '../../src/utils/runCompletionIdentity';
 import type { Activity, ActivityDraft } from '../../src/types/activity';
 import type { HealthKitWorkoutCandidate } from '../../src/utils/healthKitImport';
@@ -14,6 +15,7 @@ const candidate: HealthKitWorkoutCandidate = {
 };
 function harness(initial: Activity[] = []) {
   let activities = initial;
+  const deletedActivities: WorkoutDeletion[] = [];
   let current = true;
   let revision = 0;
   let hydrated = true;
@@ -29,7 +31,7 @@ function harness(initial: Activity[] = []) {
   let permissions = 0;
   const durable: string[] = [];
   const lease = { ownerUserId: 'athlete', generation: 1 };
-  const store = { getState: () => ({ activities, hydrationStatus,
+  const store = { getState: () => ({ activities, deletedActivities, hydrationStatus,
     addActivityAndPersist: async (input: ActivityDraft, owner: unknown, options: { onlyIfMissing: boolean; isCurrent: () => boolean }) => {
       queuedAction();
       assert.equal(owner, lease);
@@ -75,6 +77,11 @@ function harness(initial: Activity[] = []) {
     deny: () => { authorized = false; }, failRead: () => { queryFailure = true; }, failDisk: () => { diskFailure = true; },
     allowDisk: () => { diskFailure = false; }, empty: () => { candidates = []; },
     switchDuringRead: () => { queryAction = () => { current = false; }; },
+    omitDeletedCandidate: () => {
+      deletedActivities.push({ ownerUserId: 'athlete', activityId: 'deleted', deletedAt: 1760000000000,
+        keys: [`instance:${candidate.workoutInstanceId}`] });
+      candidates = [candidate, { ...candidate, uuid: 'kept', workoutInstanceId: 'adhoc:kept' }];
+    },
     deleteDuringRead: () => { queryAction = () => { revision += 1; }; },
     deleteDuringQueue: () => { queuedAction = () => { revision += 1; }; },
   };
@@ -82,7 +89,7 @@ function harness(initial: Activity[] = []) {
 
 test('explicit Health restore retains exact recording identity and is durable and idempotent', async () => {
   const h = harness();
-  assert.deepEqual(await h.restore(), { restored: 1, withRoutes: 1, alreadyPresent: 0, tooShort: 0, sampleCount: 1, skippedCount: 0 });
+  assert.deepEqual(await h.restore(), { restored: 1, withRoutes: 1, alreadyPresent: 0, tooShort: 0, deletedCount: 0, sampleCount: 1, skippedCount: 0 });
   assert.equal(h.activities[0]?.workoutInstanceId, candidate.workoutInstanceId);
   assert.equal(h.activities[0]?.metrics.averageHeartRateBpm, 150);
   assert.equal(h.activities[0]?.metrics.routeCoordinates?.length, 1);
@@ -140,4 +147,13 @@ test('finishing reads enters a distinct saving phase and never reports completio
   release(); await pending;
   assert.deepEqual(phases.at(-1), { done: 1, total: 1, phase: 'saving' });
   assert.equal(h.durable.length, 1);
+});
+
+test('bulk Apple Health restore skips a deleted workout and continues with the other workouts', async () => {
+  const h = harness();
+  h.omitDeletedCandidate();
+  const result = await h.restore();
+  assert.equal(result.restored, 1);
+  assert.equal(result.deletedCount, 1);
+  assert.deepEqual(h.activities.map(activity => activity.workoutInstanceId), ['adhoc:kept']);
 });

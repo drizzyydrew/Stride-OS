@@ -23,7 +23,7 @@ import {
 import { buildRouteGuidance } from '../../../src/lib/routing';
 import { formatTurnAnnouncement, guidanceAlertCue, guidanceDisplayText, INITIAL_GUIDANCE_ALERT_STATE, isSilentGuidanceInstruction, turnAnnouncementPhase, updateRouteGuidanceProgress, type GuidanceAlertState, type RouteGuidancePlan, type RouteGuidanceProgress } from '../../../src/lib/routeGuidance';
 import { enqueueVoiceCue } from '../../../src/lib/voiceCue';
-import { evaluateRunWalkCue, intervalAtElapsed } from '../../../src/utils/activityTracking';
+import { intervalAtElapsed } from '../../../src/utils/activityTracking';
 import { TRACKED_ACTIVITIES } from '../../../src/utils/outdoorSports';
 import { selectLiveTelemetry } from '../../../src/utils/outdoorTelemetry';
 import { completeOutdoorCommand } from '../../../src/lib/outdoorCompletion';
@@ -108,7 +108,6 @@ export default function StartOutdoorActivityScreen() {
       bodyMassKg: cyclingMass.bodyMassKg, bikeMassKg: 10, now: Date.now() }) : null;
   const shownPower = powerSample ?? modeledPower;
   const [guidance, setGuidance] = useState<RouteGuidancePlan | null>(null);
-  const previousElapsed = useRef(0);
   const guidanceAlert = useRef<GuidanceAlertState>(INITIAL_GUIDANCE_ALERT_STATE);
   const lastAnnouncedStep = useRef<string | null>(null);
   const previousGuidanceProgress = useRef<RouteGuidanceProgress | null>(null);
@@ -167,18 +166,11 @@ export default function StartOutdoorActivityScreen() {
   }, [active.isActive, active.isPaused, active.pausedDurationMs, active.startedAt]);
 
   useEffect(() => {
-    if (!active.isActive || !active.intervalPromptsEnabled || active.runWalkIntervals.length === 0) return;
-    const cue = evaluateRunWalkCue({
-      intervals: active.runWalkIntervals,
-      elapsedSeconds,
-      previousElapsedSeconds: previousElapsed.current,
-    });
-    previousElapsed.current = elapsedSeconds;
-    if (cue) enqueueVoiceCue(cue.text, 'runWalk');
-  }, [active.intervalPromptsEnabled, active.isActive, active.runWalkIntervals, elapsedSeconds]);
+    useActiveActivityStore.getState().tickRunWalkCue(elapsedSeconds);
+  }, [elapsedSeconds]);
 
   useEffect(() => {
-    if (!active.isActive || !active.navigationPromptsEnabled || !guidance || !active.aggregate.points.length) return;
+    if (!active.isActive || active.isPaused || !active.navigationPromptsEnabled || !guidance || !active.aggregate.points.length) return;
     const point = active.aggregate.points.at(-1)!;
     const progress = updateRouteGuidanceProgress({ point, plan: guidance, previous: previousGuidanceProgress.current });
     previousGuidanceProgress.current = progress;
@@ -200,7 +192,7 @@ export default function StartOutdoorActivityScreen() {
       lastAnnouncedStep.current = `${progress.nextStepIndex}:${turnAnnouncementPhase(progress.distanceToNextStepMeters)}`;
       enqueueVoiceCue(turnText, 'navigation');
     }
-  }, [active.aggregate.points.length, active.isActive, active.navigationPromptsEnabled, guidance]);
+  }, [active.aggregate.points.length, active.isActive, active.isPaused, active.navigationPromptsEnabled, guidance]);
 
   useEffect(() => {
     if (!active.isActive) return;
@@ -291,7 +283,6 @@ export default function StartOutdoorActivityScreen() {
       associatedTrainingBlockId: params.associatedTrainingBlockId,
       associatedGoalId: params.associatedGoalId,
     });
-    previousElapsed.current = 0;
     previousGuidanceProgress.current = null;
     lastAnnouncedStep.current = null;
     setElapsedSeconds(0);
@@ -333,8 +324,10 @@ export default function StartOutdoorActivityScreen() {
       elevationLossMeters: 0,
     }).catch(() => undefined);
     enqueueVoiceCue(
-      compatibleRunWalk ? 'Begin running.' : `${launchName} started.`,
-      compatibleRunWalk ? 'runWalk' : 'motivation',
+      compatibleRunWalk
+        ? intervals[0]?.kind === 'walk' ? 'Start walking.' : 'Begin running.'
+        : `${launchName} started.`,
+      compatibleRunWalk ? 'runWalk' : 'interval',
     );
   }
 
@@ -510,9 +503,11 @@ export default function StartOutdoorActivityScreen() {
           if (!latest.isActive || latest.completionRequestedAt != null || latest.workoutInstanceId !== active.workoutInstanceId) return;
           if (latest.isPaused) {
             latest.resume();
+            enqueueVoiceCue('Resuming workout.', 'interval');
             resumeStrideWatchWorkoutExplicit(latest.workoutInstanceId).catch(() => undefined);
           } else {
             latest.pause();
+            enqueueVoiceCue('Pausing workout.', 'interval');
             pauseStrideWatchWorkoutExplicit(latest.workoutInstanceId).catch(() => undefined);
           }
         }} onFinish={finish} />

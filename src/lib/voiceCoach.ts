@@ -1,15 +1,11 @@
 import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
-import { setAudioModeAsync } from 'expo-audio';
+import { setAudioModeAsync, setIsAudioActiveAsync } from 'expo-audio';
 
 import { useSettingsStore } from '../store/settingsStore';
 import { useVoiceLogStore } from '../store/voiceLogStore';
-import type { VoiceCueCategory } from '../utils/voiceCoaching';
-import {
-  planVoiceCueDelivery,
-  VOICE_CATEGORY_PRIORITY,
-  type VoiceDeliveryState,
-} from '../utils/voiceCoachDelivery';
+import { shouldSpeakVoiceCue, type VoiceCueCategory } from '../utils/voiceCoaching';
+import { planVoiceCueDelivery, type VoiceDeliveryState } from '../utils/voiceCoachDelivery';
 
 type QueueItem = {
   cueId: string;
@@ -17,148 +13,173 @@ type QueueItem = {
   category: VoiceCueCategory;
   priority: number;
   at: number;
+  preview: boolean;
 };
 
 const queue: QueueItem[] = [];
 const lastCategoryPlayedAt: Partial<Record<VoiceCueCategory, number>> = {};
-let speaking = false;
-let audioSessionReady = false;
-
-function makeCueId(category: VoiceCueCategory, now: number): string {
-  return `voice_${category}_${now}_${Math.random().toString(36).slice(2, 7)}`;
-}
+const lastCategoryText: Partial<Record<VoiceCueCategory, string>> = {};
+let active: QueueItem | undefined;
+let playback: Promise<void> | undefined;
+let cancelSpeech: (() => void) | undefined;
+let generation = 0;
 
 function record(item: QueueItem, state: VoiceDeliveryState, reason?: string): void {
   useVoiceLogStore.getState().record({
-    cueId: item.cueId,
-    category: item.category,
-    text: item.text,
-    state,
-    at: Date.now(),
-    reason,
+    cueId: item.cueId, category: item.category, text: item.text, state, at: Date.now(), reason,
   });
 }
 
-async function ensureAudioSession(): Promise<void> {
-  if (audioSessionReady) return;
-  // duckOthers lowers music while a cue plays; shouldPlayInBackground:true lets
-  // cues speak while the screen is locked / app is backgrounded during a run
-  // (requires the `audio` UIBackgroundMode in app.json). This ducked mode must
-  // be released once the queue empties — see releaseAudioSession — otherwise
-  // the session stays active with duckOthers and music never returns to full
-  // volume for the rest of the run.
-  await setAudioModeAsync({
-    playsInSilentMode: true,
-    interruptionMode: 'duckOthers',
-    allowsRecording: false,
-    shouldPlayInBackground: true,
-    shouldRouteThroughEarpiece: false,
-  });
-  audioSessionReady = true;
-}
-
-async function releaseAudioSession(): Promise<void> {
-  if (!audioSessionReady) return;
-  audioSessionReady = false;
-  // Switch to a non-ducking, mixable mode so other apps' audio (the user's
-  // music/podcast) returns to full volume after the last cue finishes. The
-  // next cue calls ensureAudioSession() again and re-ducks.
-  await setAudioModeAsync({
-    playsInSilentMode: true,
-    interruptionMode: 'mixWithOthers',
-    allowsRecording: false,
-    shouldPlayInBackground: true,
-    shouldRouteThroughEarpiece: false,
-  }).catch(() => undefined);
-}
-
-function drain(): void {
-  if (speaking) return;
-  if (queue.length === 0) {
-    // Nothing left to say — let ducked music recover.
-    void releaseAudioSession();
-    return;
-  }
-  queue.sort((a, b) => b.priority - a.priority || a.at - b.at);
-  const item = queue.shift();
-  if (!item) return;
-  speaking = true;
-  void ensureAudioSession()
-    .then(() => {
+async function speak(item: QueueItem): Promise<string | undefined> {
+  return new Promise(resolve => {
+    let started = false;
+    function finish(reason?: string) {
+      if (cancelSpeech !== cancel) return;
+      cancelSpeech = undefined;
+      clearTimeout(timeout);
+      resolve(reason);
+    }
+    function cancel(reason = 'stopped') {
+      if (cancelSpeech !== cancel) return;
+      cancelSpeech = undefined;
+      clearTimeout(timeout);
+      void Speech.stop().catch(() => undefined).finally(() => resolve(reason));
+    }
+    // A cancelled or interrupted iOS synthesizer can miss a delegate callback.
+    const timeout = setTimeout(() => cancel('speech_timeout'), 25_000);
+    cancelSpeech = cancel;
+    try {
       Speech.speak(item.text, {
         rate: 0.92,
         pitch: 1,
-        onDone: () => {
-          speaking = false;
-          lastCategoryPlayedAt[item.category] = Date.now();
-          record(item, 'played');
-          drain();
-        },
-        onStopped: () => {
-          speaking = false;
-          lastCategoryPlayedAt[item.category] = Date.now();
-          record(item, 'played', 'stopped');
-          drain();
-        },
-        onError: () => {
-          speaking = false;
-          record(item, 'failed', 'speech_error');
-          drain();
-        },
+        useApplicationAudioSession: true,
+        onStart: () => { started = true; },
+        onDone: () => finish(started ? undefined : 'speech_never_started'),
+        onStopped: () => finish('stopped'),
+        onError: () => finish('speech_error'),
       });
-    })
-    .catch(() => {
-      speaking = false;
-      record(item, 'failed', 'audio_session_failed');
-      drain();
-    });
+    } catch {
+      finish('speech_error');
+    }
+  });
+}
+
+async function drain() {
+  let sessionConfigured = false;
+  try {
+    while (queue.length) {
+      queue.sort((a, b) => b.priority - a.priority);
+      const item = queue.shift()!;
+      const settings = useSettingsStore.getState();
+      if (Date.now() - item.at > 20_000 || !shouldSpeakVoiceCue(settings.voiceCueMode, settings.voiceCuePreferences, item.category)) {
+        record(item, 'suppressed', 'cue_expired_or_disabled');
+        continue;
+      }
+      active = item;
+      const current = generation;
+      if (!sessionConfigured) {
+        try {
+          await setAudioModeAsync({
+            playsInSilentMode: true,
+            interruptionMode: 'duckOthers',
+            allowsRecording: false,
+            shouldPlayInBackground: true,
+            shouldRouteThroughEarpiece: false,
+          });
+          if (Platform.OS === 'ios') await setIsAudioActiveAsync(true);
+          sessionConfigured = true;
+        } catch {
+          record(item, 'failed', 'audio_session_failed');
+          continue;
+        }
+      }
+      if (current !== generation) continue;
+      const reason = await speak(item);
+      if (reason) {
+        record(item, reason === 'stopped' ? 'suppressed' : 'failed', reason);
+      } else {
+        if (!item.preview) {
+          lastCategoryPlayedAt[item.category] = Date.now();
+          lastCategoryText[item.category] = item.text;
+        }
+        record(item, 'played');
+      }
+      active = undefined;
+    }
+  } finally {
+    active = undefined;
+    if (sessionConfigured) {
+      const release = Platform.OS === 'ios'
+        ? setIsAudioActiveAsync(false)
+        : setAudioModeAsync({ interruptionMode: 'mixWithOthers' });
+      await release.catch(() => undefined);
+    }
+  }
+}
+
+function startPlayback() {
+  if (playback || queue.length === 0) return;
+  playback = Promise.resolve().then(drain).finally(() => {
+    playback = undefined;
+    startPlayback();
+  });
 }
 
 export function enqueueVoiceCoachCue(
   text: string,
   category: VoiceCueCategory = 'motivation',
+  preview = false,
 ): VoiceDeliveryState {
   const settings = useSettingsStore.getState();
   const now = Date.now();
-  const item: QueueItem = {
-    cueId: makeCueId(category, now),
-    text: text.trim(),
-    category,
-    priority: VOICE_CATEGORY_PRIORITY[category],
-    at: now,
-  };
   const plan = planVoiceCueDelivery({
-    text,
-    category,
-    mode: settings.voiceCueMode,
-    preferences: settings.voiceCuePreferences,
-    now,
-    lastCategoryPlayedAt,
-    platform: Platform.OS,
+    text, category, mode: settings.voiceCueMode, preferences: settings.voiceCuePreferences,
+    now, lastCategoryPlayedAt: preview ? undefined : lastCategoryPlayedAt,
+    lastCategoryText, platform: Platform.OS,
   });
+  const item: QueueItem = {
+    cueId: `voice_${category}_${now}_${Math.random().toString(36).slice(2, 7)}`,
+    text: text.trim(), category, priority: plan.priority, at: now, preview,
+  };
+  if (useSettingsStore.persist?.hasHydrated?.() === false) {
+    record(item, 'suppressed', 'settings_not_loaded');
+    return 'suppressed';
+  }
   if (plan.state !== 'queued') {
     record(item, plan.state, plan.reason);
     return plan.state;
   }
-  if (queue.at(-1)?.text === item.text) {
-    record(item, 'suppressed', 'duplicate_tail');
+  if ([active, ...queue].some(other => other?.text === item.text && other.category === category)) {
+    record(item, 'suppressed', 'duplicate_pending');
     return 'suppressed';
   }
   queue.push(item);
   record(item, 'queued');
-  drain();
+  startPlayback();
   return 'queued';
 }
 
+/** Let a location wake finish a short spoken cue before returning control to iOS. */
+export async function waitForWorkoutVoicePlayback(): Promise<void> {
+  if (Platform.OS !== 'ios' || !playback) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([playback, new Promise<void>(resolve => { timer = setTimeout(resolve, 8_000); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function clearVoiceCoachQueue(): void {
+  generation += 1;
   queue.length = 0;
-  speaking = false;
-  void Speech.stop();
-  // Release the ducked session immediately so music recovers even if no
-  // onStopped callback fires (e.g. nothing was speaking when the run ended).
-  void releaseAudioSession();
+  cancelSpeech?.();
 }
 
 export function testVoiceCoaching(): VoiceDeliveryState {
-  return enqueueVoiceCoachCue('StrideOS voice coaching test. Audio cues are ready.', 'motivation');
+  const { voiceCueMode, voiceCuePreferences } = useSettingsStore.getState();
+  const category = (Object.keys(voiceCuePreferences) as VoiceCueCategory[])
+    .find(key => shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, key));
+  if (!category) return 'suppressed';
+  return enqueueVoiceCoachCue('StrideOS voice coaching test. Audio cues are ready.', category, true);
 }

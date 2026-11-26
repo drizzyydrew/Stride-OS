@@ -39,7 +39,7 @@ import {
   type Saltiness,
   type Sweatiness,
 } from '../../../src/utils/hydrationEngine';
-import { enqueueVoiceCue } from '../../../src/lib/voiceCue';
+import { enqueueRunReminderVoice } from '../../../src/lib/voiceCue';
 
 // ─── Defaults (used by Reset) ────────────────────────────────────────────────
 
@@ -709,7 +709,7 @@ export default function HydrationScreen({ embedded = false }: { embedded?: boole
         <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
           <Text style={[s.sectionLabel, { color: C.textDim }]}>VOICE REMINDERS</Text>
           <Text style={[s.inputHint, { color: C.textMuted }]}>
-            Hydration and fuel are scheduled independently. If both are due together, StrideOS combines them into one spoken and visual cue.
+            Hydration and fuel are scheduled independently during a run. When both are due, StrideOS combines the reminders and speaks the cue types enabled in Voice Coaching.
           </Text>
           <View style={s.reminderRow}>
             <View style={s.inputCopy}>
@@ -782,14 +782,13 @@ export default function HydrationScreen({ embedded = false }: { embedded?: boole
                 Alert.alert('Voice reminders are off', 'Enable hydration, fuel, or both reminders before testing the spoken cue.');
                 return;
               }
-              enqueueVoiceCue(
-                hydrationReminderEnabled && fuelReminderEnabled
-                  ? `Hydration and fuel reminder. Drink approximately ${hydrationCueOz} ounces and take approximately ${fuelCueG} grams of carbohydrate.`
-                  : hydrationReminderEnabled
-                    ? `Hydration reminder. Drink approximately ${hydrationCueOz} ounces.`
-                    : `Fuel reminder. Take approximately ${fuelCueG} grams of carbohydrate.`,
-                hydrationReminderEnabled ? 'hydration' : 'fueling',
+              const state = enqueueRunReminderVoice(
+                hydrationReminderEnabled ? hydrationCueOz : undefined,
+                fuelReminderEnabled ? fuelCueG : undefined,
+                true,
               );
+              if (state === 'unavailable') Alert.alert('Voice unavailable', 'Try this preview on your phone.');
+              if (state === 'suppressed') Alert.alert('Voice cue unavailable', 'Check that the reminder is enabled in your current Voice Coaching mode.');
             }}
           >
             <Ionicons name="volume-high-outline" size={17} color={C.primary} />

@@ -2,6 +2,7 @@ import { readHealthKitWorkoutHistory, requestPermissions } from './healthKit';
 import { captureOwnerLease, ownerLeaseIsCurrent } from './localDataOwner';
 import { waitForPersistedStoreHydration } from './trackingTaskHydration';
 import { getActivityRemovalRevision, useActivityStore } from '../store/activityStore';
+import { workoutWasDeleted } from '../utils/workoutDeletion';
 import { buildHealthKitActivityDraft, isDuplicateHealthKitWorkout } from '../utils/healthKitImport';
 
 const RESTORE_DAYS = 3650;
@@ -36,6 +37,7 @@ export async function restoreHealthActivityHistory(onProgress?: (done: number, t
   let withRoutes = 0;
   let alreadyPresent = 0;
   let tooShort = 0;
+  let deletedCount = 0;
   let processed = 0;
   onProgress?.(0, result.candidates.length, 'saving');
   for (const candidate of result.candidates) {
@@ -45,10 +47,17 @@ export async function restoreHealthActivityHistory(onProgress?: (done: number, t
       onProgress?.(++processed, result.candidates.length, 'saving');
       continue;
     }
-    const exists = isDuplicateHealthKitWorkout(candidate, useActivityStore.getState().activities);
+    const draft = buildHealthKitActivityDraft({ candidate });
+    const { activities, deletedActivities } = useActivityStore.getState();
+    if (workoutWasDeleted(deletedActivities, 'activity_logs', draft)) {
+      deletedCount += 1;
+      onProgress?.(++processed, result.candidates.length, 'saving');
+      continue;
+    }
+    const exists = isDuplicateHealthKitWorkout(candidate, activities);
     if (exists) alreadyPresent += 1;
     // Existing in-memory rows also need a durable readback after a failed prior attempt.
-    await useActivityStore.getState().addActivityAndPersist(buildHealthKitActivityDraft({ candidate }), lease!, {
+    await useActivityStore.getState().addActivityAndPersist(draft, lease!, {
       onlyIfMissing: true,
       isCurrent: () => { requireCurrent(); return true; },
     });
@@ -59,5 +68,5 @@ export async function restoreHealthActivityHistory(onProgress?: (done: number, t
     }
     onProgress?.(++processed, result.candidates.length, 'saving');
   }
-  return { restored, withRoutes, alreadyPresent, tooShort, sampleCount: result.sampleCount, skippedCount: result.skippedCount };
+  return { restored, withRoutes, alreadyPresent, tooShort, deletedCount, sampleCount: result.sampleCount, skippedCount: result.skippedCount };
 }

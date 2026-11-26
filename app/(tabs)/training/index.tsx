@@ -36,8 +36,8 @@ import { radiusTokens, typographyTokens } from '../../../src/theme/tokens';
 import { useThemeMode } from '../../../src/store/themeStore';
 import { useSettingsStore, type VoiceCuePreferences } from '../../../src/store/settingsStore';
 import { evaluateRunReminders } from '../../../src/utils/runReminderScheduler';
-import { enqueueVoiceCue } from '../../../src/lib/voiceCue';
-import type { VoiceCueCategory } from '../../../src/utils/voiceCoaching';
+import { clearVoiceCueQueue, enqueueRunReminderVoice, enqueueVoiceCue } from '../../../src/lib/voiceCue';
+import { shouldSpeakVoiceCue, voiceCueModeAllows, type VoiceCueCategory } from '../../../src/utils/voiceCoaching';
 import { useHydrationPlannerStore } from '../../../src/store/hydrationPlannerStore';
 import HydrationPlannerScreen from './hydration';
 import { useOnboardingStore } from '../../../src/store/onboardingStore';
@@ -875,6 +875,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     units,
     treadmillPhonePlacementDefault,
     setTreadmillPhonePlacementDefault,
+    voiceCueMode,
     voiceCuePreferences,
     setVoiceCuePreference,
     announceAutoPause,
@@ -1293,9 +1294,8 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     }
     config.routeSnapshot=pendingEnvironment==='outdoor'?plannedRoute:null;
     startRun(startWorkout, config);
-    speakCue('Starting workout.', 'interval');
     const firstSegment = startWorkout ? workoutSegments(startWorkout)[0] : null;
-    if (firstSegment) speakCue(segmentStartCue(firstSegment, 0, imp), 'interval');
+    speakCue(firstSegment ? `Starting workout. ${segmentStartCue(firstSegment, 0, imp)}` : 'Starting workout.', 'interval');
     const activeRun = useActiveRunStore.getState();
     const activeWorkoutInstanceId = activeRun.workoutInstanceId ?? '';
     await startRunLiveActivity({
@@ -1335,6 +1335,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
       }
     } catch (error) {
       endStrideWatchRun(workoutInstanceId).then(setWatchStatus).catch(() => undefined);
+      clearVoiceCueQueue();
       cancelRun();
       Alert.alert('Location unavailable', error instanceof Error ? error.message : 'Could not start GPS tracking.');
     }
@@ -1481,7 +1482,10 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     endStrideWatchRun(finalState.workoutInstanceId).then(setWatchStatus).catch(() => undefined);
     await stopLocationTrackingWhen(completionStillOwned).catch(console.warn);
     if (!completionStillOwned()) return;
-    if (finalElapsed >= 300 || keepLinkedRace) speakCue(`Run complete. ${finalDurationMin} minutes, ${finalDistanceMiles.toFixed(2)} miles saved.`, 'motivation');
+    clearVoiceCueQueue();
+    if (finalElapsed >= 300 || keepLinkedRace) {
+      speakCue(`Run complete. ${finalDurationMin} minutes, ${(finalDistanceMiles * (imp ? 1 : 1.609344)).toFixed(2)} ${imp ? 'miles' : 'kilometers'} saved.`, 'interval');
+    }
     finishRun();
     setElapsed(0);
     onFinished?.();
@@ -1586,7 +1590,10 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     await endRunLiveActivity({ ...liveActivitySnapshot, elapsedSeconds: movingSeconds, distanceMiles: finalDistanceMiles, isPaused: false }).catch(console.warn);
     if (!completionStillOwned()) return;
     endStrideWatchRun(captured?.workoutInstanceId ?? latestState.workoutInstanceId).then(setWatchStatus).catch(() => undefined);
-    if (movingSeconds >= 300) speakCue(`Run complete. ${finalDurationMin} minutes, ${finalDistanceMiles.toFixed(2)} miles saved.`, 'motivation');
+    clearVoiceCueQueue();
+    if (movingSeconds >= 300) {
+      speakCue(`Run complete. ${finalDurationMin} minutes, ${(finalDistanceMiles * (imp ? 1 : 1.609344)).toFixed(2)} ${imp ? 'miles' : 'kilometers'} saved.`, 'interval');
+    }
     finishRun();
     setElapsed(0);
     onFinished?.();
@@ -2032,14 +2039,14 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     });
     if (cue) {
       reminderCueRef.current = cue.nextState;
-      speakCue(cue.spokenText, cue.kind === 'fuel' ? 'fueling' : cue.kind === 'hydration' ? 'hydration' : 'hydration');
+      enqueueRunReminderVoice(cue.hydrationAmountOz, cue.fuelAmountG);
       sendRunAlertNotification(cue.visualText).catch(() => undefined);
     }
   }, [activeReminderPlan.hourly.carbsG, activeReminderPlan.hourly.fluidOz, elapsed, isActive, isPaused, plannerReminder]);
 
   // Goal completion announcements (once per run)
   useEffect(() => {
-    if (!isActive || goalDoneRef.current) return;
+    if (!isActive || isPaused || goalDoneRef.current) return;
     if (runMode === 'time' && goalMinutes && elapsed >= goalMinutes * 60) {
       goalDoneRef.current = true;
       speakCue(`Time goal complete: ${goalMinutes} minutes. Finish whenever you're ready.`, 'interval');
@@ -2050,7 +2057,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
         ? 'Race distance complete. Strong execution.'
         : `Distance goal reached: ${Math.round(goalDisplay * 10) / 10} ${imp ? 'miles' : 'kilometers'}. Nice work.`, 'interval');
     }
-  }, [elapsed, distanceMiles, isActive, runMode, goalMinutes, goalMiles, imp]);
+  }, [elapsed, distanceMiles, isActive, isPaused, runMode, goalMinutes, goalMiles, imp]);
 
   useEffect(() => {
     if (!isActive) return;
@@ -2317,7 +2324,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
           <View>
             <Text style={[styles.metricLabel, { color: C.textDim }]}>VOICE COACHING</Text>
             <Text style={[styles.voiceDisclosureText, { color: C.text }]}>
-              {RUN_VOICE_OPTIONS.filter(option => voiceCuePreferences[option.key]).length} cues on · splits every {voiceDistanceUpdateInterval === 'half' ? '0.5 mi' : '1 mi'}
+              {RUN_VOICE_OPTIONS.filter(option => shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, option.key)).length} cues on{environment === 'outdoor' && shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, 'pace') ? ` · splits every ${voiceDistanceUpdateInterval === 'half' ? '0.5' : '1'} ${imp ? 'mi' : 'km'}` : ''}
             </Text>
           </View>
           <Ionicons name={voicePanelOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.primary} />
@@ -2331,10 +2338,11 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
                   <Text style={[styles.voiceDetail, { color: C.textMuted }]}>{option.detail}</Text>
                 </View>
                 <Switch
-                  value={voiceCuePreferences[option.key]}
+                  value={shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, option.key)}
+                  disabled={!voiceCueModeAllows(voiceCueMode, option.key)}
                   onValueChange={enabled => setVoiceCuePreference(option.key, enabled)}
                   trackColor={{ false: C.border, true: C.primaryDim }}
-                  thumbColor={voiceCuePreferences[option.key] ? C.primary : C.textMuted}
+                  thumbColor={shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, option.key) ? C.primary : C.textMuted}
                 />
               </View>
             ))}
@@ -3412,12 +3420,14 @@ function RoutesTab({ onStartRoute }: { onStartRoute: () => void }) {
         start: () => startStrideWatchRun({ workoutInstanceId: startedWorkoutInstanceId,
           title: route.name, environment: 'outdoor', targetZone: null }),
       });
+      speakCue('Starting workout.', 'interval');
       speakCue(route.segments.length > 0
-        ? `Starting route: ${route.name}. ${route.segments.length} interval markers set.`
-        : `Starting route: ${route.name}.`, 'navigation');
+        ? `Route: ${route.name}. ${route.segments.length} interval markers set.`
+        : `Route: ${route.name}.`, 'navigation');
       onStartRoute();
     } catch (error) {
       endStrideWatchRun(useActiveRunStore.getState().workoutInstanceId).catch(() => undefined);
+      clearVoiceCueQueue();
       cancelRun();
       Alert.alert('Location unavailable', error instanceof Error ? error.message : 'Could not start GPS tracking.');
     }

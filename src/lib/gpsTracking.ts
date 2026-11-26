@@ -7,6 +7,8 @@
 import * as TaskManager from 'expo-task-manager';
 import * as Location from 'expo-location';
 import { useActiveRunStore } from '../store/activeRunStore';
+import { useSettingsStore } from '../store/settingsStore';
+import { waitForWorkoutVoicePlayback } from './voiceCoach';
 import { waitForPersistedStoreHydration } from './trackingTaskHydration';
 
 export const BACKGROUND_LOCATION_TASK = 'STRIDE_BACKGROUND_LOCATION';
@@ -29,9 +31,11 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
   }
   await waitForPersistedStoreHydration(useActiveRunStore);
   if (!useActiveRunStore.getState().isActive) return;
-  const { locations } = data as LocationTaskData;
+  if (useSettingsStore.persist?.hasHydrated() === false) await waitForPersistedStoreHydration(useSettingsStore);
+  const locations = (data as LocationTaskData | undefined)?.locations ?? [];
   const addUpdate = useActiveRunStore.getState().addLocationUpdate;
   locations.forEach(loc => addUpdate(loc));
+  await waitForWorkoutVoicePlayback();
 });
 
 const RUN_LOCATION_OPTIONS: Location.LocationTaskOptions = {

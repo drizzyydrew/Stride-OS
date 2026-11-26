@@ -28,6 +28,15 @@ function amountPerCue(hourly: number, intervalMin: number): number {
   return Math.max(0, hourly * intervalMin / 60);
 }
 
+export function runReminderText(hydrationAmountOz?: number, fuelAmountG?: number): string {
+  if (hydrationAmountOz !== undefined && fuelAmountG !== undefined) {
+    return `Hydration and fuel reminder. Drink approximately ${hydrationAmountOz} ounces and take approximately ${fuelAmountG} grams of carbohydrate.`;
+  }
+  if (hydrationAmountOz !== undefined) return `Hydration reminder. Drink approximately ${hydrationAmountOz} ounces.`;
+  if (fuelAmountG !== undefined) return `Fuel reminder. Take approximately ${fuelAmountG} grams of carbohydrate.`;
+  return '';
+}
+
 export function evaluateRunReminders(input: RunReminderInput): RunReminderCue | null {
   if (!input.isActive || input.isPaused || input.elapsedSeconds <= 0) return null;
   const hydrationDue = input.hydrationEnabled
@@ -44,13 +53,13 @@ export function evaluateRunReminders(input: RunReminderInput): RunReminderCue | 
   };
 
   if (hydrationDue && fuelDue) {
-    const text = `Hydration and fuel reminder. Drink approximately ${hydrationAmountOz} ounces and take approximately ${fuelAmountG} grams of carbohydrate.`;
+    const text = runReminderText(hydrationAmountOz, fuelAmountG);
     return { kind: 'combined', spokenText: text, visualText: text, hydrationAmountOz, fuelAmountG, nextState };
   }
   if (hydrationDue) {
-    const text = `Hydration reminder. Drink approximately ${hydrationAmountOz} ounces.`;
+    const text = runReminderText(hydrationAmountOz);
     return { kind: 'hydration', spokenText: text, visualText: text, hydrationAmountOz, nextState };
   }
-  const text = `Fuel reminder. Take approximately ${fuelAmountG} grams of carbohydrate.`;
+  const text = runReminderText(undefined, fuelAmountG);
   return { kind: 'fuel', spokenText: text, visualText: text, fuelAmountG, nextState };
 }

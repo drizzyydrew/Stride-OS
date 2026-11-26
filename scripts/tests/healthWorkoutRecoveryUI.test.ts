@@ -77,7 +77,7 @@ function harness(targetActivityId?: string) {
 
 test('Health picker requires explicit confirmation and permits cancelling without a save', async () => {
   const ui = harness(); await ui.open(); ui.choose(); ui.choose();
-  assert.equal(ui.alerts.length, 1); assert.match(ui.alerts[0][1], /previously removed/);
+  assert.equal(ui.alerts.length, 1); assert.match(ui.alerts[0][1], /has not been deleted from StrideOS/);
   assert.equal(ui.saves.length, 0); ui.cancel();
   assert.equal(ui.pending.length, 0); assert.equal(ui.recovered.length, 0);
 });

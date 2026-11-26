@@ -2,6 +2,8 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 
 import { useActiveActivityStore } from '../store/activeActivityStore';
+import { useSettingsStore } from '../store/settingsStore';
+import { waitForWorkoutVoicePlayback } from './voiceCoach';
 import { waitForPersistedStoreHydration } from './trackingTaskHydration';
 
 export const ACTIVITY_LOCATION_TASK = 'STRIDE_ACTIVITY_BACKGROUND_LOCATION';
@@ -19,6 +21,7 @@ TaskManager.defineTask(ACTIVITY_LOCATION_TASK, async ({ data, error }) => {
     return;
   }
   await waitForPersistedStoreHydration(useActiveActivityStore);
+  if (useSettingsStore.persist?.hasHydrated() === false) await waitForPersistedStoreHydration(useSettingsStore);
   const locations = (data as { locations?: Location.LocationObject[] })?.locations ?? [];
   locations.forEach(location => {
     const state = useActiveActivityStore.getState();
@@ -28,6 +31,7 @@ TaskManager.defineTask(ACTIVITY_LOCATION_TASK, async ({ data, error }) => {
       : 0;
     useActiveActivityStore.getState().addLocation(location, activeSeconds);
   });
+  await waitForWorkoutVoicePlayback();
 });
 
 function activityLocationOptions(): Location.LocationTaskOptions {
