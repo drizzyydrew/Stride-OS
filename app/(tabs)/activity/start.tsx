@@ -112,6 +112,7 @@ export default function StartOutdoorActivityScreen() {
   const lastAnnouncedStep = useRef<string | null>(null);
   const previousGuidanceProgress = useRef<RouteGuidanceProgress | null>(null);
   const saveInFlightRef = useRef(false);
+  const [savingWorkout, setSavingWorkout] = useState(false);
   const beginInFlightRef = useRef(false);
 
   const activeSeconds = activeOutdoorElapsedSeconds(active);
@@ -261,6 +262,13 @@ export default function StartOutdoorActivityScreen() {
       );
       return;
     }
+    if (selectedType === 'running') {
+      router.push({ pathname: '/(tabs)/training', params: {
+        tab: 'active', activityRunMode: compatibleRunWalk ? 'run_walk' : 'run',
+        scheduledSessionId: params.scheduledSessionId,
+      } });
+      return;
+    }
     if (selectedType !== 'other') {
       const permissions = await requestLocationRecovery();
       if (permissions.foreground !== 'granted' || permissions.background !== 'granted') return;
@@ -337,17 +345,20 @@ export default function StartOutdoorActivityScreen() {
     const latest = useActiveActivityStore.getState();
     if (!lease || !latest.isActive || !latest.workoutInstanceId) return;
     saveInFlightRef.current = true;
+    setSavingWorkout(true);
     try {
-      await completeOutdoorCommand({ workoutInstanceId: latest.workoutInstanceId,
+      const result = await completeOutdoorCommand({ workoutInstanceId: latest.workoutInstanceId,
         endedAt: latest.completionRequestedAt ?? Date.now() });
       if (!ownerLeaseIsCurrent(lease)) return;
       const current = useActiveActivityStore.getState();
       if (current.isActive && current.workoutInstanceId !== latest.workoutInstanceId) return;
-      router.replace('/(tabs)/activity' as never);
+      if (result.activityId) router.replace({ pathname: '/(tabs)/activity/[activityId]',
+        params: { activityId: result.activityId, justSaved: 'new' } });
     } catch (error) {
       if (ownerLeaseIsCurrent(lease)) Alert.alert('Finish retained for retry', error instanceof Error ? error.message : 'The original End snapshot is retained.');
     } finally {
       saveInFlightRef.current = false;
+      setSavingWorkout(false);
     }
   }
 
@@ -431,8 +442,8 @@ export default function StartOutdoorActivityScreen() {
               ))}
             </View>
           </View> : null}
-          <TouchableOpacity onPress={() => void begin()} accessibilityRole="button" accessibilityLabel={`Start ${launchName}`} style={[s.startButton, { backgroundColor: C.primary }]}>
-            <Text style={[s.startText, { color: C.onPrimary }]}>Start {launchName}</Text>
+          <TouchableOpacity onPress={() => void begin()} accessibilityRole="button" accessibilityLabel={selectedType === 'running' ? `Set up ${launchName}` : `Start ${launchName}`} style={[s.startButton, { backgroundColor: C.primary }]}>
+            <Text style={[s.startText, { color: C.onPrimary }]}>{selectedType === 'running' ? 'Set up' : 'Start'} {launchName}</Text>
           </TouchableOpacity>
         </ScrollView>
       </SafeAreaView>
@@ -510,7 +521,7 @@ export default function StartOutdoorActivityScreen() {
             enqueueVoiceCue('Pausing workout.', 'interval');
             pauseStrideWatchWorkoutExplicit(latest.workoutInstanceId).catch(() => undefined);
           }
-        }} onFinish={finish} />
+        }} onFinish={finish} saving={savingWorkout} />
     </SafeAreaView>
   );
 }

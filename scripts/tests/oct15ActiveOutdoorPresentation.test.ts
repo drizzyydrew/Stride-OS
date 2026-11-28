@@ -24,6 +24,11 @@ function harness(platform = 'web', width = 320, fontScale = 1) {
       useWindowDimensions: () => ({ width, height: 740, fontScale }), StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} } },
     '@expo/vector-icons': { Ionicons: 'Icon' },
     'react-native-svg': { __esModule: true, default: 'Svg', Circle: 'Circle', Polyline: 'SvgPolyline' },
+    '../ui/Button': { __esModule: true, default: (props: any) => ({
+      type: 'Button',
+      props: { ...props, onPress: props.disabled ? undefined : props.onPress,
+        accessibilityState: { disabled: !!props.disabled || !!props.busyLabel }, children: props.label },
+    }) },
     '../maps/MapComponents': { __esModule: true, default: 'MapView', Marker: 'Marker', Polyline: 'Polyline' },
     '../../theme/useColors': { useColors: () => ({ bg: '#11100F', text: '#fff', accent: '#abc', primary: '#789' }) },
     '../../utils/outdoorAnalysis': { buildRouteReviewObservations },
@@ -40,15 +45,19 @@ function mapboxAdapterHarness() {
   const require = createRequire(filename);
   const React = require('react');
   const cameraCommands: unknown[] = [];
+  const chain = new Proxy({}, { get: () => () => chain });
   const mocks: Record<string, unknown> = {
     react: { __esModule: true, ...React, default: React,
       forwardRef: (render: unknown) => render,
-      useEffect() {}, useMemo: (action: () => unknown) => action(),
+      useEffect() {}, useCallback: (action: unknown) => action, useMemo: (action: () => unknown) => action(),
       useState: (value: unknown) => [value, () => {}],
       useRef: () => ({ current: { setCamera: (command: unknown) => cameraCommands.push(command) } }),
       useImperativeHandle: (ref: any, create: () => unknown) => { if (ref) ref.current = create(); },
     },
-    'react-native': { View: 'View', StyleSheet: { create: (styles: unknown) => styles } },
+    'react-native-gesture-handler': { Gesture: { Pan: () => chain, Tap: () => chain, Pinch: () => chain, Simultaneous: () => chain } },
+    'react-native-reanimated': { __esModule: true, default: { View: 'AnimatedView' }, useSharedValue: (value: unknown) => ({ value }) },
+    'react-native-worklets': { scheduleOnRN: () => {} },
+    'react-native': { View: 'View', Platform: { OS: 'ios' }, StyleSheet: { create: (styles: unknown) => styles } },
     '@rnmapbox/maps': { __esModule: true, default: { StyleURL: { SatelliteStreet: 'synthetic-satellite' } },
       Camera: 'MapboxCamera', MapView: 'MapboxMapView', UserLocation: 'MapboxUserLocation',
       PointAnnotation: 'MapboxPointAnnotation', ShapeSource: 'MapboxShapeSource', LineLayer: 'MapboxLineLayer' },
@@ -64,6 +73,7 @@ function mapboxAdapterHarness() {
 function nodes(element: any): any[] {
   if (!element || typeof element !== 'object') return [];
   if (Array.isArray(element)) return element.flatMap(nodes);
+  if (typeof element.type === 'function' && element.type.name === 'default') return nodes(element.type(element.props));
   return [element, ...nodes(element.props?.children)];
 }
 const startedAt = 1_760_000_000_000;

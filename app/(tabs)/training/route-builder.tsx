@@ -1,3 +1,4 @@
+import DisclosureBody from '../../../src/components/ui/DisclosureBody';
 import ProFeatureGate from '../../../src/components/subscription/ProFeatureGate';
 import { assertProAccess, requireProAccess } from '../../../src/lib/pro-access';
 import { LegacyBackControl } from '../../../src/components/layout/NavigationEscape';
@@ -15,7 +16,9 @@ import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/compone
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
-import MapView, { Marker, Polyline, type MapViewRef } from '../../../src/components/maps/MapComponents';
+import { impactAsync, ImpactFeedbackStyle, selectionAsync } from 'expo-haptics';
+import Animated, { LinearTransition, ReduceMotion } from 'react-native-reanimated';
+import MapView, { EditableRouteMarker, Polyline, type MapViewRef } from '../../../src/components/maps/MapComponents';
 
 import { useColors } from '../../../src/theme/useColors';
 import { useThemeMode } from '../../../src/store/themeStore';
@@ -48,6 +51,7 @@ const FOLDERS: { key: RunRoute['folder']; label: string }[] = [
 ];
 
 const SHOW_AUTO_ROUTE_BUILDER = false;
+const statsLayout = LinearTransition.duration(180).reduceMotion(ReduceMotion.System);
 
 type PlaceSearchResult = {
   id: string;
@@ -91,6 +95,8 @@ function RouteBuilderScreenContent() {
 
 
   const [waypoints, setWaypoints] = useState<RoutePoint[]>(initialWaypoints);
+  const currentWaypoints = useRef(waypoints);
+  currentWaypoints.current = waypoints;
   const [routed, setRouted] = useState<RoutedPath | null>(()=>editingRoute?{provider:editingRoute.routingProvider??'direct',geometry:snapshotRoute(editingRoute.points),distanceMeters:editingRoute.distanceMeters??routeGeometryMeters(editingRoute.points),maneuvers:snapshotRoute(editingRoute.maneuvers)}:null);
   const [elevation, setElevation] = useState<ElevationSummary | null>(()=>editingRoute?.elevationProfileFt?{profileM:editingRoute.elevationProfileFt.map(n=>n/3.28084),gainMeters:editingRoute.elevationGainMeters??editingRoute.elevationGainFt/3.28084,lossMeters:editingRoute.elevationLossMeters??0}:null);
   const [routingBusy, setRoutingBusy] = useState(false);
@@ -99,6 +105,7 @@ function RouteBuilderScreenContent() {
   const [snapEnabled, setSnapEnabled] = useState(editingRoute?.routingProvider!=='direct');
   const [showSave, setShowSave] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
+  const [statsExpanded, setStatsExpanded] = useState(true);
   const [routeName, setRouteName] = useState(editingRoute?.name??'');
   const [routeFolder, setRouteFolder] = useState<RunRoute['folder']>(editingRoute?.folder??'custom');
   const [routeSurfaceType, setRouteSurfaceType] = useState<RunRoute['surfaceType']>(editingRoute?.surfaceType??'unknown');
@@ -188,8 +195,14 @@ function RouteBuilderScreenContent() {
     changeWaypoints(prev => [...prev, point]);
   }
 
-  function moveWaypoint(index: number, point: RoutePoint) {
+  function moveWaypoint(index: number, previousPoint: RoutePoint, point: RoutePoint) {
+    if (!saveAlive.current || currentWaypoints.current[index] !== previousPoint) return;
     changeWaypoints(prev => prev.map((p, i) => (i === index ? point : p)));
+  }
+
+  function toggleStats() {
+    setStatsExpanded(expanded => !expanded);
+    void selectionAsync().catch(() => undefined);
   }
 
   function removeWaypoint(index: number) {
@@ -365,18 +378,19 @@ function RouteBuilderScreenContent() {
   const mapStyle = mode === 'light' ? MAP_STYLE_LIGHT : MAP_STYLE_DARK;
   const lineColor = C.positive;
   const panelBg = mode === 'light' ? C.card : C.cardElevated;
+  const routeErrorBottom = statsExpanded ? 12 : 56;
 
   const providerLabel = waypoints.length < 2
-    ? 'Tap the map to set your start point'
+    ? waypoints.length === 0 ? 'Tap the map to set your start point' : 'Tap the map to add another point'
     : routingBusy
       ? 'Routing…'
       : routed?.provider === 'osrm_foot'
-        ? 'Snapped to roads & paths · OpenStreetMap'
+        ? 'Route data · OpenStreetMap'
         : routed?.provider === 'osrm_road'
-          ? 'Snapped to roads · trail data unavailable'
+          ? 'Road route · trail data unavailable'
           : snapEnabled
-            ? 'Snap failed — retry to rebuild the path'
-            : 'Route line unavailable';
+            ? 'Couldn’t calculate a route'
+            : 'Straight-line route';
 
   const statCells = useMemo(() => ([
     { label: 'ELEV GAIN', value: gainDisplay !== null ? `+${gainDisplay}` : '—', unit: gainDisplay !== null ? elevUnit : '' },
@@ -452,12 +466,13 @@ function RouteBuilderScreenContent() {
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       {/* Map */}
-      <View style={{ flex: 1 }}>
+      <Animated.View style={{ flex: 1 }} layout={statsLayout}>
         <MapView
           ref={mapRef}
           style={StyleSheet.absoluteFill}
           initialRegion={initialLine.length?regionForPoints(initialLine):DEFAULT_MAP_REGION}
           customMapStyle={mapStyle}
+          editableRoute
           showsUserLocation
           onPress={event => addWaypoint(event.nativeEvent.coordinate)}
         >
@@ -474,16 +489,13 @@ function RouteBuilderScreenContent() {
             const isStart = index === 0;
             const isEnd = index === waypoints.length - 1 && waypoints.length > 1;
             return (
-              <Marker
+              <EditableRouteMarker
                 key={`wp-${index}`}
                 coordinate={point}
-                draggable
-                onDragEnd={event => moveWaypoint(index, event.nativeEvent.coordinate)}
-                onCalloutPress={() => removeWaypoint(index)}
-                title={isStart ? 'Start' : isEnd ? 'Finish' : `Point ${index + 1}`}
-                description="Drag to move · tap this bubble to delete"
-                pinColor={isStart ? C.positive : isEnd ? C.critical : undefined}
-                anchor={{ x: 0.5, y: 0.5 }}
+                onLift={() => { void impactAsync(ImpactFeedbackStyle.Light).catch(() => undefined); }}
+                onMove={destination => moveWaypoint(index, point, destination)}
+                onRemove={() => removeWaypoint(index)}
+                label={isStart ? 'Start point' : isEnd ? 'Finish point' : `Point ${index + 1}`}
               >
                 <View style={[
                   s.routeMarker,
@@ -494,7 +506,7 @@ function RouteBuilderScreenContent() {
                 ]}>
                   <View style={s.routeMarkerCore} />
                 </View>
-              </Marker>
+              </EditableRouteMarker>
             );
           })}
         </MapView>
@@ -516,16 +528,9 @@ function RouteBuilderScreenContent() {
           </TouchableOpacity>
         </View>
 
-        {/* Route mode */}
-        <View style={[s.snapToggle, { top: insets.top + 58, backgroundColor: panelBg, borderColor: C.border }]}>
-          <View style={[s.snapOption, { backgroundColor: C.primaryDim }]}>
-            <Text style={[s.snapOptionText, { color: C.primary }]}>Snap to paths</Text>
-          </View>
-        </View>
-
         {/* Route helpers */}
         {waypoints.length >= 2 ? (
-          <View style={[s.helperStack, { bottom: snapUnresolved ? 64 : 12 }]}>
+          <View style={[s.helperStack, { bottom: snapUnresolved ? routeErrorBottom + 52 : 12 }]}>
             <TouchableOpacity
               style={[s.helperChip, { backgroundColor: panelBg, borderColor: C.border }]}
               onPress={makeOutAndBack}
@@ -555,10 +560,10 @@ function RouteBuilderScreenContent() {
         ) : null}
 
         {snapUnresolved ? (
-          <View style={[s.fallbackBanner, { backgroundColor: C.criticalDim ?? C.cardAlt, borderColor: C.critical }]}>
+          <View style={[s.fallbackBanner, { bottom: routeErrorBottom, backgroundColor: C.criticalDim ?? C.cardAlt, borderColor: C.critical }]}>
             <Ionicons name="cloud-offline-outline" size={14} color={C.critical} />
             <Text style={[s.fallbackText, { color: C.critical }]}>
-              Couldn't snap to roads or paths. This is not a valid route yet.
+              Couldn’t find a route between these points.
             </Text>
             <TouchableOpacity
               style={[s.retryBtn, { backgroundColor: C.critical }]}
@@ -569,10 +574,28 @@ function RouteBuilderScreenContent() {
             </TouchableOpacity>
           </View>
         ) : null}
-      </View>
+      </Animated.View>
 
       {/* Stats + controls sheet */}
-      <View style={[s.sheet, { backgroundColor: panelBg, borderTopColor: C.border, paddingBottom: insets.bottom + 12 }]}>
+      <Animated.View layout={statsLayout} style={statsExpanded ? [s.sheet, {
+        backgroundColor: panelBg, borderTopColor: C.border,
+        paddingBottom: insets.bottom + 12,
+      }] : [s.collapsedStats, { bottom: Math.min(insets.bottom, 8) }]}>
+        <Pressable
+          style={s.statsToggle}
+          onPress={toggleStats}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: statsExpanded }}
+          accessibilityLabel={statsExpanded ? 'Hide route stats' : 'Show route stats'}
+        >
+          {({ pressed }) => (
+            <View style={[s.statsHandle, { backgroundColor: pressed ? C.primaryDim : C.cardAlt }]}>
+              <Ionicons name={statsExpanded ? 'chevron-down' : 'chevron-up'} size={17}
+                color={C.textMuted} accessible={false} />
+            </View>
+          )}
+        </Pressable>
+        <DisclosureBody open={statsExpanded} style={s.sheetContent}>
         <View style={s.sheetHeadRow}>
           <View>
             <Text style={[s.distanceValue, { color: C.text }]}>
@@ -623,7 +646,7 @@ function RouteBuilderScreenContent() {
             <Ionicons name={autoRouteOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.textMuted} />
           </TouchableOpacity>
           {autoRouteOpen ? (
-            <View style={s.autoBody}>
+            <DisclosureBody open><View style={s.autoBody}>
               <View style={s.autoDistanceRow}>
                 <Text style={[s.autoLabel, { color: C.textDim }]}>MILEAGE</Text>
                 <TextInput
@@ -762,7 +785,7 @@ function RouteBuilderScreenContent() {
               <Text style={[s.autoHint, { color: C.textDim }]}>
                 Generated waypoints are snapped to paths next; review the final distance and elevation before saving.
               </Text>
-            </View>
+            </View></DisclosureBody>
           ) : null}
         </View> : null}
 
@@ -795,7 +818,8 @@ function RouteBuilderScreenContent() {
             <Text style={[s.primaryBtnText, { color: C.onPrimary }]}>{editingRoute?'Review & Save':'Segments & Save'}</Text>
           </TouchableOpacity>
         </View>
-      </View>
+        </DisclosureBody>
+      </Animated.View>
 
       {/* Save modal */}
       <Modal
@@ -893,6 +917,10 @@ function RouteBuilderScreenContent() {
             style={[s.infoCard, { backgroundColor: C.card, borderColor: C.border }]}
             onStartShouldSetResponder={() => true}
           >
+            <Text style={[s.infoEyebrow, { color: C.primary }]}>EDITING THE MAP</Text>
+            <Text style={[s.infoBody, { color: C.textMuted, marginBottom: 12 }]}>
+              Use two fingers to move or zoom the map. Tap the map to add a point. Hold a marker for one second, then drag it.
+            </Text>
             <Text style={[s.infoEyebrow, { color: C.primary }]}>PLANNED VS WATCH DISTANCE</Text>
             <Text style={[s.infoBody, { color: C.textMuted }]}>{TANGENTS_EDUCATION_COPY}</Text>
             <Text style={[s.infoBody, { color: C.textMuted, marginTop: 8 }]}>
@@ -938,8 +966,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
   },
   headerPillText: { fontSize: 13, fontWeight: '800' },
-  // Map annotations are rasterized to a bitmap by Mapbox; a drop shadow blurs
-  // into a soft blob. Keep the marker a flat, crisp ring with a white core.
+  // A compact ring stays readable over both the route line and the basemap.
   routeMarker: {
     width: 18,
     height: 18,
@@ -955,21 +982,6 @@ const s = StyleSheet.create({
     borderRadius: 3,
     backgroundColor: '#FFFFFF',
   },
-  snapToggle: {
-    position: 'absolute',
-    alignSelf: 'center',
-    flexDirection: 'row',
-    borderRadius: 999,
-    borderWidth: 1,
-    padding: 3,
-    gap: 3,
-  },
-  snapOption: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  snapOptionText: { fontSize: 11, fontWeight: '800' },
   helperStack: {
     position: 'absolute',
     right: 14,
@@ -988,7 +1000,6 @@ const s = StyleSheet.create({
   helperChipText: { fontSize: 11, fontWeight: '800' },
   fallbackBanner: {
     position: 'absolute',
-    bottom: 12,
     left: 14,
     right: 14,
     flexDirection: 'row',
@@ -1007,14 +1018,17 @@ const s = StyleSheet.create({
   },
   retryBtnText: { fontSize: 11, fontWeight: '800' },
   sheet: {
+    overflow: 'hidden',
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
     borderTopWidth: 1,
     marginTop: -18,
-    paddingTop: 14,
     paddingHorizontal: 16,
-    gap: 12,
   },
+  sheetContent: { gap: 12 },
+  collapsedStats: { position: 'absolute', alignSelf: 'center' },
+  statsToggle: { alignSelf: 'center', width: 64, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  statsHandle: { width: 46, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   sheetHeadRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

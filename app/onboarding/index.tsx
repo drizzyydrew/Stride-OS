@@ -1,79 +1,54 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
 
 import OnboardingShell from '../../src/components/onboarding/OnboardingShell';
-import { colors }  from '../../src/theme/colors';
-import { spacing } from '../../src/theme/spacing';
-import { FontSize, FontWeight } from '../../src/theme/tokens';
+import Button from '../../src/components/ui/Button';
+import { useColors } from '../../src/theme/useColors';
+import { spacingTokens, typographyTokens } from '../../src/theme/tokens';
 
-const PILLARS = [
-  { icon: '🏃', label: 'Running Zones',    desc: 'VDOT-calibrated pace + HR zones' },
-  { icon: '💪', label: 'Strength System',  desc: 'Concurrent training integration'  },
-  { icon: '🧬', label: 'Recovery Engine',  desc: 'ACWR, fatigue, readiness tracking' },
-  { icon: '📹', label: 'Movement Lab',     desc: 'Gait + lifting mechanics analysis' },
-];
+const journal = [
+  { day: 'TUE', icon: 'footsteps-outline', name: 'Easy run', detail: '35 min' },
+  { day: 'THU', icon: 'barbell-outline', name: 'Strength', detail: 'Full body' },
+  { day: 'FRI', icon: 'checkmark-circle-outline', name: 'Rest day', detail: 'Recovery' },
+] as const;
+const reveal = FadeInDown.duration(260).reduceMotion(ReduceMotion.System);
 
 export default function WelcomeScreen() {
+  const C = useColors();
   return (
     <OnboardingShell
       step={0}
-      title="Your training, calibrated."
-      subtitle="StrideOS builds a personalized running and strength system from your physiology."
+      title="Make a week that works."
+      subtitle="Plan your runs and lifts around your goals, schedule, and recent training."
       onNext={() => router.push('/onboarding/identity')}
-      nextLabel="Get Started"
+      nextLabel="Build a plan · About 3 min"
     >
-      <View style={styles.pillars}>
-        {PILLARS.map(p => (
-          <View key={p.label} style={styles.pillar}>
-            <Text style={styles.pillarIcon}>{p.icon}</Text>
-            <View style={styles.pillarText}>
-              <Text style={styles.pillarLabel}>{p.label}</Text>
-              <Text style={styles.pillarDesc}>{p.desc}</Text>
+      <Animated.View entering={reveal} style={[styles.journal, { backgroundColor: C.card, borderColor: C.border }]}>
+        <Text style={[styles.caption, { color: C.textMuted }]}>Example training week</Text>
+        {journal.map(entry => (
+          <View key={entry.day} style={[styles.row, { borderColor: C.separator }]}>
+            <Text style={[styles.day, { color: C.textMuted }]}>{entry.day}</Text>
+            <Ionicons name={entry.icon} size={19} color={C.positive} accessible={false} />
+            <View style={styles.copy}>
+              <Text style={[styles.name, { color: C.text }]}>{entry.name}</Text>
+              <Text style={[styles.caption, { color: C.textMuted }]}>{entry.detail}</Text>
             </View>
           </View>
         ))}
-      </View>
+      </Animated.View>
+      <Button label="Track a workout · About 1 min" variant="secondary" onPress={() =>
+        router.push({ pathname: '/onboarding/identity', params: { entry: 'track' } })} />
     </OnboardingShell>
   );
 }
 
 const styles = StyleSheet.create({
-  pillars: {
-    gap: spacing.md,
-    marginTop: spacing.md,
-  },
-  pillar: {
-    flexDirection:   'row',
-    alignItems:      'center',
-    gap:             spacing.md,
-    backgroundColor: colors.card,
-    borderRadius:    12,
-    padding:         spacing.md,
-    borderWidth:     1,
-    borderColor:     colors.border,
-  },
-  pillarIcon: {
-    fontSize: 24,
-    width:    36,
-    textAlign: 'center',
-  },
-  pillarText: {
-    flex: 1,
-    gap:  2,
-  },
-  pillarLabel: {
-    color:      colors.text,
-    fontSize:   FontSize.sm,
-    fontWeight: FontWeight.bold,
-  },
-  pillarDesc: {
-    color:    colors.textMuted,
-    fontSize: FontSize.xs,
-  },
-  note: {
-    color:      colors.textSubtle,
-    fontSize:   FontSize.xs,
-    textAlign:  'center',
-    lineHeight: 18,
-  },
+  journal: { padding: spacingTokens.space4, borderRadius: 16, borderWidth: 1, gap: spacingTokens.space3 },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 45, gap: spacingTokens.space3, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8 },
+  day: { minWidth: 30, fontSize: typographyTokens.sizes.caption, fontWeight: '700' },
+  copy: { flex: 1 },
+  name: { fontSize: typographyTokens.sizes.cardTitle, fontWeight: '700' },
+  caption: { fontSize: typographyTokens.sizes.caption },
 });

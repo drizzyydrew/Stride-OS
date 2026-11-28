@@ -181,3 +181,67 @@ test('mobility history remains a low-load Activity and migrates idempotently', (
   assert.equal(mobility.trainingLoad.running, 0);
   assert.equal(twice.length, 1);
 });
+
+test('strength saves measured heart rate during active time with source and coverage', () => {
+  const startedAt = 1_700_000_000_000;
+  const pause = { startTime: startedAt + 30_000, endTime: startedAt + 40_000 };
+  const saved = activityFromStrengthRecord({
+    id: 'strength_recording',
+    sessionId: 'strength_recording',
+    sessionType: 'full_body',
+    goal: 'maintenance',
+    week: 1,
+    timestamp: startedAt,
+    completed: true,
+    plannedDuration: 45,
+    exercises: [],
+    overallRpe: 7,
+    source: 'preset',
+    fatigueBefore: 20,
+    fatigueAfter: 25,
+    fatigueDelta: 5,
+    estimatedLoad: 80,
+    recordedStartTime: startedAt,
+    recordedEndTime: startedAt + 60_000,
+    activeDurationSeconds: 50,
+    recordingPauses: [pause],
+    rawHeartRateSamples: [
+      { timestamp: startedAt - 1_000, bpm: 197, source: 'apple_watch' },
+      { timestamp: startedAt, bpm: 120, source: 'apple_watch' },
+      { timestamp: startedAt + 20_000, bpm: 130, source: 'apple_watch' },
+      { timestamp: startedAt + 35_000, bpm: 160, source: 'apple_watch' },
+      { timestamp: startedAt + 40_000, bpm: 140, source: 'heart_rate_monitor' },
+    ],
+  }, false);
+
+  assert.equal(saved.endTime, startedAt + 60_000);
+  assert.equal(saved.metrics.durationSeconds, 50);
+  assert.equal(saved.metrics.heartRateSummary?.source, 'mixed');
+  assert.equal(saved.metrics.averageHeartRateBpm, 130);
+  assert.equal(saved.metrics.maximumHeartRateBpm, 140);
+  assert.equal(saved.metrics.rawHeartRateSamples?.length, 3);
+});
+
+test('mobility shows a measured maximum but no average when coverage is sparse', () => {
+  const startedAt = 1_700_000_000_000;
+  const recording = {
+    id: 'mobility_recording',
+    workoutId: 'ankle_mobility',
+    completedAt: startedAt + 300_000,
+    durationMin: 5,
+    recordedStartTime: startedAt,
+    recordedEndTime: startedAt + 300_000,
+    activeDurationSeconds: 300,
+  };
+  const saved = activityFromMobilityCompletion({
+    ...recording,
+    rawHeartRateSamples: [{ timestamp: startedAt + 290_000, bpm: 102, source: 'heart_rate_monitor' }],
+  }, false);
+
+  assert.equal(saved.metrics.maximumHeartRateBpm, 102);
+  assert.equal(saved.metrics.averageHeartRateBpm, undefined);
+  assert.equal(saved.metrics.heartRateSummary?.averageReliable, false);
+  const withoutSensor = activityFromMobilityCompletion(recording, false);
+  assert.equal(withoutSensor.metrics.maximumHeartRateBpm, undefined);
+  assert.equal(withoutSensor.metrics.heartRateSummary, undefined);
+});

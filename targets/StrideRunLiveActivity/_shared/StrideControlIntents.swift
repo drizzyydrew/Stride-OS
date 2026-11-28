@@ -2,6 +2,7 @@ import ActivityKit
 import AppIntents
 import Foundation
 import StrideLiveActivityCore
+import UIKit
 
 private enum StrideRunControlCommand {
   static let appGroupIdentifier = "group.com.mooremovement.strideos"
@@ -70,43 +71,32 @@ struct StopRunIntent: LiveActivityIntent {
 }
 
 @available(iOS 18.0, *)
-struct PauseStrengthIntent: LiveActivityIntent {
-  static var title: LocalizedStringResource = "Pause Workout"
-  static var description = IntentDescription("Pause the current strength session")
+struct StrengthStepIntent: LiveActivityIntent {
+  static var title: LocalizedStringResource = "Strength Workout Control"
+  static var description = IntentDescription("Log one set or control rest in the current strength workout")
   static var isDiscoverable: Bool = false
   static var openAppWhenRun: Bool = false
 
-  func perform() async throws -> some IntentResult {
-    StrideRunControlCommand.write("strength_pause")
-    await updateStrength(isPaused: true)
-    return .result()
+  @Parameter(title: "Workout") var workoutInstanceId: String
+  @Parameter(title: "Exercise") var exerciseId: String
+  @Parameter(title: "Set") var setId: String
+  @Parameter(title: "Action") var action: String
+
+  init() {}
+  init(workoutInstanceId: String, exerciseId: String = "", setId: String = "", action: String) {
+    self.workoutInstanceId = workoutInstanceId
+    self.exerciseId = exerciseId
+    self.setId = setId
+    self.action = action
   }
-}
-
-@available(iOS 18.0, *)
-struct ResumeStrengthIntent: LiveActivityIntent {
-  static var title: LocalizedStringResource = "Resume Workout"
-  static var description = IntentDescription("Resume the strength session")
-  static var isDiscoverable: Bool = false
-  static var openAppWhenRun: Bool = false
 
   func perform() async throws -> some IntentResult {
-    StrideRunControlCommand.write("strength_resume")
-    await updateStrength(isPaused: false)
-    return .result()
-  }
-}
-
-@available(iOS 18.0, *)
-struct MarkSetCompleteIntent: LiveActivityIntent {
-  static var title: LocalizedStringResource = "Mark Complete"
-  static var description = IntentDescription("Complete the current exercise")
-  static var isDiscoverable: Bool = false
-  static var openAppWhenRun: Bool = false
-
-  func perform() async throws -> some IntentResult {
-    StrideRunControlCommand.write("strength_complete")
-    await advanceStrengthSet()
+    let result = await StrideStrengthControl.perform(
+      workoutInstanceId: workoutInstanceId, exerciseId: exerciseId, setId: setId, action: action
+    )
+    if action == "next" || action == "skip_rest", result["accepted"] as? Bool == true, result["hapticsEnabled"] as? Bool == true {
+      await MainActor.run { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    }
     return .result()
   }
 }
@@ -136,38 +126,4 @@ private func endRun() async {
   // .immediate: a stopped run must leave the Lock Screen right away — a
   // deferred dismissal leaves finished workouts pinned there for minutes.
   await activity.end(ActivityContent(state: state, staleDate: nil, relevanceScore: 0.1), dismissalPolicy: .immediate)
-}
-
-@available(iOS 18.0, *)
-private func updateStrength(isPaused: Bool) async {
-  guard let activity = Activity<StrideStrengthActivityAttributes>.activities.first else { return }
-  let current = activity.contentState
-  let state = StrideStrengthActivityAttributes.ContentState(
-    elapsedSeconds: current.elapsedSeconds,
-    currentExercise: current.currentExercise,
-    nextExercise: current.nextExercise,
-    setsCompleted: current.setsCompleted,
-    totalSets: current.totalSets,
-    isPaused: isPaused
-  )
-  await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(90), relevanceScore: 0.9))
-}
-
-@available(iOS 18.0, *)
-private func advanceStrengthSet() async {
-  guard let activity = Activity<StrideStrengthActivityAttributes>.activities.first else { return }
-  let current = activity.contentState
-  let nextCompleted = min(current.totalSets, current.setsCompleted + 1)
-  let state = StrideStrengthActivityAttributes.ContentState(
-    elapsedSeconds: current.elapsedSeconds,
-    currentExercise: current.currentExercise,
-    nextExercise: current.nextExercise,
-    setsCompleted: nextCompleted,
-    totalSets: current.totalSets,
-    isPaused: current.isPaused
-  )
-  await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(90), relevanceScore: 0.9))
-  if nextCompleted >= current.totalSets {
-    await activity.end(ActivityContent(state: state, staleDate: nil, relevanceScore: 0.1), dismissalPolicy: .immediate)
-  }
 }

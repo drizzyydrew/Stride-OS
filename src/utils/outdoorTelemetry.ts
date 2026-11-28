@@ -53,10 +53,15 @@ function mergeSamples<T extends { timestamp: number; source: string }>(
   return [...next.values()].sort((a, b) => a.timestamp - b.timestamp).slice(-MAX_SAMPLES_PER_METRIC);
 }
 
+export function appendOutdoorHeartRate(
+  existing: HeartRateSample[], incoming: HeartRateSample[], startedAt: number, now: number,
+): HeartRateSample[] {
+  return mergeSamples(existing, incoming, sample => Number.isFinite(sample.bpm) && sample.bpm > 0, startedAt, now);
+}
+
 export function appendTelemetrySamples(existing: OutdoorTelemetry, incoming: Partial<OutdoorTelemetry>, startedAt: number, now: number): OutdoorTelemetry {
   return {
-    rawHeartRateSamples: mergeSamples(existing.rawHeartRateSamples, incoming.rawHeartRateSamples ?? [],
-      sample => Number.isFinite(sample.bpm) && sample.bpm > 0, startedAt, now),
+    rawHeartRateSamples: appendOutdoorHeartRate(existing.rawHeartRateSamples, incoming.rawHeartRateSamples ?? [], startedAt, now),
     cadenceSamples: mergeSamples(existing.cadenceSamples, incoming.cadenceSamples ?? [], sample => {
       const cadence = sample.kind === 'steps' ? sample.cadenceSpm : sample.cadenceRpm;
       return Number.isFinite(cadence) && cadence >= 0;

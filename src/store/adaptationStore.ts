@@ -33,6 +33,7 @@ type AdaptationStore = {
   setPreview: (preview: AdaptationPreview) => void;
   clearPreview: (weekKey: string) => void;
   confirmPreview: (weekKey: string, confirmedAt?: number) => ConfirmedAdaptation | null;
+  undoConfirmed: (change: ConfirmedAdaptation, previous: ConfirmedAdaptation | undefined) => boolean;
   clearConfirmed: (weekKey: string) => void;
   getConfirmed: (weekKey: string) => ConfirmedAdaptation | undefined;
 };
@@ -81,8 +82,14 @@ export const useAdaptationStore = create<AdaptationStore>()(
         const preview = get().previews[weekKey];
         if (!preview || preview.conflicts.length > 0) return null;
         if (adaptationNeedsPro(preview.overlays, preview.requiresPro)) assertProAccess('schedule-changes');
+        const prior = get().confirmed[weekKey];
+        const changedIds = new Set(preview.overlays.map(overlay => overlay.scheduledSessionId));
         const confirmed: ConfirmedAdaptation = {
           ...preview,
+          overlays: [
+            ...(prior?.overlays.filter(overlay => !changedIds.has(overlay.scheduledSessionId)) ?? []),
+            ...preview.overlays,
+          ],
           confirmedAt,
           confirmation: 'confirmed',
         };
@@ -96,6 +103,17 @@ export const useAdaptationStore = create<AdaptationStore>()(
           };
         });
         return confirmed;
+      },
+
+      undoConfirmed: (change, previous) => {
+        if (get().confirmed[change.weekKey] !== change) return false;
+        set(state => {
+          const confirmed = { ...state.confirmed };
+          if (previous) confirmed[change.weekKey] = previous;
+          else delete confirmed[change.weekKey];
+          return { confirmed };
+        });
+        return true;
       },
 
       clearConfirmed: weekKey => {

@@ -89,16 +89,16 @@ test('routes tab exposes offline-map deletion and saved-route deletion controls'
   assert.match(training, /routeOfflineDeleteButtonLabel/);
 });
 
-test('route builder keeps snap-to-path visible without exposing direct mode', () => {
+test('route builder calculates paths automatically without a snap-to-path control', () => {
   const routeBuilder = fs.readFileSync('app/(tabs)/training/route-builder.tsx', 'utf8');
-  assert.match(routeBuilder, /Snap to paths/);
+  assert.doesNotMatch(routeBuilder, /Snap to paths/);
+  assert.match(routeBuilder, /await snapRouteToPaths\(waypoints\)/);
   assert.doesNotMatch(routeBuilder, />Direct</);
   assert.match(routeBuilder, /routeMarker/);
   assert.match(routeBuilder, /routeMarkerCore/);
   assert.match(routeBuilder, /backgroundColor: isStart \? C\.positive : isEnd \? C\.primary : C\.card/);
   assert.match(routeBuilder, /backgroundColor: '#FFFFFF'/);
-  // Crisp 18px marker with a 6px white core; no drop shadow (annotations are
-  // rasterized and a shadow blurs into a blob).
+  // Crisp 18-point marker with a 6-point white core.
   assert.match(routeBuilder, /routeMarker: \{\s+width: 18,\s+height: 18,/);
   assert.match(routeBuilder, /routeMarkerCore: \{\s+width: 6,\s+height: 6,/);
   assert.doesNotMatch(routeBuilder, /shadowOpacity: 0\.18/);
@@ -108,13 +108,30 @@ test('route builder keeps snap-to-path visible without exposing direct mode', ()
   assert.doesNotMatch(routeBuilder, /routeMarkerText/);
 });
 
+test('route editor separates two-finger camera gestures from held marker moves and reversible stats', () => {
+  const map = fs.readFileSync('src/components/maps/MapComponents.native.tsx', 'utf8');
+  const editor = fs.readFileSync('app/(tabs)/training/route-builder.tsx', 'utf8');
+  assert.match(map, /scrollEnabled=\{!editableRoute && scrollEnabled\}/);
+  assert.match(map, /Gesture\.Pan\(\)\.minPointers\(2\)\.maxPointers\(2\)/);
+  assert.match(map, /numberOfPointers === 2 && \(x \|\| y\)\) scheduleOnRN\(moveCamera/);
+  assert.match(map, /Gesture\.Pinch\(\)[\s\S]*?numberOfPointers !== 2[\s\S]*?scheduleOnRN\(scaleCamera/);
+  assert.match(map, /MARKER_HOLD_MS = 1000/);
+  assert.match(map, /activateAfterLongPress\(MARKER_HOLD_MS\)[\s\S]*?scheduleOnRN\(lift\)/);
+  assert.match(map, /drag\.blocksExternalGesture\(editor\.mapTap\)/);
+  assert.match(editor, /editableRoute/);
+  assert.match(editor, /onLift=.*impactAsync\(ImpactFeedbackStyle\.Light\)/);
+  assert.match(editor, /setStatsExpanded\(expanded => !expanded\);\s+void selectionAsync\(\)/);
+  assert.match(editor, /statsExpanded \? 'chevron-down' : 'chevron-up'/);
+  assert.match(editor, /<DisclosureBody open=\{statsExpanded\}/);
+});
+
 test('planned and saved route lines are solid; only snap failure is dashed and labeled', () => {
   const runScreen = fs.readFileSync('app/(tabs)/training/index.tsx', 'utf8');
   const routeBuilder = fs.readFileSync('app/(tabs)/training/route-builder.tsx', 'utf8');
   assert.doesNotMatch(runScreen, /lineDashPattern/);
   assert.equal((routeBuilder.match(/lineDashPattern=/g) ?? []).length, 1);
-  assert.match(routeBuilder, /Couldn't snap to roads or paths\. This is not a valid route yet\./);
-  assert.match(routeBuilder, /Snap failed — retry to rebuild the path/);
+  assert.match(routeBuilder, /Couldn’t find a route between these points\./);
+  assert.match(routeBuilder, /Couldn’t calculate a route/);
 });
 
 test('native Mapbox route lines render as solid cased lines without route-dot fallback', () => {

@@ -29,6 +29,7 @@ export type ActiveIndoorRideStore = {
   startedAt:             number | null;
   pausedAt:              number | null;
   pausedDurationMs:      number;
+  recordingPauses: { startTime: number; endTime: number }[];
   scheduledSessionId:    string | null;
   plannedWorkout:        RichWorkout | null;
   currentIntervalIndex:  number;
@@ -48,7 +49,7 @@ export type ActiveIndoorRideStore = {
   resume:               () => void;
   advanceInterval:      () => void;
   skipInterval:         () => void;
-  setHeartRateBpm:      (bpm: number | null, sampledAt?: number) => void;
+  appendHeartRate: (workoutId: string, samples: IndoorHeartRateSample[]) => void;
   setCadenceRpm:        (rpm: number | null) => void;
   setPowerWatts:        (watts: number | null) => void;
   setResistanceLevel:   (level: string | null) => void;
@@ -62,7 +63,7 @@ export type ActiveIndoorRideStore = {
 
 const IDLE_STATE: Pick<
   ActiveIndoorRideStore,
-  | 'workoutInstanceId' | 'isActive' | 'isPaused' | 'startedAt' | 'pausedAt' | 'pausedDurationMs'
+  | 'workoutInstanceId' | 'isActive' | 'isPaused' | 'startedAt' | 'pausedAt' | 'pausedDurationMs' | 'recordingPauses'
   | 'scheduledSessionId' | 'plannedWorkout' | 'currentIntervalIndex' | 'heartRateBpm' | 'heartRateSamples' | 'cadenceRpm'
   | 'powerWatts' | 'resistanceLevel' | 'rpe' | 'equipmentDistance' | 'completionRequestedAt'
 > = {
@@ -72,6 +73,7 @@ const IDLE_STATE: Pick<
   startedAt:             null,
   pausedAt:              null,
   pausedDurationMs:      0,
+  recordingPauses: [],
   scheduledSessionId:    null,
   plannedWorkout:        null,
   currentIntervalIndex:  0,
@@ -86,7 +88,7 @@ const IDLE_STATE: Pick<
 };
 
 export function activeIndoorRideElapsedSeconds(
-  state: Pick<ActiveIndoorRideStore, 'startedAt' | 'isPaused' | 'pausedAt' | 'pausedDurationMs'>,
+  state: Pick<ActiveIndoorRideStore, 'startedAt' | 'isPaused' | 'pausedAt' | 'pausedDurationMs' | 'recordingPauses'>,
   now = Date.now(),
 ): number {
   return elapsedSecondsExcludingPause({
@@ -124,6 +126,9 @@ export const useActiveIndoorRideStore = create<ActiveIndoorRideStore>()(persist(
       isPaused: false,
       pausedAt: null,
       pausedDurationMs: state.pausedDurationMs + pausedFor,
+      recordingPauses: state.pausedAt == null ? state.recordingPauses : [
+        ...state.recordingPauses, { startTime: state.pausedAt, endTime: now },
+      ],
     });
   },
 
@@ -145,12 +150,14 @@ export const useActiveIndoorRideStore = create<ActiveIndoorRideStore>()(persist(
     ),
   })),
 
-  setHeartRateBpm:      (bpm, sampledAt = Date.now()) => set(state => ({
-    heartRateBpm: bpm,
-    heartRateSamples: bpm == null
-      ? state.heartRateSamples
-      : appendIndoorHeartRateSample(state.heartRateSamples, { timestamp: sampledAt, bpm, source: 'healthkit' }),
-  })),
+  appendHeartRate: (workoutId, samples) => set(state => {
+    if (!state.isActive || state.isPaused || state.startedAt == null
+      || state.completionRequestedAt != null || state.workoutInstanceId !== workoutId) return state;
+    const heartRateSamples = samples
+      .filter(sample => sample.timestamp >= state.startedAt! && sample.timestamp <= Date.now())
+      .reduce((result, sample) => appendIndoorHeartRateSample(result, sample), state.heartRateSamples);
+    return heartRateSamples === state.heartRateSamples ? state : { heartRateSamples };
+  }),
   setCadenceRpm:        rpm    => set({ cadenceRpm: rpm }),
   setPowerWatts:        watts  => set({ powerWatts: watts }),
   setResistanceLevel:   level  => set({ resistanceLevel: level }),

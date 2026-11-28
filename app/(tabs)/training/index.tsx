@@ -1,3 +1,4 @@
+import Button from '../../../src/components/ui/Button';
 import { assertProAccess, requireProAccess } from '../../../src/lib/pro-access';
 import FeatureTourScrollView from '../../../src/components/featureTour/FeatureTourScrollView';
 import { LegacyBackControl } from '../../../src/components/layout/NavigationEscape';
@@ -20,6 +21,8 @@ import type { RaceEventSnapshot } from '../../../src/types/raceLink';
 import { createRaceActivityLink, raceEventSnapshot } from '../../../src/utils/raceLink';
 import { todayDateOnly } from '../../../src/utils/dateOnly';
 import { useTrainingPlanStore } from '../../../src/store/trainingPlanStore';
+import { intervalAtElapsed } from '../../../src/utils/activityTracking';
+import DisclosureBody from '../../../src/components/ui/DisclosureBody';
 import { FittedMetricText, livePrimaryMetricBasis } from '../../../src/components/activity/ActiveOutdoorSession';
 import {
   INITIAL_PACE_CUE_STATE,
@@ -58,6 +61,7 @@ import { useCustomWorkoutStore } from '../../../src/store/customWorkoutStore';
 import { useCalibration, useProfileStore } from '../../../src/store/profileStore';
 import { useWeekPlan } from '../../../src/hooks/useWeekPlan';
 import { useScheduledSessions } from '../../../src/hooks/useScheduledSessions';
+import { canStartScheduledWorkout } from '../../../src/utils/todayTraining';
 import { useExperienceModeAllows } from '../../../src/hooks/useExperienceMode';
 import { addDays as addCalendarDays, toYMD } from '../../../src/utils/calendarEngine';
 import type { RichWorkout } from '../../../src/types/workout';
@@ -858,7 +862,12 @@ function liveRunCompletionKey(
   return runCompletionKey(workoutInstanceId, startedAt);
 }
 
-function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void; fullScreen?: boolean }) {
+function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activityRunMode }: {
+  onFinished?: (activityId?: string) => void;
+  fullScreen?: boolean;
+  requestedSessionId?: string;
+  activityRunMode?: string;
+}) {
   const C = useColors();
   const router = useRouter();
   const mode = useThemeMode();
@@ -910,11 +919,13 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     elevationGainFt,
     coordinates,
     runMode,
+    standaloneRunWalk,
     goalMinutes,
     goalMiles,
     targetPaceSecPerMile,
     raceLink,
     plannedWorkout,
+    scheduledSessionId: activeScheduledSessionId,
     workoutInstanceId,
     watchRecording,
     completionRequestedAt,
@@ -944,13 +955,19 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
   } = useActiveRunStore();
   const weekPlan = useWeekPlan();
   const activeScheduled = useScheduledSessions(weekPlan);
-  const todayPlannedSession = activeScheduled.activeTodayRun;
+  const requestedSession = requestedSessionId
+    ? activeScheduled.activeTodaySessions.find(session =>
+      session.scheduledSessionId === requestedSessionId && canStartScheduledWorkout(session)) ?? null
+    : activeScheduled.activeTodayRun;
+  const todayPlannedSession = isActive
+    ? (activeScheduledSessionId ? activeScheduled.getSessionById(activeScheduledSessionId) : null)
+    : requestedSession;
   const todayPlannedWorkout = todayPlannedSession?.richWorkout ?? null;
   const todayYMD = toYMD(new Date());
   const customRuns = useCustomWorkoutStore(s => s.customRuns);
   const selectedTodayCustomRunId = useCustomWorkoutStore(s => s.selectedTodayCustomRunId);
   const selectedTodayDate = useCustomWorkoutStore(s => s.selectedTodayDate);
-  const selectedCustomRun = selectedTodayDate === todayYMD
+  const selectedCustomRun = !activityRunMode && !requestedSessionId && selectedTodayDate === todayYMD
     ? customRuns.find(run => run.id === selectedTodayCustomRunId) ?? null
     : null;
   const selectedCustomWorkout = useMemo(
@@ -959,6 +976,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
   );
   const workoutForStart = selectedCustomWorkout ?? todayPlannedWorkout;
   const usingCustomWorkout = Boolean(selectedCustomWorkout);
+  const runWalkForStart = usingCustomWorkout ? null : todayPlannedSession?.runWalk;
   const routeAttachment = useRouteStore(s => s.routeAttachment);
   const attachedRoute = useRouteStore(s => s.routes.find(r => r.id === s.routeAttachment.routeId) ?? null);
   const plannedRoute=useMemo(()=>effectiveAttachedRoute(attachedRoute,routeAttachment),[attachedRoute,routeAttachment]);
@@ -975,7 +993,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
   const [permission, setPermission] = useState<TrackingPermissionState>({ foreground: 'unknown', background: 'unknown' });
   const [turnGuidance, setTurnGuidance] = useState<RouteGuidancePlan | null>(null);
   const [turnGuidanceProgress, setTurnGuidanceProgress] = useState<RouteGuidanceProgress | null>(null);
-  const [pendingMode, setPendingMode] = useState<RunMode>(() => (selectedCustomWorkout ? 'workout' : 'quick'));
+  const [pendingMode, setPendingMode] = useState<RunMode>(() => (requestedSessionId || selectedCustomWorkout ? 'workout' : 'quick'));
   useEffect(() => {
     if (isActive || !raceParams.raceId || selectedRaceParam.current === raceParams.raceId) return;
     const event = raceEvents.find(item => item.id === raceParams.raceId);
@@ -986,9 +1004,16 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
   // "Save & use today" from the builder selects a custom run for today; the
   // Active tab must then be ready to run it, not fall back to Quick Start.
   useEffect(() => {
-    if (selectedCustomWorkout?.id && !isActive && !raceParams.raceId) setPendingMode('workout');
-  }, [selectedCustomWorkout?.id, isActive, raceParams.raceId]);
-  const [pendingEnvironment, setPendingEnvironment] = useState<RunEnvironment>(() => lastEnvironmentPreference);
+    if ((requestedSessionId || selectedCustomWorkout?.id) && !isActive && !raceParams.raceId) setPendingMode('workout');
+  }, [requestedSessionId, selectedCustomWorkout?.id, isActive, raceParams.raceId]);
+  const requestedWorkoutUnavailable = Boolean(requestedSessionId && pendingMode === 'workout' && !workoutForStart && !runWalkForStart);
+  const [pendingEnvironment, setPendingEnvironment] = useState<RunEnvironment>(() => activityRunMode ? 'outdoor' : lastEnvironmentPreference);
+  useEffect(() => {
+    if (activityRunMode && !isActive) {
+      setPendingEnvironment('outdoor');
+      setPendingMode(requestedSessionId ? 'workout' : 'quick');
+    }
+  }, [activityRunMode, requestedSessionId, isActive]);
   const [pendingTreadmillPlacement, setPendingTreadmillPlacement] = useState<TreadmillPhonePlacement>(() => treadmillPhonePlacementDefault);
   const [showTreadmillCompletion, setShowTreadmillCompletion] = useState(false);
   const [voicePanelOpen, setVoicePanelOpen] = useState(false);
@@ -1017,6 +1042,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
   const coachMomentRef = useRef(0);
   const goalDoneRef = useRef(false);
   const stopInFlightRef = useRef(false);
+  const [savingRun, setSavingRun] = useState(false);
   const lastMirroredAutoPauseDecisionRef = useRef<number | null>(null);
   const activeMapRef = useRef<MapViewRef>(null);
   const [mapType, setMapType] = useState<'standard' | 'hybrid'>('standard');
@@ -1183,6 +1209,10 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
   }, [clearCompletionRequest, completionRequestedAt, isActive]);
 
   async function start(confirmedRaceDate?: string) {
+    if (requestedWorkoutUnavailable) {
+      Alert.alert('Workout unavailable', 'Check Calendar for the latest schedule, or choose another run mode.');
+      return;
+    }
     if (!activeSessionStoresHydrated()) {
       Alert.alert('Restoring session', 'StrideOS is restoring your active-session state. Try again in a moment.');
       return;
@@ -1225,7 +1255,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
       pendingMode === 'time'     ? { mode: 'time', goalMinutes: goalMinutesInput } :
       pendingMode === 'distance' ? { mode: 'distance', goalMiles: toMiles(goalMilesInput) } :
       pendingMode === 'race'     ? { mode: 'race', goalMiles: toMiles(raceMilesInput), targetPaceSecPerMile: toSecPerMile(racePaceSecInput) } :
-      pendingMode === 'workout' && startWorkout ? { mode: 'workout', scheduledSessionId: usingCustomWorkout ? undefined : todayPlannedSession?.scheduledSessionId } :
+      pendingMode === 'workout' && (startWorkout || runWalkForStart) ? { mode: 'workout', scheduledSessionId: usingCustomWorkout ? undefined : todayPlannedSession?.scheduledSessionId } :
       { mode: 'quick' };
     const raceOwner = pendingMode === 'race' && pendingRaceEvent ? captureOwnerLease() : null;
     if (pendingMode === 'race' && pendingRaceEvent) {
@@ -1251,6 +1281,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
       config.goalMiles = pendingRaceEvent.distanceMeters / 1609.344;
     }
     config.environment = pendingEnvironment;
+    config.standaloneRunWalk = activityRunMode === 'run_walk' && config.mode === 'quick';
     if (pendingEnvironment === 'indoor') {
       config.treadmillPhonePlacement = pendingTreadmillPlacement;
       setTreadmillPhonePlacementDefault(pendingTreadmillPlacement);
@@ -1295,7 +1326,8 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     config.routeSnapshot=pendingEnvironment==='outdoor'?plannedRoute:null;
     startRun(startWorkout, config);
     const firstSegment = startWorkout ? workoutSegments(startWorkout)[0] : null;
-    speakCue(firstSegment ? `Starting workout. ${segmentStartCue(firstSegment, 0, imp)}` : 'Starting workout.', 'interval');
+    if (config.standaloneRunWalk) speakCue('Begin running.', 'runWalk');
+    else speakCue(firstSegment ? `Starting workout. ${segmentStartCue(firstSegment, 0, imp)}` : 'Starting workout.', 'interval');
     const activeRun = useActiveRunStore.getState();
     const activeWorkoutInstanceId = activeRun.workoutInstanceId ?? '';
     await startRunLiveActivity({
@@ -1328,8 +1360,8 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
       } else if (config.mode === 'race') {
         const raceDistance = config.goalMiles == null ? raceMilesInput : Number((config.goalMiles * (imp ? 1 : 1.609344)).toFixed(2));
         speakCue(`Race mode. Target pace ${paceLabel(racePaceSecInput)} per ${unitWord} over ${raceDistance} ${unitWord}s. Hold back the first ${unitWord}.`, 'pace');
-      } else if (config.mode === 'workout' && startWorkout) {
-        speakCue(`${startWorkout.title}. ${startWorkout.purpose ?? ''}`);
+      } else if (config.mode === 'workout') {
+        speakCue(`${startWorkout?.title ?? todayPlannedSession?.title ?? 'Run / Walk'}. ${startWorkout?.purpose ?? todayPlannedSession?.purpose ?? ''}`);
       } else if (selectedRoute) {
         speakCue(`Route: ${selectedRoute.name}. ${selectedRoute.segments.length} interval markers set.`, 'navigation');
       }
@@ -1407,6 +1439,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     }
     if (stopInFlightRef.current) return;
     stopInFlightRef.current = true;
+    setSavingRun(true);
     try {
     const endingState = useActiveRunStore.getState();
     const endedAt = endingState.completionRequestedAt ?? Date.now();
@@ -1428,6 +1461,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     const completedGoalPlanId = todayPlannedSession?.goalPlanId;
 
     const keepLinkedRace = Boolean(finalState.raceLink && endedAt > (finalState.startTime ?? endedAt));
+    let savedActivityId: string | undefined;
     if (finalElapsed >= 300 || keepLinkedRace) {
       const modeNote =
         runMode === 'time' && goalMinutes ? ` · Time goal ${goalMinutes} min` :
@@ -1435,7 +1469,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
         runMode === 'race' && goalMiles ? ` · Race ${goalMiles.toFixed(1)} mi${targetPaceSecPerMile ? ` @ target ${paceLabel(targetPaceSecPerMile)}/mi` : ''}` :
         runMode === 'workout' && plannedWorkout ? ` · Workout: ${plannedWorkout.title}` :
         '';
-      await saveLiveRun(
+      savedActivityId = await saveLiveRun(
         {
           completionKey: id,
           workoutInstanceId: finalState.workoutInstanceId ?? undefined,
@@ -1450,6 +1484,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
           routeCoordinates,
           activityMetrics: capturedRunTelemetryMetrics(finalState, endedAt),
           distanceSource: 'gps',
+          activitySubtype: finalState.standaloneRunWalk ? 'run_walk' : undefined,
           type: runMode === 'race' ? 'tempo' : runMode === 'workout' && plannedWorkout ? plannedWorkout.type : 'easy_run',
           intensity: runMode === 'race' ? 'hard' : 'easy',
           durationMinutes: finalElapsed / 60,
@@ -1488,13 +1523,13 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     }
     finishRun();
     setElapsed(0);
-    onFinished?.();
-    if (finalElapsed >= 300 || keepLinkedRace) Alert.alert('Run saved', `${finalDurationMin} min · ${finalDistanceMiles.toFixed(2)} mi saved to Activity Log.${finalState.raceLink?.outcome === 'unrecorded' ? ' Review the saved run to confirm its race result.' : ''}`);
-    else Alert.alert('Run discarded', 'Runs under 5 minutes are not saved.');
+    onFinished?.(savedActivityId);
+    if (!savedActivityId) Alert.alert('Run discarded', 'Runs under 5 minutes are not saved.');
     } catch {
       Alert.alert('Run not yet saved', 'Your recording has not been cleared. Unlock the device, confirm the original account, and retry saving.');
     } finally {
       stopInFlightRef.current = false;
+      setSavingRun(false);
     }
   }
 
@@ -1506,6 +1541,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
   async function completeIndoorRun(result: FinalDistanceResult) {
     if (stopInFlightRef.current) return;
     stopInFlightRef.current = true;
+    setSavingRun(true);
     try {
     setShowTreadmillCompletion(false);
     const captured = treadmillCompletionRef.current;
@@ -1531,13 +1567,14 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     const completedTrainingBlockId = todayPlannedSession?.trainingBlockId;
     const completedGoalPlanId = todayPlannedSession?.goalPlanId;
 
+    let savedActivityId: string | undefined;
     if (movingSeconds >= 300) {
       const modeNote =
         runMode === 'time' && goalMinutes ? ` · Time goal ${goalMinutes} min` :
         runMode === 'workout' && plannedWorkout ? ` · Workout: ${plannedWorkout.title}` :
         '';
       const recalculatedPaceSecPerMile = safePaceSecPerMile(finalDistanceMiles, movingSeconds);
-      await saveLiveRun(
+      savedActivityId = await saveLiveRun(
         {
           completionKey: id,
           workoutInstanceId: captured?.workoutInstanceId ?? latestState.workoutInstanceId ?? undefined,
@@ -1596,14 +1633,14 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     }
     finishRun();
     setElapsed(0);
-    onFinished?.();
-    if (movingSeconds >= 300) Alert.alert('Run saved', `${finalDurationMin} min · ${finalDistanceMiles.toFixed(2)} mi saved to Activity Log.`);
-    else Alert.alert('Run discarded', 'Runs under 5 minutes are not saved.');
+    onFinished?.(savedActivityId);
+    if (!savedActivityId) Alert.alert('Run discarded', 'Runs under 5 minutes are not saved.');
     } catch {
       setShowTreadmillCompletion(true);
       Alert.alert('Run not yet saved', 'Your recording has not been cleared. Unlock the device, confirm the original account, and retry saving.');
     } finally {
       stopInFlightRef.current = false;
+      setSavingRun(false);
     }
   }
 
@@ -1642,9 +1679,16 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
   const zoneStatus = targetZone
     ? zoneStatusForHeartRate(heartRateBpm, targetZone, calibration?.hrZones)
     : { label: heartRateBpm ? `${heartRateBpm}` : 'HR', detail: heartRateBpm ? 'bpm' : 'NO TARGET', tone: 'unknown' as const, guidance: null };
-  const runWalkIntervals = useMemo(() => runWalkIntervalsForSession(todayPlannedSession), [todayPlannedSession]);
-  const coachingTotalSeconds = runMode === 'workout' && plannedWorkout
-    ? plannedWorkout.durationMinutes * 60
+  const runWalkIntervals = useMemo<RunWalkInterval[]>(() => {
+    if (standaloneRunWalk) return Array.from({ length: 12 }, (_, index) => ({
+      kind: index % 2 === 0 ? 'run' : 'walk', durationSeconds: index % 2 === 0 ? 60 : 90,
+    }));
+    return runMode === 'workout' ? runWalkIntervalsForSession(todayPlannedSession) : [];
+  }, [standaloneRunWalk, runMode, todayPlannedSession]);
+  const liveRunWalkInterval = runWalkIntervals.length ? intervalAtElapsed(runWalkIntervals, elapsed) : null;
+  const workoutDuration = plannedWorkout?.durationMinutes ?? todayPlannedSession?.runWalk?.totalMinutes;
+  const coachingTotalSeconds = runMode === 'workout' && workoutDuration
+    ? workoutDuration * 60
     : runMode === 'time' && goalMinutes
       ? goalMinutes * 60
       : runMode === 'distance' && goalMiles && avgPaceSecPerMile
@@ -1958,7 +2002,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
   }, [currentIntervalIndex, currentPaceSecPerMile, currentWorkoutSegment, elapsed, environment, imp, isActive, isPaused, runMode]);
 
   useEffect(() => {
-    if (!isActive || isPaused || runMode !== 'workout' || !todayPlannedSession?.runWalk || runWalkIntervals.length === 0) return;
+    if (!isActive || isPaused || runWalkIntervals.length === 0) return;
     const cue = evaluateRunWalkCue({
       intervals: runWalkIntervals,
       elapsedSeconds: elapsed,
@@ -1966,7 +2010,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
     });
     runWalkCueRef.current = elapsed;
     if (cue) speakCue(cue.text, 'runWalk');
-  }, [elapsed, isActive, isPaused, runMode, runWalkIntervals, todayPlannedSession?.runWalk]);
+  }, [elapsed, isActive, isPaused, runWalkIntervals]);
 
   useEffect(() => {
     if (!isActive || isPaused || elapsed < 240 || (!voiceCuePreferences.technique && !voiceCuePreferences.motivation)) return;
@@ -2142,38 +2186,12 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
           </View>
         </ScrollView>
         <View style={[styles.runControlPanel, { backgroundColor: panelBg, borderTopColor: C.border, paddingBottom: (fullScreen ? insets.bottom : 0) + spacing.md }]}>
-          {isPaused ? (
-            <TouchableOpacity
-              style={[styles.resumePill, { backgroundColor: C.positive }]}
-              onPress={resume}
-              activeOpacity={0.82}
-              accessibilityRole="button"
-              accessibilityLabel="Resume run"
-            >
-              <Ionicons name="play" size={18} color={C.onPrimary} />
-              <Text style={[styles.resumePillText, { color: C.onPrimary }]}>RESUME RUN</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity
-              style={[styles.pauseCircle, { backgroundColor: C.primary, alignSelf: 'center' }]}
-              onPress={pause}
-              activeOpacity={0.82}
-              accessibilityRole="button"
-              accessibilityLabel="Pause run"
-            >
-              <Ionicons name="pause" size={28} color={C.onPrimary} />
-            </TouchableOpacity>
-          )}
-          <TouchableOpacity
-            style={[styles.stopRunPill, { backgroundColor: C.critical }]}
-            onPress={requestStop}
-            activeOpacity={0.82}
-            accessibilityRole="button"
-            accessibilityLabel={raceLink ? 'End race, choose outcome' : 'Stop run'}
-          >
-            <Ionicons name="stop-circle" size={18} color="#FFFFFF" />
-            <Text style={styles.stopRunPillText}>{raceLink ? 'END RACE' : 'STOP RUN'}</Text>
-          </TouchableOpacity>
+          <Button size="live" label={isPaused ? 'Resume run' : 'Pause run'}
+            icon={isPaused ? 'play' : 'pause'} variant={isPaused ? 'primary' : 'secondary'}
+            disabled={savingRun} onPress={isPaused ? resume : pause} />
+          <Button size="live" label={raceLink ? 'End race' : 'Finish run'} icon="stop-circle-outline"
+            variant={isPaused || savingRun ? 'primary' : 'secondary'}
+            busyLabel={savingRun ? 'Saving workout…' : undefined} onPress={requestStop} />
         </View>
         <TreadmillCompletionSheet
           visible={showTreadmillCompletion}
@@ -2204,6 +2222,13 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
             ))}
           </View>
           {goalPanel}
+        {standaloneRunWalk && liveRunWalkInterval && (
+          <View style={[styles.workoutDetailCard, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
+            <Text style={[styles.goalConfigValue, { color: C.text }]}>
+              {runWalkIntervals[liveRunWalkInterval.index]?.kind === 'run' ? 'Run' : 'Walk'} · {fmtClockDuration(liveRunWalkInterval.intervalRemaining)}
+            </Text>
+          </View>
+        )}
           <View style={styles.runStatusChipRow}>
             <View style={[styles.runStatusChip, { backgroundColor: zoneToneColor + '22', borderColor: zoneToneColor }]}>
               <Text style={[styles.runStatusChipText, { color: zoneToneColor }]}>{zoneStatus.label} · {zoneStatus.detail}</Text>
@@ -2329,7 +2354,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
           </View>
           <Ionicons name={voicePanelOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.primary} />
         </TouchableOpacity>
-        {voicePanelOpen ? (
+        <DisclosureBody open={voicePanelOpen}>
           <View style={[styles.voicePanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
             {RUN_VOICE_OPTIONS.map(option => (
               <View key={option.key} style={[styles.voiceRow, { borderBottomColor: C.border }]}>
@@ -2380,7 +2405,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
               <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
             </TouchableOpacity>
           </View>
-        ) : null}
+        </DisclosureBody>
         <View style={[styles.watchStatusPanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
           {watchConnection}
           {__DEV__ && showWatchSyncDetails ? <WatchStatusDiagnostics status={{ ...watchStatus, lastError: null }} mutedColor={C.textMuted} warningColor={C.warning} detailed /> : null}
@@ -2418,7 +2443,7 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
                     accessibilityLabel={`${option.label} run mode`}
                   >
                     <Ionicons name={option.icon} size={16} color={active ? C.primary : C.textMuted} />
-                    <Text style={[styles.modeChipText, { color: active ? C.primary : C.textMuted }]}>{option.label}</Text>
+                    <Text style={[styles.modeChipText, { color: active ? C.primary : C.textMuted }]}>{activityRunMode === 'run_walk' && option.key === 'quick' ? 'Run / Walk' : option.label}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -2539,26 +2564,26 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
               </>
             ) : null}
             {pendingMode === 'workout' ? (
-              workoutForStart ? (
+              workoutForStart || runWalkForStart ? (
                 <View style={[styles.workoutDetailCard, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
                   <View style={{ flex: 1, gap: 6 }}>
-                    <Text style={[styles.goalConfigValue, { color: C.text }]}>{workoutForStart.title}</Text>
+                    <Text style={[styles.goalConfigValue, { color: C.text }]}>{workoutForStart?.title ?? todayPlannedSession?.title}</Text>
                     <Text style={[styles.goalConfigLabel, { color: C.textMuted }]}>
-                      {workoutForStart.purpose}
+                      {workoutForStart?.purpose ?? todayPlannedSession?.purpose}
                     </Text>
-                    {todayPlannedSession?.runWalk ? (
+                    {runWalkForStart ? (
                       <Text style={[styles.workoutDetailText, { color: C.textMuted }]}>
-                        {todayPlannedSession.runWalk.totalMinutes} min · {todayPlannedSession.runWalk.rounds} rounds · RPE {todayPlannedSession.runWalk.rpe}
+                        {runWalkForStart.totalMinutes} min · {runWalkForStart.rounds} rounds · RPE {runWalkForStart.rpe}
                       </Text>
-                    ) : (
+                    ) : workoutForStart ? (
                       <Text style={[styles.workoutDetailText, { color: C.textMuted }]}>
                         {workoutForStart.durationMinutes} min · Zone {workoutForStart.hrZoneTarget} · RPE {workoutForStart.rpeRange[0]}-{workoutForStart.rpeRange[1]}
                       </Text>
-                    )}
+                    ) : null}
                     <Text style={[styles.workoutDetailText, { color: C.textMuted }]} numberOfLines={2}>
-                      {todayPlannedSession?.mainSet ?? workoutForStart.mainSet.map(segment => segment.instructions).join(' ')}
+                      {(usingCustomWorkout ? undefined : todayPlannedSession?.mainSet) ?? workoutForStart?.mainSet.map(segment => segment.instructions).join(' ')}
                     </Text>
-                    {!usingCustomWorkout && todayPlannedWorkout ? (
+                    {!usingCustomWorkout && todayPlannedSession ? (
                       <>
                         <TouchableOpacity
                           style={[styles.inlineDetailButton, { backgroundColor: C.card, borderColor: C.border }]}
@@ -2601,17 +2626,19 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
                 </View>
               ) : (
                 <View style={[styles.workoutDetailCard, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
-                  <Text style={[styles.goalConfigValue, { color: C.text }]}>No workout selected</Text>
+                  <Text style={[styles.goalConfigValue, { color: C.text }]}>
+                    {requestedSessionId ? 'Workout unavailable' : 'No workout selected'}
+                  </Text>
                   <Text style={[styles.workoutDetailText, { color: C.textMuted }]}>
-                    Build a time, distance, pace, and HR-zone workout for outdoor runs or treadmill sessions.
+                    {requestedSessionId ? 'Check Calendar for the latest schedule, or choose another run mode.'
+                      : 'Build a time, distance, pace, and HR-zone workout for outdoor runs or treadmill sessions.'}
                   </Text>
                   <TouchableOpacity
                     style={[styles.inlineCompletionButton, { backgroundColor: C.primary }]}
-                    onPress={() => router.push('/(tabs)/training/run-creator' as never)}
+                    onPress={() => router.push(requestedSessionId ? '/(tabs)/calendar' : '/(tabs)/training/run-creator')}
                     accessibilityRole="button"
-                    accessibilityLabel="Build custom running workout"
                   >
-                    <Text style={[styles.inlineCompletionText, { color: C.onPrimary }]}>Build Workout</Text>
+                    <Text style={[styles.inlineCompletionText, { color: C.onPrimary }]}>{requestedSessionId ? 'Open Calendar' : 'Build Workout'}</Text>
                   </TouchableOpacity>
                 </View>
               )
@@ -2619,11 +2646,13 @@ function ActiveTab({ onFinished, fullScreen = false }: { onFinished?: () => void
 
             <FeatureTourTarget targetId="running.start">
             <TouchableOpacity
-              style={[styles.startRunPill, { backgroundColor: C.primary }]}
+              style={[styles.startRunPill, { backgroundColor: C.primary }, requestedWorkoutUnavailable && { opacity: 0.45 }]}
+              disabled={requestedWorkoutUnavailable}
               onPress={() => { void start(); }}
               activeOpacity={0.82}
               accessibilityRole="button"
               accessibilityLabel="Start run"
+              accessibilityState={{ disabled: requestedWorkoutUnavailable }}
             >
               <Ionicons name="play" size={20} color={C.onPrimary} />
               <Text style={[styles.resumePillText, { color: C.onPrimary }]}>
@@ -3741,7 +3770,7 @@ export default function RunningScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const navigation = useNavigation();
-  const params = useLocalSearchParams<{ tab?: string; scheduledSessionId?: string; raceId?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; scheduledSessionId?: string; raceId?: string; activityRunMode?: string }>();
   const [tab, setTab] = useState<RunTab>('plan');
   useFeatureTour('running', targetId => {
     if (targetId !== 'running.tabs' && targetId !== 'running.tab.active') setTab('active');
@@ -3781,12 +3810,18 @@ export default function RunningScreen() {
     if (params.tab === 'routes') setTab('routes');
     if (params.tab === 'hydration') setTab('hydration');
     if (params.tab === 'plan') setTab('plan');
-  }, [params.tab, params.scheduledSessionId]);
+  }, [params.tab, params.scheduledSessionId, params.activityRunMode]);
+
+  function returnToPlan(activityId?: string) {
+    setTab('plan');
+    if (activityId) router.push({ pathname: '/(tabs)/activity/[activityId]', params: { activityId, justSaved: 'new' } });
+    if (params.scheduledSessionId || params.activityRunMode) router.setParams({ tab: 'plan', scheduledSessionId: undefined, activityRunMode: undefined });
+  }
 
   if (isRunning) {
     return (
       <View style={{ flex: 1, backgroundColor: C.bg }}>
-        <ActiveTab onFinished={() => setTab('plan')} fullScreen />
+        <ActiveTab onFinished={returnToPlan} fullScreen />
       </View>
     );
   }
@@ -3823,7 +3858,7 @@ export default function RunningScreen() {
       {/* Content */}
       <View style={{ flex: 1, paddingHorizontal: 16, paddingBottom: LAYOUT.tabBarPadBottom }}>
         {tab === 'plan'      && <PlanTab />}
-        {tab === 'active'    && <ActiveTab onFinished={() => setTab('plan')} />}
+        {tab === 'active'    && <ActiveTab onFinished={returnToPlan} requestedSessionId={params.scheduledSessionId} activityRunMode={params.activityRunMode} />}
         {tab === 'hydration' && <HydrationTab />}
         {tab === 'routes'    && <RoutesTab onStartRoute={() => setTab('active')} />}
       </View>

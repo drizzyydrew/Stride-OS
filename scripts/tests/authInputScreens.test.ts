@@ -40,7 +40,7 @@ function screen(name: Screen, options: {
       if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
       return [slots[index], (value: any) => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; }];
     } },
-    'expo-router': { useLocalSearchParams: () => options.params ?? {}, router: {
+    'expo-router': { useLocalSearchParams: () => options.params ?? (name === 'sign-in' ? { form: '1' } : {}), router: {
       push: (path: any) => navigation.push(path), replace: (path: any) => navigation.push(path), back() {},
     } },
     'react-native': { Platform: { OS: options.platform ?? 'ios' }, StyleSheet: { create: (value: unknown) => value },
@@ -55,6 +55,7 @@ function screen(name: Screen, options: {
       autofill++;
       await options.finish?.();
     } },
+    '../../src/components/auth/TrailAuthCover': { TrailAuthCover: 'TrailAuthCover' },
     '../../src/components/auth/SocialAuthButtons': { SocialAuthButtons: 'SocialAuthButtons' },
     '../../assets/images/icon.png': 'approved-strideos-icon',
     '../../src/components/layout/NavigationEscape': { LegacyBackControl: 'LegacyBackControl' },
@@ -87,6 +88,16 @@ function screen(name: Screen, options: {
     text: () => nodes().filter(node => node.type === 'Text').map(text).join(' '),
   };
 }
+
+test('the welcome cover opens the original credential form on request', () => {
+  const ui = screen('sign-in', { params: {} });
+  const cover = ui.nodes().find(node => node.type === 'TrailAuthCover');
+  assert.ok(cover);
+  assert.equal(ui.inputs().length, 0);
+  cover.props.signIn();
+  ui.render();
+  assert.equal(ui.inputs().length, 2);
+});
 
 test('forgot-password receives only the trimmed email draft, remains editable, and reset uses edits', async () => {
   const ui = screen('sign-in');

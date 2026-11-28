@@ -8,8 +8,8 @@ import * as SplashScreen from 'expo-splash-screen';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
-import { Image, Platform, View } from 'react-native';
+import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import 'react-native-reanimated';
 
 import { useOnboardingStore } from '../src/store/onboardingStore';
@@ -26,6 +26,8 @@ import AchievementAwardReconciler from '../src/components/achievements/Achieveme
 import AchievementUnlockModal from '../src/components/achievements/AchievementUnlockModal';
 import WatchWorkoutBridge from '../src/components/watch/WatchWorkoutBridge';
 import RunTelemetryBridge from '../src/components/watch/RunTelemetryBridge';
+import KeyboardDismiss from '../src/components/layout/KeyboardDismiss';
+import StrengthRestFeedback from '../src/components/strength/StrengthRestFeedback';
 import RunCompletionRecovery from '../src/components/watch/RunCompletionRecovery';
 import CloudBackupBridge from '../src/components/sync/CloudBackupBridge';
 import HealthActivityWriter from '../src/components/sync/HealthActivityWriter';
@@ -60,13 +62,7 @@ export const unstable_settings = {
 };
 
 SplashScreen.preventAutoHideAsync();
-SplashScreen.setOptions({ duration: 500, fade: true });
-
-// Must stay in lockstep with app.json → plugins → expo-splash-screen
-// (backgroundColor #11100F, imageWidth 220) so both startup frames are the
-// same visual treatment. scripts/tests/startupBranding.test.ts enforces this.
-const SPLASH_BACKGROUND  = '#11100F';
-const SPLASH_IMAGE_WIDTH = 220;
+SplashScreen.setOptions({ duration: 220, fade: true });
 
 export default function RootLayout() {
   return <AccountCleanupGate><AppRootContent /></AccountCleanupGate>;
@@ -76,7 +72,6 @@ function AppRootContent() {
   const initialize = useAuthStore(s => s.initialize);
   const canAccessLocalData = useAuthStore(s => s.canAccessLocalData);
   const mode = useThemeStore(s => s.mode);
-  const [showBrandSplash, setShowBrandSplash] = useState(true);
   const [loaded, error] = useFonts({
     SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
     CormorantGaramond_700Bold,
@@ -88,8 +83,6 @@ function AppRootContent() {
     if (loaded || error) {
       SplashScreen.hideAsync();
       initialize();
-      const timer = setTimeout(() => setShowBrandSplash(false), 850);
-      return () => clearTimeout(timer);
     }
     return undefined;
   }, [loaded, error, initialize]);
@@ -166,26 +159,9 @@ function AppRootContent() {
   }, []);
 
   if (!loaded && !error) return null;
-  if (showBrandSplash) {
-    // Canonical startup treatment — identical composition, scale, and
-    // background to the native Expo splash (see app.json "expo-splash-screen":
-    // splash-logo-transparent.png at 220pt on #11100F), so the native → React handoff has
-    // no visible logo swap in either device appearance.
-    return (
-      <View style={{ flex: 1, backgroundColor: SPLASH_BACKGROUND, alignItems: 'center', justifyContent: 'center' }}>
-        <StatusBar style="light" />
-        <Image
-          source={require('../assets/images/splash-logo-transparent.png')}
-          style={{ width: SPLASH_IMAGE_WIDTH, height: SPLASH_IMAGE_WIDTH }}
-          resizeMode="contain"
-          accessibilityLabel="StrideOS"
-        />
-      </View>
-    );
-  }
-
   return (
     <StrideThemeProvider>
+      <KeyboardDismiss>
       <ObservabilityBridge />
       <NavigationThemeProvider value={getNavigationTheme(mode)}>
         <ToastProvider>
@@ -206,6 +182,7 @@ function AppRootContent() {
       <ActiveLocationTrackingReconciler />
       <WatchWorkoutBridge />
       <RunTelemetryBridge />
+      <StrengthRestFeedback />
       <RunCompletionRecovery />
       <RecoveredActivityPrompt />
       <CloudBackupBridge />
@@ -218,6 +195,7 @@ function AppRootContent() {
           </FeatureTourProvider>
         </ToastProvider>
       </NavigationThemeProvider>
+      </KeyboardDismiss>
     </StrideThemeProvider>
   );
 }
@@ -228,6 +206,7 @@ function NavigationGate() {
   const canAccessLocalData = useAuthStore(s => s.canAccessLocalData);
   const loading           = useAuthStore(s => s.loading);
   const onboardingComplete = useOnboardingStore(s => s.onboardingComplete);
+  const celebrating = useOnboardingStore(s => s.celebrating);
   const segments           = useSegments();
 
   useEffect(() => {
@@ -244,10 +223,10 @@ function NavigationGate() {
       if (!inAuth) router.replace('/auth/sign-in' as never);
     } else if (!onboardingComplete) {
       if (!inOnboarding) router.replace('/onboarding' as never);
-    } else if (inAuth || inOnboarding) {
+    } else if (inAuth || (inOnboarding && !celebrating)) {
       router.replace('/(tabs)/dashboard');
     }
-  }, [canAccessLocalData, loading, onboardingComplete, segments]);
+  }, [canAccessLocalData, loading, onboardingComplete, celebrating, segments]);
 
   return null;
 }

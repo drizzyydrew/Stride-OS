@@ -1,11 +1,15 @@
 import {
   addStrengthIntentListener,
+  endNativeStrengthProjection,
+  hasNativeStrengthProjection,
+  startNativeStrengthProjection,
   endStrengthLiveActivity as endNativeStrengthLiveActivity,
   startStrengthLiveActivity as startNativeStrengthLiveActivity,
   updateStrengthLiveActivity as updateNativeStrengthLiveActivity,
   type StrideStrengthLiveActivityPayload,
 } from 'stride-live-activity';
 import { useActiveStrengthSessionStore } from '../store/activeStrengthSessionStore';
+import { nativeStrengthProjection, publishNativeStrengthProjection } from './strengthStepBridge';
 
 export type StrengthLiveActivityPayload = StrideStrengthLiveActivityPayload;
 
@@ -60,17 +64,33 @@ export function strengthLiveActivitySessionId(session: {
 export async function startStrengthLiveActivity(
   payload: StrengthLiveActivityPayload,
 ): Promise<string | null> {
-  return startNativeStrengthLiveActivity(normalizeStrengthLiveActivityPayload(payload));
+  const normalized = normalizeStrengthLiveActivityPayload(payload);
+  if (hasNativeStrengthProjection()) {
+    const projection = nativeStrengthProjection();
+    return projection && projection.workoutInstanceId === normalized.workoutInstanceId ? startNativeStrengthProjection(projection) : null;
+  }
+  return startNativeStrengthLiveActivity(normalized);
 }
 
 export async function updateStrengthLiveActivity(
   payload: StrengthLiveActivityPayload,
 ): Promise<void> {
-  await updateNativeStrengthLiveActivity(normalizeStrengthLiveActivityPayload(payload));
+  const normalized = normalizeStrengthLiveActivityPayload(payload);
+  if (hasNativeStrengthProjection()) {
+    const projection = nativeStrengthProjection();
+    if (projection && projection.workoutInstanceId === normalized.workoutInstanceId) await publishNativeStrengthProjection(projection);
+    return;
+  }
+  await updateNativeStrengthLiveActivity(normalized);
 }
 
 export async function endStrengthLiveActivity(payload?: Partial<Pick<StrengthLiveActivityPayload, 'workoutInstanceId' | 'sessionId' | 'sessionSource'>>): Promise<void> {
   const activeSession = useActiveStrengthSessionStore.getState().session;
+  const instance = payload?.workoutInstanceId ?? activeSession?.workoutInstanceId;
+  if (hasNativeStrengthProjection()) {
+    if (instance) await endNativeStrengthProjection(instance);
+    return;
+  }
   await endNativeStrengthLiveActivity({
     workoutInstanceId: payload?.workoutInstanceId ?? activeSession?.workoutInstanceId ?? undefined,
     sessionId: payload?.sessionId ?? (activeSession ? strengthLiveActivitySessionId(activeSession) : undefined),

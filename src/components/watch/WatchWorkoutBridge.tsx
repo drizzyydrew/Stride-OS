@@ -11,7 +11,8 @@ import {
   type StrideWatchWorkoutStateEvent,
 } from '../../../modules/stride-watch-connectivity/src';
 import { updateOutdoorLiveActivity } from '../../lib/runLiveActivity';
-import { endStrengthLiveActivity, strengthLiveActivitySessionId, updateStrengthLiveActivity } from '../../lib/strengthLiveActivity';
+import { strengthLiveActivitySessionId, updateStrengthLiveActivity } from '../../lib/strengthLiveActivity';
+import { prepareStrengthFinish, releaseStrengthFinish } from '../../lib/strengthStepBridge';
 import { enqueueVoiceCue } from '../../lib/voiceCue';
 import { activeOutdoorElapsedSeconds, useActiveActivityStore, type ActiveOutdoorType } from '../../store/activeActivityStore';
 import { activeRunElapsedSeconds, useActiveRunStore } from '../../store/activeRunStore';
@@ -22,7 +23,7 @@ import { isFreshObservation } from '../../utils/outdoorTelemetry';
 import { useSettingsStore } from '../../store/settingsStore';
 import { watchRecordingForEvent } from '../../utils/watchRecordingEvidence';
 import { completeWatchActivityEnd } from '../../lib/outdoorCompletion';
-import { getLocalDataOwner } from '../../lib/localDataOwner';
+import { captureOwnerLease, ownerLeaseIsCurrent, getLocalDataOwner } from '../../lib/localDataOwner';
 
 const APPLE_WATCH_DEVICE = {
   id: 'apple_watch',
@@ -299,18 +300,17 @@ function handleWatchWorkoutState(event: StrideWatchWorkoutStateEvent): void {
   if (event.state === 'ended') {
     if (strengthKind) {
       const session = useActiveStrengthSessionStore.getState().session;
-      const id = session?.workoutInstanceId ?? eventWorkoutId(event);
-      if (!session || session.workoutInstanceId !== id) return;
-      if (!rememberCompletedWatchWorkout(id, event.timestamp)) return;
-      void endStrengthLiveActivity({
-        workoutInstanceId: session.workoutInstanceId,
-        sessionId: strengthLiveActivitySessionId(session),
-        sessionSource: session.source,
-      }).catch(() => undefined);
-      if (!useActiveStrengthSessionStore.getState().completionRequestedAt) {
-        useActiveStrengthSessionStore.getState().requestCompletion();
-      }
-      enqueueVoiceCue('Workout ended.', 'motivation');
+      const id = event.workoutInstanceId;
+      if (!session || !id || session.workoutInstanceId !== id) return;
+      if (completedWatchWorkoutEvents.has(id)) return;
+      const owner = captureOwnerLease();
+      void prepareStrengthFinish(id).then(() => {
+        if (!ownerLeaseIsCurrent(owner)) return;
+        const current = useActiveStrengthSessionStore.getState();
+        if (current.session?.workoutInstanceId !== id || !rememberCompletedWatchWorkout(id, event.timestamp)) return;
+        if (!current.completionRequestedAt) current.requestCompletion();
+        enqueueVoiceCue('Workout ended.', 'motivation');
+      }).catch(() => { void releaseStrengthFinish(id).catch(() => undefined); });
     }
   }
 }

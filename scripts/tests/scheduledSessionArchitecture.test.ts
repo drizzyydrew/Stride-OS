@@ -39,6 +39,10 @@ import {
   applyDateOverridesForDate,
 } from '../../src/utils/scheduledSessions';
 import type { ScheduledSession } from '../../src/utils/scheduledSessions';
+import { canStartScheduledWorkout, getTodayTraining, scheduledWorkoutStatus } from '../../src/utils/todayTraining';
+import { calendarDayStatus, scheduledWeekProgress } from '../../src/utils/calendarPresentation';
+import { buildCoachingInput } from '../../src/utils/coachingInputBuilder';
+import { generateCoachingOutput } from '../../src/utils/coachEngine';
 import { calculateACWR } from '../../src/utils/training/calculateACWR';
 import { activitiesToACWRRecords } from '../../src/utils/training/activityACWRAdapter';
 import type { CompletedWorkoutRecord } from '../../src/types/training';
@@ -343,6 +347,73 @@ test('removing a session from today demotes it to optional instead of making it 
   assert.equal(active[0]!.scheduledSessionId, todayRun.scheduledSessionId);
 });
 
+test('Today brings the remaining lift forward after a hybrid run is saved', () => {
+  const run = session({ scheduledSessionId: 'run', status: 'completed', completedActivityId: 'run-record' });
+  const lift = session({ scheduledSessionId: 'lift', activityType: 'strength', priority: 'supporting', status: 'today' });
+  const training = getTodayTraining([run, lift], {}, run.date);
+  assert.equal(training.next, lift);
+  assert.deepEqual(training.sessions, [run, lift]);
+  assert.equal(training.remaining, 1);
+  assert.equal(scheduledWorkoutStatus(run), 'Saved in history');
+});
+
+test('race consistency uses the same current week progress as Calendar', () => {
+  const today = '2026-07-23';
+  const workouts = [
+    session({ scheduledSessionId: 'run', status: 'completed', date: '2026-07-20' }),
+    session({ scheduledSessionId: 'lift', activityType: 'strength', status: 'missed', date: '2026-07-20' }),
+    session({ scheduledSessionId: 'partial', status: 'completed', completionState: 'stopped_early', date: '2026-07-21' }),
+    session({ scheduledSessionId: 'skipped', status: 'skipped', date: '2026-07-22' }),
+    session({ scheduledSessionId: 'optional', priority: 'optional', status: 'completed', date: '2026-07-22' }),
+    session({ scheduledSessionId: 'rest', activityType: 'rest', status: 'completed', date: '2026-07-24' }),
+  ];
+  const calculate = (workouts: ScheduledSession[]) => generateCoachingOutput(buildCoachingInput({
+    athleteName: 'Athlete', goalRace: '5K', currentWeek: 3, trainingPhase: 'base', progressionLevel: 'beginner',
+    weeklyMileage: 0, fatigueScore: 20, recoveryScore: 70, soreness: null, motivation: null,
+    checkedIn: false, todayWorkoutType: 'rest', isRestDay: true, isTodayComplete: false,
+    weeksRemaining: 10, plannedSessionsPerWeek: 1, history: [legacyWorkout()],
+    planProgress: scheduledWeekProgress(workouts, today),
+  })).raceReadiness;
+  const data = calculate(workouts);
+  assert.deepEqual(data.planProgress, { completed: 1, due: 4, planned: 4 });
+  assert.equal(data.dimensions.consistency, 25);
+  const next = calculate([...workouts, session({ scheduledSessionId: 'future', status: 'upcoming', date: '2026-07-25' })]);
+  assert.deepEqual(next.planProgress, { completed: 1, due: 4, planned: 5 });
+  assert.equal(next.dimensions.consistency, 25);
+  assert.equal(calculate([]).dimensions.consistency, null);
+  assert.equal(calendarDayStatus([{ type: 'strength', completed: true, status: 'partial' }], false, true), 'partial');
+});
+
+test('Today respects an explicitly selected supporting workout', () => {
+  const run = session({ scheduledSessionId: 'run', priority: 'primary', status: 'today' });
+  const lift = session({ scheduledSessionId: 'lift', priority: 'supporting', activityType: 'strength', status: 'today' });
+  assert.equal(getTodayTraining([run, lift], {}, run.date).next, run);
+  assert.equal(getTodayTraining([run, lift], {}, run.date, lift.scheduledSessionId).next, lift);
+});
+
+test('Today treats a moved workout as actionable until the underlying activity is logged', () => {
+  const moved = session({ status: 'moved' });
+  assert.equal(getTodayTraining([moved], {}, moved.date).next, moved);
+  const saved = { ...moved, completedActivityId: 'moved-record', completionState: 'stopped_early' as const };
+  assert.equal(getTodayTraining([saved], {}, moved.date).next, null);
+  assert.equal(scheduledWorkoutStatus(saved), 'Partial workout saved');
+});
+
+test('Today keeps skipped and partial records readable without offering a duplicate start', () => {
+  const partial = session({ status: 'partial', completedActivityId: 'partial-run' });
+  const skipped = session({ scheduledSessionId: 'skipped', status: 'skipped' });
+  const removed = session({ scheduledSessionId: 'removed', status: 'today' });
+  const training = getTodayTraining([partial, skipped, removed], { [`${removed.date}:removed`]: true }, removed.date);
+  assert.equal(training.next, null);
+  assert.deepEqual(training.sessions, [partial, skipped]);
+  assert.equal(training.remaining, 0);
+  assert.equal(scheduledWorkoutStatus(partial), 'Partial workout saved');
+  assert.equal(scheduledWorkoutStatus(skipped), 'Skipped');
+  assert.equal(canStartScheduledWorkout({ ...partial, status: 'today' }), false);
+  assert.equal(canStartScheduledWorkout(session({ status: 'in_progress' })), false);
+  assert.equal(canStartScheduledWorkout(session({ activityType: 'rest', status: 'today' })), false);
+});
+
 test('applyDateOverridesForDate moves a session off its original date and onto the new one exactly once', () => {
   const moved = session({ scheduledSessionId: 'sess-move', date: '2026-07-25' });
   const overrides = { 'sess-move': '2026-07-26' };
@@ -417,14 +488,16 @@ test('the Activity screen exposes a manual Refresh control wired to the same rec
   assert.match(source, /useRecalculationStore/);
 });
 
-test('Calendar exposes Skip and routes Reschedule through the validated adaptation preview', () => {
+test('Calendar consolidates adjustment actions and keeps validated preview and durable skip on the destination', () => {
   const source = read('app/(tabs)/calendar/index.tsx');
-  assert.match(source, /text: 'Skip'/);
-  assert.match(source, /text: 'Reschedule'/);
-  assert.match(source, /buildSkippedActivityDraft/);
-  assert.match(source, /preferredAction: 'moved'/);
+  const adjust = read('app/(tabs)/training/adapt.tsx');
+  assert.match(source, /text: 'Adjust workout'/);
+  assert.match(source, /mode: 'workout', scheduledSessionId/);
   assert.match(source, /pathname: '\/\(tabs\)\/training\/adapt'/);
+  assert.doesNotMatch(source, /text: '(Skip|Reschedule|What happened\?)'/);
   assert.doesNotMatch(source, /rescheduleSession\(/);
+  assert.match(adjust, /addActivityAndPersist\(\{ \.\.\.buildSkippedActivityDraft\(current\)/);
+  assert.match(adjust, /createAdaptationPreview\(/);
 });
 
 test('GPS tracked activity (activity/start.tsx) and the primary Running tab both stamp scheduledSessionId on completion', () => {

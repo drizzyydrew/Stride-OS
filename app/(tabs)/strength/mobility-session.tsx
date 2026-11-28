@@ -3,13 +3,21 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useOutdoorTelemetry } from '../../../src/hooks/useOutdoorTelemetry';
+import { EMPTY_OUTDOOR_TELEMETRY, appendOutdoorHeartRate } from '../../../src/utils/outdoorTelemetry';
+import { useIntegrationsStore } from '../../../src/store/integrationsStore';
+import { activeSessionStoresHydrated, getActiveSessionOwner } from '../../../src/lib/activeSessionCoordinator';
+import { endStrideWatchWorkoutIfMatching, startStrideWatchWorkout } from '../../../modules/stride-watch-connectivity/src';
+import DisclosureBody from '../../../src/components/ui/DisclosureBody';
+import type { HeartRateSample } from '../../../src/types/activity';
 import { Ionicons } from '@expo/vector-icons';
 
 import { useColors } from '../../../src/theme/useColors';
 import { LAYOUT } from '../../../src/constants/layout';
 import { getMobilityWorkout, getMobilityExercise } from '../../../src/constants/mobilityBank';
 import { useMobilityStore } from '../../../src/store/mobilityStore';
-import type { MobilityDose } from '../../../src/types/mobility';
+import Button from '../../../src/components/ui/Button';
+import type { MobilityCompletion, MobilityDose } from '../../../src/types/mobility';
 import MobilityExerciseAdjustment from '../../../src/components/strength/MobilityExerciseAdjustment';
 import { captureOwnerLease, ownerLeaseIsCurrent } from '../../../src/lib/localDataOwner';
 import { compatibleExerciseOptions, type ExerciseAdjustmentReason } from '../../../src/utils/exerciseAdaptation';
@@ -71,6 +79,26 @@ export default function MobilitySessionScreen() {
   const [feedback, setFeedback] = useState<FeedbackOption | null>(null);
 
   const startRef = useRef(Date.now());
+  const instance = 'mobility_' + (id ?? 'session') + '_' + startRef.current;
+  const [hasSensorSession, setHasSensorSession] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
+  const endedAtRef = useRef<number | null>(null);
+  const heartRateSamples = useRef<HeartRateSample[]>(EMPTY_OUTDOOR_TELEMETRY.rawHeartRateSamples);
+  const healthKitEnabled = useIntegrationsStore(state => state.healthKitEnabled);
+  const { heartRateBpm } = useOutdoorTelemetry({
+    startedAt: startRef.current, workoutInstanceId: instance, activityType: 'mobility',
+    isActive: hasSensorSession && !finished, isPaused: false, healthKitEnabled,
+    onSamples: (_id, samples) => {
+      if (endedAtRef.current || !ownerLeaseIsCurrent(owner.current) || getActiveSessionOwner()) return;
+      heartRateSamples.current = appendOutdoorHeartRate(heartRateSamples.current, samples.rawHeartRateSamples ?? [],
+        startRef.current, Date.now());
+    },
+  });
+  const saveDraft = useRef<MobilityCompletion | null>(null);
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [timerActive, setTimerActive] = useState(false);
@@ -79,8 +107,30 @@ export default function MobilitySessionScreen() {
   const current = steps[index];
 
   useEffect(() => {
+    if (!workout || finished || !ownerLeaseIsCurrent(owner.current)) return;
+    const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - startRef.current) / 1000)));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [workout, finished]);
+
+  useEffect(() => {
+    if (!workout || finished || !ownerLeaseIsCurrent(owner.current)) return;
+    if (!activeSessionStoresHydrated() || getActiveSessionOwner()) return;
+    let disposed = false;
+    setHasSensorSession(true);
+    void startStrideWatchWorkout({ workoutKind: 'mobility', workoutInstanceId: instance, title: workout.title, environment: 'indoor' })
+      .then(() => { if (disposed) void endStrideWatchWorkoutIfMatching(instance); }).catch(() => undefined);
+    return () => {
+      disposed = true;
+      void endStrideWatchWorkoutIfMatching(instance).catch(() => undefined);
+    };
+  }, [workout, instance, finished]);
+
+  useEffect(() => {
     if (intervalRef.current) clearInterval(intervalRef.current);
     setTimerActive(false);
+    setInstructionsOpen(false);
     setSecondsLeft(current ? doseCountdownSeconds(current.dose) : null);
   }, [index]);
 
@@ -112,6 +162,7 @@ export default function MobilitySessionScreen() {
     if (index < steps.length - 1) {
       setIndex(i => i + 1);
     } else {
+      endedAtRef.current = Date.now();
       setFinished(true);
     }
   }
@@ -121,17 +172,41 @@ export default function MobilitySessionScreen() {
     if (index > 0) setIndex(i => i - 1);
   }
 
-  function saveSession() {
-    if (!workout) return;
-    const durationMin = Math.max(1, Math.round((Date.now() - startRef.current) / 60000));
-    logCompletion({
+  async function saveSession() {
+    const lease = owner.current;
+    if (!workout || savingRef.current) return;
+    if (!lease || !ownerLeaseIsCurrent(lease)) {
+      setSaveFailed(true);
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    setSaveFailed(false);
+    const completedAt = endedAtRef.current ?? Date.now();
+    const draft = saveDraft.current ?? {
+      id: `mob_${workout.id}_${startRef.current}`,
       workoutId: workout.id,
-      completedAt: Date.now(),
-      durationMin,
+      completedAt,
+      recordedStartTime: startRef.current,
+      recordedEndTime: completedAt,
+      activeDurationSeconds: Math.max(0, Math.floor((completedAt - startRef.current) / 1000)),
+      rawHeartRateSamples: heartRateSamples.current,
+      durationMin: Math.max(1, Math.round((completedAt - startRef.current) / 60000)),
       feedback: feedback ?? undefined,
       notes: changeNotes.length ? changeNotes.join('\n') : undefined,
-    });
-    router.replace('/(tabs)/strength' as any);
+    };
+    saveDraft.current = draft;
+    try {
+      const activityId = await logCompletion(draft, lease);
+      if (ownerLeaseIsCurrent(lease)) {
+        router.replace({ pathname: '/(tabs)/activity/[activityId]', params: { activityId, justSaved: 'new' } });
+      }
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   }
 
   function adjustCurrent(reason: ExerciseAdjustmentReason, alternativeId?: string) {
@@ -202,6 +277,7 @@ export default function MobilitySessionScreen() {
                       styles.feedbackChip,
                       { backgroundColor: active ? C.primaryDim : C.cardAlt, borderColor: active ? C.primary : C.border },
                     ]}
+                    disabled={saving || saveFailed}
                     onPress={() => setFeedback(opt.value)}
                     activeOpacity={0.75}
                   >
@@ -212,9 +288,13 @@ export default function MobilitySessionScreen() {
             </View>
           </View>
 
-          <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: C.primary }]} onPress={saveSession} activeOpacity={0.85}>
-            <Text style={[{ fontSize: 15, fontWeight: '700', color: C.onPrimary }]}>Save & Finish</Text>
-          </TouchableOpacity>
+          {saveFailed && (
+            <Text accessibilityRole="alert" style={{ color: C.text, marginBottom: 12 }}>
+              Save is unconfirmed. Your session is still on this screen.
+            </Text>
+          )}
+          <Button label={saveFailed ? 'Retry save' : 'Save workout'} onPress={() => { void saveSession(); }}
+            busyLabel={saving ? 'Saving workout…' : undefined} />
         </ScrollView>
       </View>
     );
@@ -241,6 +321,16 @@ export default function MobilitySessionScreen() {
         contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: LAYOUT.screenPadBottom }}
         showsVerticalScrollIndicator={false}
       >
+        <View style={[styles.card, styles.workoutMetrics, { backgroundColor: C.card, borderColor: C.border }]}>
+          <View>
+            <Text style={[styles.metricValue, { color: C.text }]}>{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</Text>
+            <Text style={{ color: C.textMuted }}>Workout time</Text>
+          </View>
+          <View>
+            <Text style={[styles.metricValue, { color: C.text }]}>{heartRateBpm == null ? '—' : Math.round(heartRateBpm) + ' bpm'}</Text>
+            <Text style={{ color: C.textMuted }}>Heart rate</Text>
+          </View>
+        </View>
         <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
           <Text style={[{ fontSize: 10, fontWeight: '700', color: C.accent, letterSpacing: 0.4 }]}>{exercise.targetArea.toUpperCase()}</Text>
           <Text style={[styles.exTitle, { color: C.text }]}>{exercise.name}</Text>
@@ -263,47 +353,26 @@ export default function MobilitySessionScreen() {
         )}
 
         <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[styles.cardLabel, { color: C.textDim, marginBottom: 8 }]}>HOW TO</Text>
-          {exercise.howTo.map((step, i) => (
-            <Text key={i} style={[{ fontSize: 13, color: C.textMuted, lineHeight: 19, marginBottom: 4 }]}>{i + 1}. {step}</Text>
-          ))}
-        </View>
-
-        {current.planned.cues.length > 0 && (
-          <View style={[styles.card, { backgroundColor: C.primaryDim, borderColor: C.border }]}>
-            <Text style={[styles.cardLabel, { color: C.primary, marginBottom: 6 }]}>CUES</Text>
-            {current.planned.cues.map(c => (
-              <Text key={c} style={[{ fontSize: 12, color: C.textMuted, lineHeight: 17 }]}>· {c}</Text>
+          <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: instructionsOpen }}
+            onPress={() => setInstructionsOpen(open => !open)} style={styles.disclosure}>
+            <Text style={[styles.cardLabel, { color: C.text }]}>Exercise guidance</Text>
+            <Ionicons accessible={false} name={instructionsOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.textMuted} />
+          </TouchableOpacity>
+          <DisclosureBody open={instructionsOpen} style={styles.guidance}>
+            {exercise.howTo.map((step, i) => (
+              <Text key={i} style={[styles.guideText, { color: C.textMuted }]}>{i + 1}. {step}</Text>
             ))}
-          </View>
-        )}
-
-        <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[styles.cardLabel, { color: C.textDim, marginBottom: 6 }]}>WHAT IT SHOULD FEEL LIKE</Text>
-          <Text style={[{ fontSize: 12, color: C.textMuted, lineHeight: 18 }]}>{exercise.whatItShouldFeelLike}</Text>
-        </View>
-
-        <View style={[styles.card, { backgroundColor: C.warningDim, borderColor: C.warning }]}>
-          <Text style={[styles.cardLabel, { color: C.warning, marginBottom: 6 }]}>WHEN TO STOP OR MODIFY</Text>
-          <Text style={[{ fontSize: 12, color: C.textMuted, lineHeight: 18 }]}>{exercise.whenToStopOrModify}</Text>
+            {current.planned.cues.map(cue => <Text key={cue} style={[styles.guideText, { color: C.textMuted }]}>{cue}</Text>)}
+            <Text style={[styles.guideText, { color: C.text }]}>{exercise.whatItShouldFeelLike}</Text>
+            <Text style={[styles.guideText, { color: C.warning }]}>{exercise.whenToStopOrModify}</Text>
+          </DisclosureBody>
         </View>
 
         <MobilityExerciseAdjustment key={`${index}:${exercise.id}`} exercise={exercise} onChange={adjustCurrent} />
 
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
-          <TouchableOpacity
-            style={[styles.navBtn, { backgroundColor: C.cardAlt, opacity: index === 0 ? 0.5 : 1 }]}
-            onPress={goBack}
-            disabled={index === 0}
-            activeOpacity={0.75}
-          >
-            <Text style={[{ fontSize: 14, fontWeight: '700', color: C.textMuted }]}>Back</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.navBtn, { backgroundColor: C.primary }]} onPress={goNext} activeOpacity={0.85}>
-            <Text style={[{ fontSize: 14, fontWeight: '700', color: C.onPrimary }]}>
-              {index === steps.length - 1 ? 'Finish' : 'Next'}
-            </Text>
-          </TouchableOpacity>
+          <Button label="Previous exercise" variant="secondary" style={{ flex: 1 }} disabled={index === 0} onPress={goBack} />
+          <Button label={index === steps.length - 1 ? 'Finish workout' : 'Next exercise'} style={{ flex: 1 }} onPress={goNext} />
         </View>
       </ScrollView>
     </View>
@@ -358,13 +427,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 24,
   },
-  navBtn: {
-    flex: 1,
-    height: 48,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  workoutMetrics: { flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
+  metricValue: { fontSize: 24, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  disclosure: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
+  guideText: { fontSize: 14, lineHeight: 20 },
+  guidance: { gap: 8 },
+
   feedbackChip: {
     flex: 1,
     paddingVertical: 10,

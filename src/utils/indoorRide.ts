@@ -54,6 +54,7 @@ export type IndoorRideFreshState = {
   startedAt: number;
   pausedAt: null;
   pausedDurationMs: number;
+  recordingPauses: { startTime: number; endTime: number }[];
   scheduledSessionId: string | null;
   plannedWorkout: RichWorkout | null;
   currentIntervalIndex: number;
@@ -81,6 +82,7 @@ export function buildFreshIndoorRideState(
     startedAt: now,
     pausedAt: null,
     pausedDurationMs: 0,
+    recordingPauses: [],
     scheduledSessionId: config.scheduledSessionId ?? null,
     plannedWorkout: config.plannedWorkout ?? null,
     currentIntervalIndex: 0,
@@ -116,6 +118,9 @@ export function advanceRideIntervalIndex(currentIndex: number, stepCount: number
 export type IndoorRideCompletionInput = {
   startedAtMs: number;
   elapsedSeconds: number;
+  endedAtMs?: number;
+  rawHeartRateSamples?: IndoorHeartRateSample[];
+  recordingPauses?: { startTime: number; endTime: number }[];
   scheduledSessionId?: string | null;
   associatedTrainingBlockId?: string;
   associatedGoalId?: string;
@@ -153,13 +158,13 @@ export function buildIndoorRideActivityDraft(
     associatedGoalId: input.associatedGoalId,
     scheduledSessionId: input.scheduledSessionId ?? undefined,
     startTime: input.startedAtMs,
-    endTime: input.startedAtMs + durationSeconds * 1000,
+    endTime: input.endedAtMs ?? input.startedAtMs + durationSeconds * 1000,
     rpe: input.rpe ?? undefined,
     notes: input.notes?.trim() || undefined,
     indoor: true,
     metrics: {
       durationSeconds,
-      elapsedTimeSeconds: durationSeconds,
+      elapsedTimeSeconds: input.endedAtMs == null ? durationSeconds : Math.max(0, Math.round((input.endedAtMs - input.startedAtMs) / 1000)),
       activeTimeSeconds: durationSeconds,
       distanceMeters,
       distanceSource,
@@ -167,6 +172,8 @@ export function buildIndoorRideActivityDraft(
       maximumHeartRateBpm: input.maximumHeartRateBpm,
       heartRateZoneSeconds: input.heartRateSummary?.zoneSeconds,
       heartRateSummary: input.heartRateSummary,
+      recordingPauses: input.recordingPauses?.length ? input.recordingPauses : undefined,
+      rawHeartRateSamples: input.rawHeartRateSamples?.length ? input.rawHeartRateSamples : undefined,
       cadenceRpm: input.cadenceRpm ?? undefined,
       cyclingPowerWatts: input.powerWatts ?? undefined,
       resistanceLevel: input.resistanceLevel ?? undefined,

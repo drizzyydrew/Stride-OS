@@ -8,7 +8,6 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
@@ -53,19 +52,15 @@ export default function AchievementUnlockModal() {
 
   useEffect(() => {
     if (!nextAward) return undefined;
-    opacity.value = 0;
-    scale.value = reduceMotion ? 1 : 0.96;
+    opacity.value = reduceMotion ? 1 : 0;
+    scale.value = reduceMotion ? 1 : 0.97;
     floatY.value = 0;
-    opacity.value = withTiming(1, { duration: 260, easing: EASE_OUT });
-    scale.value = withTiming(1, { duration: 520, easing: EASE_OUT });
     if (!reduceMotion) {
-      floatY.value = withRepeat(
-        withSequence(
-          withTiming(-9, { duration: 1050, easing: EASE_IN_OUT }),
-          withTiming(0, { duration: 1050, easing: EASE_IN_OUT }),
-        ),
-        -1,
-        true,
+      opacity.value = withTiming(1, { duration: 220, easing: EASE_OUT });
+      scale.value = withTiming(1, { duration: 280, easing: EASE_OUT });
+      floatY.value = withSequence(
+        withTiming(-4, { duration: 160, easing: EASE_OUT }),
+        withTiming(0, { duration: 200, easing: EASE_IN_OUT }),
       );
     }
     return () => {
@@ -102,6 +97,7 @@ export default function AchievementUnlockModal() {
             ? raceEvent.previousTimeSeconds === undefined ? 'Your first recorded best at this distance.'
               : `${formatRaceTime(raceEvent.previousTimeSeconds - raceEvent.timeSeconds)} faster than your previous best.`
             : 'New base unlocked.'}</Text>
+          {!raceEvent && <Text style={[s.family, { color: C.text }]}>+25 lifetime points</Text>}
           {raceEvent ? <Text selectable style={[s.recordTime, { color: C.text }]}>{formatRaceTime(raceEvent.timeSeconds)}</Text> : null}
           <View style={s.badgeWrap}>
             <AchievementBadge

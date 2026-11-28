@@ -61,6 +61,7 @@ export type RunModeConfig = {
   startedAtMs?:           number | null;
   raceLink?:              RaceActivityLink;
   routeSnapshot?: RunRoute | null;
+  standaloneRunWalk?: boolean;
 };
 
 // Rolling window for pace calculation (seconds of data to average)
@@ -114,6 +115,7 @@ export type ActiveRunStore = {
   runningQualityPrescription?: import('../types/training').RunningQualityPrescription;
   scheduledSessionId:     string | null;
   runMode:                RunMode;
+  standaloneRunWalk:      boolean;
   goalMinutes:            number | null;
   goalMiles:              number | null;
   targetPaceSecPerMile:   number | null;
@@ -193,6 +195,7 @@ export const useActiveRunStore = create<ActiveRunStore>()(persist((set, get) => 
   plannedWorkout:         null,
   scheduledSessionId:     null,
   runMode:                'quick',
+  standaloneRunWalk:      false,
   goalMinutes:            null,
   goalMiles:              null,
   targetPaceSecPerMile:   null,
@@ -243,6 +246,7 @@ export const useActiveRunStore = create<ActiveRunStore>()(persist((set, get) => 
       runningQualityPrescription: captureRunningQualityPrescription(plannedWorkout),
       scheduledSessionId:     config?.scheduledSessionId ?? null,
       runMode:                config?.mode ?? (plannedWorkout ? 'workout' : 'quick'),
+      standaloneRunWalk:      config?.standaloneRunWalk === true,
       goalMinutes:            config?.goalMinutes ?? null,
       goalMiles:              config?.goalMiles ?? null,
       targetPaceSecPerMile:   config?.targetPaceSecPerMile ?? null,
@@ -551,6 +555,7 @@ export const useActiveRunStore = create<ActiveRunStore>()(persist((set, get) => 
       runningQualityPrescription: undefined,
       scheduledSessionId:     null,
       runMode:                'quick',
+  standaloneRunWalk:      false,
       raceLink:               null,
       routeSnapshot:          null,
       goalMinutes:            null,
@@ -592,6 +597,7 @@ export const useActiveRunStore = create<ActiveRunStore>()(persist((set, get) => 
       runningQualityPrescription: undefined,
       scheduledSessionId:     null,
       runMode:                'quick',
+  standaloneRunWalk:      false,
       raceLink:               null,
       routeSnapshot:          null,
       goalMinutes:            null,

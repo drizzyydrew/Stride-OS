@@ -4,6 +4,7 @@
 // shape. Keeping this pure means preset, Training Block, and custom sessions
 // all retain the same audit trail without creating a second activity log.
 
+import type { RecordedWorkoutHeartRate } from '../types/activity';
 import type { CompletedExercise } from '../types/strength';
 import type { ActiveStrengthExercise, ActiveStrengthSession } from './strengthSession';
 
@@ -68,6 +69,20 @@ function parseStructuredLoad(load: string | undefined): { weight?: number; weigh
 }
 
 
+export function strengthHeartRateRecording(session: ActiveStrengthSession, endedAt: number): RecordedWorkoutHeartRate {
+  const end = Math.max(session.startedAt, endedAt);
+  const currentPause = session.pausedAt == null ? 0 : Math.max(0, end - session.pausedAt);
+  return {
+    recordedStartTime: session.startedAt,
+    recordedEndTime: end,
+    activeDurationSeconds: Math.max(0, Math.floor((end - session.startedAt - session.pausedDurationMs - currentPause) / 1000)),
+    rawHeartRateSamples: session.rawHeartRateSamples,
+    recordingPauses: session.pausedAt == null ? session.recordingPauses : [
+      ...(session.recordingPauses ?? []), { startTime: session.pausedAt, endTime: end },
+    ],
+  };
+}
+
 /** Finish the captured workout even when a later plan no longer contains it.
  * Legacy drafts lack original scheduling metadata: use an instance identity
  * and neutral classification rather than attribute them to the current week. */
@@ -81,6 +96,8 @@ export function trainingBlockCompletionFromActiveSession(session: ActiveStrength
   return {
     completionKey: `training_block_${session.workoutInstanceId}`,
     workoutInstanceId: session.workoutInstanceId,
+    ...strengthHeartRateRecording(session, Date.now()),
+    activeDurationSeconds: elapsedSeconds,
     scheduledSessionId: session.scheduledSessionId,
     sessionType: session.trackingContext?.sessionType ?? 'full_body' as const,
     goal: session.trackingContext?.goal ?? 'maintenance' as const,

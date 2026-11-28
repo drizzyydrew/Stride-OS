@@ -99,7 +99,7 @@ test('actual cold-navigation Stop uses persisted time and reports the durable fi
   let nativeEnd: any;
   let finished = false;
   const context: Record<string, any> = {
-    environment: 'outdoor', stopInFlightRef: { current: false },
+    environment: 'outdoor', stopInFlightRef: { current: false }, setSavingRun() {},
     useActiveRunStore: { getState: () => state },
     capturedRunTelemetryMetrics,
     activeRunElapsedSeconds: (saved: typeof state, endedAt: number) => elapsedSecondsExcludingPause({
@@ -112,6 +112,7 @@ test('actual cold-navigation Stop uses persisted time and reports the durable fi
       assert.deepEqual(events, ['freeze'], 'the actual phone handler freezes before awaiting history');
       events.push('save');
       submitted = entry;
+      return 'saved-cold-run';
     },
     // A preceding failed write already journaled a shorter first-End snapshot.
     useWorkoutStore: { getState: () => ({ history: [{ workoutInstanceId: 'cold-run',
@@ -212,7 +213,7 @@ for (const handler of ['training-save', 'training-short-discard', 'tracking-save
       });
       let discard: (() => Promise<void>) | undefined;
       const context: Record<string, any> = {
-        environment: 'outdoor', stopInFlightRef: { current: false }, finishInFlightRef: { current: false },
+        environment: 'outdoor', stopInFlightRef: { current: false }, setSavingRun() {}, finishInFlightRef: { current: false },
         capturedRunTelemetryMetrics,
         useActiveRunStore: { getState: () => state }, activeRunElapsedSeconds: (snapshot: typeof state) => {
           if (requiresFreeze) assert.equal(snapshot.isPaused, true, 'elapsed time is read from the post-freeze snapshot');
@@ -221,14 +222,20 @@ for (const handler of ['training-save', 'training-short-discard', 'tracking-save
         captureOwnerLease: () => ({ ownerUserId: 'A', generation: 1 }), ownerLeaseIsCurrent: () => ownerCurrent,
         liveRunCompletionKey: () => 'run_old-recording', runCompletionKey: () => 'run_old-recording',
         todayPlannedSession: null, runMode: 'quick', selectedRoute: null,
-        saveLiveRun: (entry: any) => persistRecording('save', entry), useWorkoutStore: { getState: () => ({ history: [],
+        saveLiveRun: async (entry: any) => { await persistRecording('save', entry); return 'exact-saved-id'; }, useWorkoutStore: { getState: () => ({ history: [],
           discardRunEnd: (entry: any) => persistRecording('discard', entry) }) },
         currentWeek: 1, fatigueScore: 0, recoveryScore: 0, setFatigueScore() {}, setRecentEasyLoad() {},
         liveActivitySnapshot: {}, endRunLiveActivity: async () => {}, formatPace: () => '8:00',
         endStrideWatchRun: async () => {}, setWatchStatus() {}, stopLocationTrackingWhen: gps.stopLocationTrackingWhen,
         clearVoiceCueQueue() {}, imp: true, speakCue() {}, enqueueVoiceCue() {}, finishRun: () => { clears += 1; }, cancelRun: () => { clears += 1; },
         setElapsed() {}, setRouteSegmentIndex() {}, maxRouteProgressRef: { current: 0 },
-        segmentStartRef: { current: null }, onFinished: undefined, router: { back: () => { navigations += 1; } },
+        segmentStartRef: { current: null }, onFinished: undefined, router: {
+          back: () => { navigations += 1; },
+          replace: (route: { params: { activityId: string } }) => {
+            assert.equal(route.params.activityId, 'exact-saved-id');
+            navigations += 1;
+          },
+        },
         Alert: { alert: (title: string, _message: string, actions?: any[]) => {
           assert.notEqual(title, 'Run not yet saved');
           discard = actions?.find(action => action.text === 'Discard')?.onPress;
@@ -283,7 +290,7 @@ for (const fail of [false, true]) {
     const events: string[] = [];
     const state = { workoutInstanceId: 'indoor-sheet', startTime: 100_000 };
     const context: Record<string, any> = {
-      stopInFlightRef: { current: false }, setShowTreadmillCompletion() {},
+      stopInFlightRef: { current: false }, setShowTreadmillCompletion() {}, setSavingRun() {},
       treadmillCompletionRef: { current: { ...state, startedAt: state.startTime, endedAt: 160_000, movingSeconds: 60 } },
       useActiveRunStore: { getState: () => state }, captureOwnerLease: () => ({ ownerUserId: 'A', generation: 1 }),
       capturedRunTelemetryMetrics,
@@ -328,25 +335,26 @@ test('actual confirmed indoor Save retains End-bounded telemetry without changin
     let saved: any;
     const events: string[] = [];
     const context: Record<string, any> = {
-      stopInFlightRef: { current: false }, setShowTreadmillCompletion() {},
+      stopInFlightRef: { current: false }, setShowTreadmillCompletion() {}, setSavingRun() {},
       treadmillCompletionRef: { current: { workoutInstanceId: state.workoutInstanceId, startedAt, endedAt, movingSeconds: 600 } },
       useActiveRunStore: { getState: () => state }, capturedRunTelemetryMetrics,
       captureOwnerLease: () => ({ ownerUserId: 'A', generation: 1 }), ownerLeaseIsCurrent: () => true,
       liveRunCompletionKey: () => 'run_confirmed-indoor', todayPlannedSession: null, runMode: 'quick',
       safePaceSecPerMile, paceSecPerMileToSecPerKm,
-      saveLiveRun: async (entry: any) => { saved = entry; events.push('save'); },
+      saveLiveRun: async (entry: any) => { saved = entry; events.push('save'); return 'exact-saved-id'; },
       useWorkoutStore: { getState: () => ({ history: [] }) },
       currentWeek: 1, fatigueScore: 0, recoveryScore: 70, setFatigueScore() {}, setRecentEasyLoad() {},
       liveActivitySnapshot: {}, endRunLiveActivity: async () => { events.push('native'); },
       endStrideWatchRun: async () => { events.push('watch'); }, setWatchStatus() {}, clearVoiceCueQueue() {}, imp: true, speakCue() {},
-      finishRun: () => { events.push('finish'); }, setElapsed() {}, onFinished: undefined,
-      Alert: { alert: (title: string) => { assert.equal(title, 'Run saved'); } }, console,
+      finishRun: () => { events.push('finish'); }, setElapsed() {},
+      onFinished: (activityId: string) => { assert.equal(activityId, 'exact-saved-id'); events.push('receipt'); },
+      Alert: { alert: (title: string) => { assert.fail(title); } }, console,
     };
     vm.runInNewContext(ts.transpileModule(`${handler.getText(source)}\nglobalThis.invoke = completeIndoorRun;`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText, context);
     await context.invoke({ distanceMiles: 2, distanceSource, originalEstimatedDistanceMiles: 1.25 });
-    assert.deepEqual(events, ['save', 'native', 'watch', 'finish']);
+    assert.deepEqual(events, ['save', 'native', 'watch', 'finish', 'receipt']);
     assertPhoneEndTelemetry(saved.activityMetrics, startedAt, endedAt);
     assert.equal(saved.distanceMiles, 2, 'the sheet result, not telemetry, remains authoritative');
     assert.equal(saved.distanceSource, distanceSource);

@@ -78,11 +78,11 @@ const PROTOCOLS: Record<WarmupSessionKind, WarmupProtocol> = {
     durationMinutes: 8,
   },
   strength_heavy_barbell: {
-    title: 'Heavy Barbell Warm-Up',
+    title: 'Ramp Up to Working Weight',
     items: [
       '5 minutes easy cardio',
       'Dynamic mobility for the working joints',
-      'Progressive warm-up sets: bar only, ~50%, ~70%, ~85% of working weight',
+      'Start with the empty bar or a lighter setup you control. Work up through roughly 50%, 70%, and 85% of your planned working weight as needed.',
     ],
     durationMinutes: 10,
   },

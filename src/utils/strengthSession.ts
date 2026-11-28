@@ -110,6 +110,8 @@ export type ActiveStrengthSession = {
   startedAt: number;
   pausedAt: number | null;
   pausedDurationMs: number;
+  rawHeartRateSamples?: import('../types/activity').HeartRateSample[];
+  recordingPauses?: { startTime: number; endTime: number }[];
   status: 'active' | 'paused';
   workoutInstanceId: string;
   // Present when this live session is being performed against a scheduled
@@ -276,8 +278,8 @@ export type AddExerciseInput = {
   seedSet?: boolean;
 };
 
-export function addExercise(session: ActiveStrengthSession, input: AddExerciseInput): ActiveStrengthSession {
-  const exercise: ActiveStrengthExercise = {
+export function createStrengthExercise(input: AddExerciseInput): ActiveStrengthExercise {
+  return {
     id: generateExerciseId(),
     name: input.name.trim() || 'Exercise',
     canonicalExerciseId: input.canonicalExerciseId,
@@ -291,7 +293,10 @@ export function addExercise(session: ActiveStrengthSession, input: AddExerciseIn
     substitutedFromId: input.substitutedFromId,
     added: !input.substitutedFromId,
   };
-  return { ...session, exercises: [...session.exercises, exercise] };
+}
+
+export function addExercise(session: ActiveStrengthSession, input: AddExerciseInput): ActiveStrengthSession {
+  return { ...session, exercises: [...session.exercises, createStrengthExercise(input)] };
 }
 
 export function removeExercise(session: ActiveStrengthSession, exerciseId: string): ActiveStrengthSession {

@@ -1,3 +1,4 @@
+import DisclosureBody from '../../../src/components/ui/DisclosureBody';
 // ─── Movement Lab — Analyze ───────────────────────────────────────────────────
 //
 // Build 36 markerless analysis flow: Dion instruction card for the kind+view →
@@ -952,7 +953,7 @@ function MovementAnalyzeContent() {
             <Text style={s.disclosure}>{setupOpen ? '−' : '+'}</Text>
           </Pressable>
           {setupOpen && (
-            <View style={{ gap: spacing.sm }}>
+            <DisclosureBody open><View style={{ gap: spacing.sm }}>
               {info.setup.map((line, i) => (
                 <Text key={i} style={s.bullet}>•  {line}</Text>
               ))}
@@ -960,7 +961,7 @@ function MovementAnalyzeContent() {
               {info.analyzes.map((line, i) => (
                 <Text key={i} style={s.bullet}>•  {line}</Text>
               ))}
-            </View>
+            </View></DisclosureBody>
           )}
         </View>
 
@@ -1278,6 +1279,7 @@ function MovementAnalyzeContent() {
             </View>
             <Text style={s.disclosure}>{manualReviewOpen ? '−' : '+'}</Text>
           </Pressable>
+          <DisclosureBody open={manualReviewOpen}>
           {manualReviewOpen && checklist.map(item => {
             const selected = answers[item.id];
             const abnormal = selected !== undefined && isAbnormalValue(selected);
@@ -1317,6 +1319,7 @@ function MovementAnalyzeContent() {
               </View>
             );
           })}
+          </DisclosureBody>
         </View>
 
         {/* Notes */}

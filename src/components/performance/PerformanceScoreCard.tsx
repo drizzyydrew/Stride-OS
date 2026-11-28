@@ -1,3 +1,4 @@
+import DisclosureBody from '../ui/DisclosureBody';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useState } from 'react';
 
@@ -70,7 +71,7 @@ function DimensionRow({
       </View>
 
       {expanded && (
-        <View style={d.detail}>
+        <DisclosureBody open><View style={d.detail}>
           <View style={d.detailRow}>
             <Text style={d.detailKey}>Confidence</Text>
             <Text style={d.detailVal}>{confidenceLabel(dim.confidence)}</Text>
@@ -88,7 +89,7 @@ function DimensionRow({
               ))}
             </View>
           )}
-        </View>
+        </View></DisclosureBody>
       )}
     </Pressable>
   );

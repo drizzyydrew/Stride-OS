@@ -65,6 +65,7 @@ import { useProAccess } from '../../../src/hooks/useProAccess';
 import ProAccessNotice from '../../../src/components/subscription/ProAccessNotice';
 import { pickTargetRace } from '../../../src/utils/plan/macroPlanner';
 import { buildCoachingInput } from '../../../src/utils/coachingInputBuilder';
+import { scheduledWeekProgress } from '../../../src/utils/calendarPresentation';
 import { buildBudgetedCoachPrompt } from '../../../src/utils/coachPromptBudget';
 import { summarizeActivityLoad } from '../../../src/utils/activityLoad';
 import { formatPrescriptionWithSets } from '../../../src/utils/prescriptionFormat';
@@ -678,7 +679,7 @@ export default function CoachScreen() {
   const weekPlan          = useWeekPlan();
   const scheduled         = useScheduledSessions(weekPlan);
   const confirmedAdaptation = confirmedAdaptations[adaptationWeekKey(toYMD(weekPlan.weekStartDate))];
-  const { richWeek, weeksToRace } = weekPlan;
+  const { weeksToRace } = weekPlan;
   const planGoalType      = useTrainingPlanStore(s => s.goalType);
   const planStartDate     = useTrainingPlanStore(s => s.programStartDate);
   const planRaces         = useTrainingPlanStore(s => s.races);
@@ -753,13 +754,16 @@ export default function CoachScreen() {
   const progressionLevel = useAthleteStore(s => s.progressionLevel);
   const weeklyMileage = useAthleteStore(s => s.weeklyMileage);
   const todayCheckIn = useCheckInStore(s => s.todayCheckIn);
-  const completedWorkouts = useWorkoutStore(s => s.completedWorkouts);
+  const activityHydration = useActivityStore(s => s.hydrationStatus);
+  const planProgress = useMemo(
+    () => scheduledWeekProgress(scheduled.weekSessions, scheduled.todayYMD),
+    [scheduled.weekSessions, scheduled.todayYMD],
+  );
 
   const coaching = useMemo(() => {
     const checkedIn = todayCheckIn?.date === todayDateKey();
-    const todayIdx = (new Date().getDay() + 6) % 7; // richWeek.workouts is Monday-indexed
-    const todayWorkout = richWeek.workouts[todayIdx] ?? null;
-    const todayKey = todayWorkout ? `w${currentWeek}_${todayWorkout.id}_${todayIdx}` : '';
+    const todayWorkout = scheduled.todayRun?.richWorkout;
+    const todayProgress = scheduledWeekProgress(scheduled.todaySessions, scheduled.todayYMD);
     return generateCoachingOutput(buildCoachingInput({
       athleteName: data.name || 'Athlete',
       goalRace,
@@ -773,15 +777,16 @@ export default function CoachScreen() {
       motivation: checkedIn ? (todayCheckIn?.motivation ?? null) : null,
       checkedIn,
       todayWorkoutType: todayWorkout?.type ?? 'rest',
-      isRestDay: !todayWorkout || todayWorkout.type === 'rest',
-      isTodayComplete: todayKey ? completedWorkouts.includes(todayKey) : false,
+      isRestDay: !scheduled.todaySessions.some(session => session.activityType !== 'rest'),
+      isTodayComplete: todayProgress.planned > 0 && todayProgress.completed === todayProgress.planned,
       weeksRemaining: weeksToRace,
       plannedSessionsPerWeek: data.targetSessions || 4,
       history: runHistory,
+      planProgress,
     }));
   }, [
-    completedWorkouts, currentWeek, data.name, data.targetSessions, fatigueScore, goalRace,
-    progressionLevel, recoveryScore, richWeek, runHistory, todayCheckIn, trainingPhase,
+    currentWeek, data.name, data.targetSessions, fatigueScore, goalRace, planProgress,
+    progressionLevel, recoveryScore, scheduled.todayRun, scheduled.todaySessions, scheduled.todayYMD, runHistory, todayCheckIn, trainingPhase,
     weeklyMileage, weeksToRace,
   ]);
   const historyWeekCount = useMemo(
@@ -1133,13 +1138,17 @@ export default function CoachScreen() {
             <Text style={s.contextEyebrow}>Training Insights</Text>
             <Text style={s.contextTxt}>
               {historyWeekCount >= 2
-                ? 'Generated from your real training history, recovery, and load — every insight explains what it sees, why it matters, and what to do.'
-                : `Based on ${historyWeekCount === 0 ? 'no' : 'limited'} logged training so far — treat these as low-confidence until more sessions are logged.`}
+                ? 'Uses your scheduled workouts, running history, and recovery to explain what to do next.'
+                : `Race estimates have ${historyWeekCount === 0 ? 'no' : 'limited'} logged running to draw on. Weekly consistency uses the same scheduled workouts as Calendar.`}
             </Text>
           </View>
-          <WeeklyCoachCard summary={coaching.weeklySummary} />
-          <CoachInsightsCard insights={coaching.allInsights} maxVisible={4} />
-          <RaceReadinessCard readiness={coaching.raceReadiness} />
+          {activityHydration === 'ready'
+            ? <>
+              {planProgress.due > 0 && <WeeklyCoachCard summary={coaching.weeklySummary} />}
+              <CoachInsightsCard insights={coaching.allInsights} maxVisible={4} />
+              <RaceReadinessCard readiness={coaching.raceReadiness} />
+            </>
+            : <Text style={s.contextTxt}>{activityHydration === 'error' ? 'Workout history is unavailable. Reopen Insights after history recovers.' : 'Reading workout history…'}</Text>}
         </ScrollView>
       ) : !movementLabPro.allowed ? (
         <View style={{ padding: 18 }}><ProAccessNotice access={movementLabPro} title="Movement Lab" /></View>

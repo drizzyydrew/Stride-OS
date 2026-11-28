@@ -51,8 +51,9 @@ test('Today workout card uses the required action groups and no empty change ban
   ]) {
     assert.match(dashboard, new RegExp(action));
   }
-  assert.match(dashboard, /primarySession\?\.adaptationReason/);
-  assert.match(dashboard, /What changed: \{primarySession\.adaptationReason\}/);
+  const brief = read('src/components/today/training-brief.tsx');
+  assert.match(dashboard, /note=\{primarySession\.adaptationReason\}/);
+  assert.match(brief, /note \? <Text[\s\S]*?\{note\}<\/Text> : null/);
 });
 
 test('mode gating reaches the specified Phase 5 presentation surfaces', () => {

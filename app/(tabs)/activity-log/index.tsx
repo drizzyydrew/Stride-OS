@@ -1,3 +1,4 @@
+import DisclosureBody from '../../../src/components/ui/DisclosureBody';
 import { formatHistoryNumber } from '../../../src/utils/historyFormatting';
 import { LegacyBackControl } from '../../../src/components/layout/NavigationEscape';
 import { useMemo, useState } from 'react';
@@ -361,7 +362,7 @@ export default function ActivityLogScreen() {
                   <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={C.textMuted} />
                 </View>
                 {expanded ? (
-                  <View style={[s.exerciseDetailBox, { backgroundColor: C.cardAlt }]}>
+                  <DisclosureBody open><View style={[s.exerciseDetailBox, { backgroundColor: C.cardAlt }]}>
                     {custom?.photoUri ? <Image source={{ uri: custom.photoUri }} style={s.expandedPhoto} /> : null}
                     {(() => {
                       const guide = getExerciseGuide(row.id);
@@ -412,7 +413,7 @@ export default function ActivityLogScreen() {
                     ) : (
                       <Text style={[s.rowMeta, { color: C.textMuted }]}>Complete this exercise in a strength session to start tracking sets, reps, weight, and RPE.</Text>
                     )}
-                  </View>
+                  </View></DisclosureBody>
                 ) : null}
               </TouchableOpacity>
             );

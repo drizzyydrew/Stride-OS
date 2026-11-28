@@ -1,4 +1,5 @@
 import { useActivityStore } from '../../../src/store/activityStore';
+import WeeklyMuscleWork from '../../../src/components/strength/WeeklyMuscleWork';
 import { trainingGoalBlend } from '../../../src/utils/trainingGoals';
 import { formatHistoryNumber } from '../../../src/utils/historyFormatting';
 import { LegacyBackControl } from '../../../src/components/layout/NavigationEscape';
@@ -893,6 +894,7 @@ export default function SettingsScreen() {
           </Text>
         )}
       </View>
+      <WeeklyMuscleWork />
 
       {/* Integrations */}
       <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>

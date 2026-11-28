@@ -50,6 +50,10 @@ type SettingsStore = {
   voiceCuePreferences: VoiceCuePreferences;
   voiceDistanceUpdateInterval: VoiceDistanceUpdateInterval;
   liveActivitiesEnabled: boolean;
+  strengthRestTimerEnabled: boolean;
+  workoutHapticsEnabled: boolean;
+  setStrengthRestTimerEnabled: (enabled: boolean) => void;
+  setWorkoutHapticsEnabled: (enabled: boolean) => void;
   autoPauseMode: AutoPauseMode;
   announceAutoPause: boolean;
   announceAutoResume: boolean;
@@ -86,6 +90,10 @@ export const useSettingsStore = create<SettingsStore>()(
       voiceCuePreferences: DEFAULT_VOICE_CUE_PREFERENCES,
       voiceDistanceUpdateInterval: 'half',
       liveActivitiesEnabled: true,
+      strengthRestTimerEnabled: true,
+      workoutHapticsEnabled: true,
+      setStrengthRestTimerEnabled: strengthRestTimerEnabled => set({ strengthRestTimerEnabled }),
+      setWorkoutHapticsEnabled: workoutHapticsEnabled => set({ workoutHapticsEnabled }),
       autoPauseMode: 'running_and_cycling',
       announceAutoPause: true,
       announceAutoResume: true,

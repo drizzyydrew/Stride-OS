@@ -43,6 +43,7 @@ function componentHarness(width = 390, fontScale = 1) {
     'react-native': { ActivityIndicator: 'ActivityIndicator', Text: 'Text', TouchableOpacity: 'TouchableOpacity', View: 'View',
       StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 }, useWindowDimensions: () => ({ width, fontScale }) },
     '@expo/vector-icons': { Ionicons: 'Icon' },
+    '../ui/DisclosureBody': 'DisclosureBody',
     '../../theme/useColors': { useColors: () => ({ border: '#333', primary: '#abc', text: '#fff', textMuted: '#ccc', warning: '#faa' }) },
     '../../utils/watchAvailability': { watchAvailability, createWatchStartCoordinator },
   });

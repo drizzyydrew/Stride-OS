@@ -23,6 +23,7 @@ test('bottom navigation declares exactly the five approved primary destinations'
     'activity-log',
     'activity',
     'training/workout-detail',
+    'more/invite',
     'more/gear',
     'more/stride-report',
     'more/achievements',

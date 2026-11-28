@@ -3,6 +3,7 @@ import { View, StyleSheet, Text } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import { useProfileChecklist } from '../../src/components/onboarding/ProfileChecklist';
 import { useColors } from '../../src/theme/useColors';
 import { LAYOUT, TAB_BAR_VISUAL_CONTRACT, VISIBLE_BOTTOM_TABS } from '../../src/constants/layout';
 import { useOnboardingStore } from '../../src/store/onboardingStore';
@@ -28,16 +29,19 @@ function TabBtn({
   name,
   label,
   focused,
+  dot,
 }: {
   name: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
   focused: boolean;
+  dot?: boolean;
 }) {
   const C = useColors();
   return (
     <View style={styles.tabBtn}>
       <View style={styles.tabIconBox}>
         <Ionicons name={name} size={TAB_ICON_SIZE} color={focused ? C.primary : C.textMuted} />
+        {dot ? <View accessible={false} style={styles.profileDot} /> : null}
       </View>
       <Text
         numberOfLines={1}
@@ -51,6 +55,7 @@ function TabBtn({
 
 export default function TabsLayout() {
   const C = useColors();
+  const { pending: profileTasksPending } = useProfileChecklist();
 
   // Build 33 migration: give existing users (pre-plan-spine) a valid training
   // plan on first launch. `ensureInitialized` is a no-op after the first call
@@ -135,7 +140,7 @@ export default function TabsLayout() {
         options={{
           title: 'More',
           tabBarIcon: ({ focused }) => (
-            <TabBtn name="menu-outline" label="More" focused={focused} />
+            <TabBtn name="menu-outline" label="More" focused={focused} dot={profileTasksPending} />
           ),
         }}
       />
@@ -150,6 +155,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="activity-log" options={{ href: null }} />
       <Tabs.Screen name="activity" options={{ href: null }} />
       <Tabs.Screen name="training/workout-detail" options={{ href: null }} />
+      <Tabs.Screen name="more/invite" options={{ href: null }} />
       <Tabs.Screen name="more/gear" options={{ href: null }} />
       <Tabs.Screen name="more/stride-report" options={{ href: null }} />
       <Tabs.Screen name="more/achievements" options={{ href: null }} />
@@ -159,6 +165,7 @@ export default function TabsLayout() {
 }
 
 const styles = StyleSheet.create({
+  profileDot: { position: 'absolute', top: 1, right: 1, width: 7, height: 7, borderRadius: 4, backgroundColor: '#ed927e' },
   tabBtn: {
     width: '100%',
     minHeight: TAB_ITEM_MIN_HEIGHT,

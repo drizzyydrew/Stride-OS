@@ -1,8 +1,11 @@
 import { groupStrengthExercises, addStrengthDropSet } from '../utils/strengthTemplates';
+import type { HeartRateSample } from '../types/activity';
+import { appendOutdoorHeartRate } from '../utils/outdoorTelemetry';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createAppJSONStorage } from './persistStorage';
+import { pendingStrengthRest, reduceStrengthStep, strengthWorkoutSets, type StrengthRestTimer, type StrengthStepCommand, type StrengthWorkoutSet } from '../utils/strengthWorkoutStep';
 import { buildWorkoutInstanceId, synthesizeWorkoutInstanceId } from '../utils/workoutInstance';
 import {
   addExercise as addExerciseReducer,
@@ -69,8 +72,16 @@ type StartSessionInput = {
 
 type ActiveStrengthSessionStore = {
   session: ActiveStrengthSession | null;
+  restTimer: StrengthRestTimer | null;
+  strengthStepReceipts: string[];
+  getStrengthStep: (now?: number) => StrengthWorkoutSet | null;
+  applyStrengthStep: (command: StrengthStepCommand) => boolean;
+  retireStrengthStep: (id: string, workoutInstanceId: string) => void;
+  startRestTimer: (exerciseId: string, setId: string, seconds: number) => void;
+  clearRestTimer: () => void;
   completionRequestedAt: number | null;
   startSession: (session: StartSessionInput) => void;
+  appendHeartRate: (workoutId: string, samples: HeartRateSample[]) => void;
   groupExercises: (ids: string[], kind:'superset'|'circuit'|null) => void;
   addDropSet: (exerciseId:string) => void;
   attachTemplate: (workoutInstanceId:string, templateId:string) => void;
@@ -121,7 +132,46 @@ export const useActiveStrengthSessionStore = create<ActiveStrengthSessionStore>(
 
       return {
       session: null,
+      restTimer: null,
+      strengthStepReceipts: [],
+      getStrengthStep: (now = Date.now()) => {
+        const { session, restTimer, completionRequestedAt } = get();
+        if (!session || session.status !== 'active' || completionRequestedAt || pendingStrengthRest(session, restTimer, now)) return null;
+        return strengthWorkoutSets(session, true)[0] ?? null;
+      },
+      applyStrengthStep: (command) => {
+        const state = get();
+        if (!state.session || state.session.workoutInstanceId !== command.workoutInstanceId) return false;
+        if (command.id && state.strengthStepReceipts.includes(command.id)) return true;
+        if (state.completionRequestedAt) return false;
+        const result = reduceStrengthStep(state.session, state.restTimer, command);
+        if (!result) return false;
+        set({
+          ...result,
+          strengthStepReceipts: command.id ? [...state.strengthStepReceipts, command.id] : state.strengthStepReceipts,
+        });
+        return true;
+      },
+      retireStrengthStep: (id, workoutInstanceId) => set(state => {
+        if (state.session?.workoutInstanceId !== workoutInstanceId || state.strengthStepReceipts.includes(id)) return state;
+        return { strengthStepReceipts: [...state.strengthStepReceipts, id] };
+      }),
+      startRestTimer: (exerciseId, setId, seconds) => set(state => {
+        const session = state.session;
+        if (!session || !Number.isFinite(seconds) || seconds <= 0
+          || !session.exercises.find(item => item.id === exerciseId)?.setEntries.some(set => set.id === setId && set.completed)) return state;
+        return { restTimer: { workoutId: session.workoutInstanceId, exerciseId, setId, endsAt: Date.now() + seconds * 1000 } };
+      }),
+      clearRestTimer: () => set({ restTimer: null }),
       completionRequestedAt: null,
+      appendHeartRate: (workoutId, incoming) => set(state => {
+        const session = state.session;
+        if (!session || session.workoutInstanceId !== workoutId || session.status !== 'active'
+          || state.completionRequestedAt || !incoming.length) return state;
+        return { session: { ...session,
+          rawHeartRateSamples: appendOutdoorHeartRate(session.rawHeartRateSamples ?? [], incoming, session.startedAt, Date.now()),
+        } };
+      }),
       startSession: input => {
         const now = Date.now();
         const shaped = ensureSessionShape({ exercises: input.exercises });
@@ -136,10 +186,13 @@ export const useActiveStrengthSessionStore = create<ActiveStrengthSessionStore>(
             startedAt: now,
             pausedAt: null,
             pausedDurationMs: 0,
+            recordingPauses: [],
             status: 'active',
             workoutInstanceId: input.workoutInstanceId ?? buildWorkoutInstanceId(input.workoutId ?? null, now),
           },
           completionRequestedAt: null,
+          restTimer: null,
+          strengthStepReceipts: [],
         });
       },
       pause: () => set(state => state.session?.status === 'active'
@@ -147,13 +200,17 @@ export const useActiveStrengthSessionStore = create<ActiveStrengthSessionStore>(
         : state),
       resume: () => set(state => {
         if (!state.session || state.session.status !== 'paused') return state;
-        const pausedFor = state.session.pausedAt ? Date.now() - state.session.pausedAt : 0;
+        const now = Date.now();
+        const pausedFor = state.session.pausedAt ? now - state.session.pausedAt : 0;
         return {
           session: {
             ...state.session,
             status: 'active',
             pausedAt: null,
             pausedDurationMs: state.session.pausedDurationMs + pausedFor,
+            recordingPauses: state.session.pausedAt == null ? state.session.recordingPauses : [
+              ...(state.session.recordingPauses ?? []), { startTime: state.session.pausedAt, endTime: now },
+            ],
           },
         };
       }),
@@ -198,7 +255,7 @@ export const useActiveStrengthSessionStore = create<ActiveStrengthSessionStore>(
       }) : state),
       requestCompletion: () => set(state => state.session ? ({ completionRequestedAt: Date.now() }) : state),
       clearCompletionRequest: () => set({ completionRequestedAt: null }),
-      clearSession: () => set({ session: null, completionRequestedAt: null }),
+      clearSession: () => set({ session: null, completionRequestedAt: null, restTimer: null, strengthStepReceipts: [] }),
 
       groupExercises: (ids,kind) => withSession(session=>groupStrengthExercises(session,ids,kind)),
       addDropSet: id => withSession(session=>addStrengthDropSet(session,id)),
@@ -220,7 +277,12 @@ export const useActiveStrengthSessionStore = create<ActiveStrengthSessionStore>(
     {
       name: 'active-strength-session-v1',
       storage: createAppJSONStorage(),
-      partialize: state => ({ session: state.session, completionRequestedAt: state.completionRequestedAt }),
+      partialize: state => ({
+        session: state.session,
+        completionRequestedAt: state.completionRequestedAt,
+        restTimer: state.restTimer,
+        strengthStepReceipts: state.strengthStepReceipts,
+      }),
       merge: (persisted, current) => {
         const p = persisted as Partial<ActiveStrengthSessionStore> | undefined;
         let session = p?.session ?? current.session;
@@ -240,7 +302,12 @@ export const useActiveStrengthSessionStore = create<ActiveStrengthSessionStore>(
             }) ?? buildWorkoutInstanceId(session.workoutId ?? null, session.startedAt ?? Date.now()),
           };
         }
-        return { ...current, ...p, session };
+        const savedRest = p?.restTimer;
+        return {
+          ...current, ...p, session,
+          restTimer: session && savedRest && savedRest.workoutId === session.workoutInstanceId && Number.isFinite(savedRest.endsAt) ? savedRest : null,
+          strengthStepReceipts: session && Array.isArray(p?.strengthStepReceipts) ? p.strengthStepReceipts.filter(id => typeof id === 'string') : [],
+        };
       },
     },
   ),

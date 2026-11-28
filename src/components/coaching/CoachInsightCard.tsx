@@ -1,3 +1,4 @@
+import DisclosureBody from '../ui/DisclosureBody';
 import { useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -83,7 +84,7 @@ export default function CoachInsightCard({ insight }: Props) {
 
       {/* Expanded: coaching explanation */}
       {expanded && (
-        <View style={styles.expandedSection}>
+        <DisclosureBody open><View style={styles.expandedSection}>
           {/* Why */}
           <View style={styles.expandBlock}>
             <Text style={styles.expandLabel}>WHY THIS MATTERS</Text>
@@ -95,7 +96,7 @@ export default function CoachInsightCard({ insight }: Props) {
             <Text style={[styles.expandLabel, { color: accentColor }]}>YOUR NEXT ACTION</Text>
             <Text style={[styles.expandBody, styles.actionText]}>{insight.action}</Text>
           </View>
-        </View>
+        </View></DisclosureBody>
       )}
     </Card>
   );

@@ -22,8 +22,14 @@ test('preset workouts use detail, persistent active-session, completion, history
   const activeStore = read('src/store/activeStrengthSessionStore.ts');
   assert.match(library, /View Preset Details/);
   assert.match(detail, /Start .*title|startSession/);
-  assert.match(session, /Complete Exercise/);
-  assert.match(session, /Save and Finish/);
+  assert.match(session, /<StrengthActiveHeader/);
+  assert.match(session, /await prepareStrengthFinish\(session.workoutInstanceId\)/);
+  const sharedControls = read('src/components/strength/StrengthWorkoutCards.tsx');
+  assert.match(sharedControls, /Next · Set/);
+  assert.match(sharedControls, /Skip rest/);
+  assert.match(sharedControls, /Finish workout/);
+  assert.match(session, /await confirmStrengthCompletionSaved\(completionKey, lease\)/);
+  assert.match(session, /params: \{ activityId, justSaved: 'new' \}/);
   assert.match(session, /source: 'preset'/);
   assert.match(session, /updateStrengthLiveActivity/);
   assert.match(library, /source: 'training_block'/);
@@ -34,7 +40,7 @@ test('preset workouts use detail, persistent active-session, completion, history
   assert.match(session, /ExerciseGuidance.*strengthGuidance/);
   const guidance = read('src/components/strength/exercise-guidance.tsx');
   for (const label of ['How to perform', 'Coaching cues', 'What it should feel like', 'When to stop or modify', 'Easier alternatives']) assert.ok(guidance.includes(label), label);
-  assert.match(session, /Warm-Up/);
+  assert.match(session, /title=\{warmup.title\}/);
   assert.match(completion, /Session feedback/);
   assert.doesNotMatch(library, /Finish & Log/);
 });

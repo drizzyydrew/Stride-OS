@@ -21,7 +21,8 @@ function visit(node: ts.Node) {
 visit(ast); assert.ok(outlook, 'actual Training Outlook section exists');
 const compiled = ts.transpileModule(`module.exports = function render(context) {
   const { C, styles, showBalancedDetails, showDataRichDetails, outlookOpen, outlookRationaleOpen, outlookHistoryOpen,
-    setOutlookOpen, setOutlookRationaleOpen, setOutlookHistoryOpen, trainingOutlook, FeatureTourTarget, View, Text, TouchableOpacity } = context;
+    setOutlookOpen, setOutlookRationaleOpen, setOutlookHistoryOpen, trainingOutlook,
+    FeatureTourTarget, DisclosureBody, View, Text, TouchableOpacity } = context;
   return (${outlook.getText(ast)});
 }`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const moduleBox = { exports: {} as (context: any) => ReactElement };
@@ -36,6 +37,7 @@ function fixture(balanced: boolean, rich: boolean) {
     trainingOutlook: { statusLabel: 'Ready to train', recommendation: 'Keep today easy.', focus: 'Aerobic foundation', message: 'Recover between hard days.',
       historyWeeks: 4, completedActivities: 12, confidence: 'moderate' },
     FeatureTourTarget: ({ children }: { children: ReactNode }) => createElement('section', {}, children),
+    DisclosureBody: ({ open, children }: { open: boolean; children: ReactNode }) => open ? createElement('div', {}, children) : null,
     View: ({ children }: { children: ReactNode }) => createElement('div', {}, children),
     Text: ({ children }: { children: ReactNode }) => createElement('span', {}, children),
     TouchableOpacity: ({ children }: { children: ReactNode }) => createElement('button', {}, children),

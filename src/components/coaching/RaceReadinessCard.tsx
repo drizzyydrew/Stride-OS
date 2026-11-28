@@ -43,8 +43,9 @@ const DIM_LABEL: Record<keyof RaceReadinessDimensions, string> = {
 
 // ─── Dimension bar row ────────────────────────────────────────────────────────
 
-function DimRow({ label, value }: { label: string; value: number }) {
+function DimRow({ label, value, description }: { label: string; value: number | null; description?: string }) {
   const color =
+    value === null ? colors.textMuted :
     value >= 75 ? colors.positive :
     value >= 55 ? colors.primary  :
     value >= 40 ? colors.warning  :
@@ -54,12 +55,15 @@ function DimRow({ label, value }: { label: string; value: number }) {
     <View style={dimStyles.row}>
       <View style={dimStyles.labelWrap}>
         <Text style={dimStyles.label}>{label}</Text>
-        <Text style={[dimStyles.value, { color }]}>{value}</Text>
+        <Text style={[dimStyles.value, { color }]}>{value ?? '—'}</Text>
       </View>
-      <View style={dimStyles.track}>
-        <View style={[dimStyles.fill, { flex: value, backgroundColor: color }]} />
-        <View style={[dimStyles.empty, { flex: 100 - value }]} />
-      </View>
+      {value !== null && (
+        <View style={dimStyles.track}>
+          <View style={[dimStyles.fill, { flex: value, backgroundColor: color }]} />
+          <View style={[dimStyles.empty, { flex: 100 - value }]} />
+        </View>
+      )}
+      {description && <Text style={dimStyles.description}>{description}</Text>}
     </View>
   );
 }
@@ -79,6 +83,7 @@ const dimStyles = StyleSheet.create({
     fontSize:   FontSize.sm,
     fontWeight: FontWeight.medium,
   },
+  description: { color: colors.textMuted, fontSize: FontSize.sm },
   value: {
     fontSize:   FontSize.sm,
     fontWeight: FontWeight.black,
@@ -103,6 +108,13 @@ const dimStyles = StyleSheet.create({
 export default function RaceReadinessCard({ readiness }: Props) {
   const labelColor = LABEL_COLOR[readiness.label];
   const labelBg    = LABEL_BG[readiness.label];
+  const progress = readiness.planProgress;
+  const completionDescription = progress?.due
+    ? progress.due === progress.planned
+      ? `${progress.completed} of ${progress.planned} scheduled sessions complete this week.`
+      : `${progress.completed} of ${progress.due} due sessions complete · ${progress.planned} planned this week`
+    : progress?.planned ? 'No planned sessions due yet this week.'
+      : progress ? 'Open training or no scheduled sessions this week.' : undefined;
 
   return (
     <Card>
@@ -131,9 +143,9 @@ export default function RaceReadinessCard({ readiness }: Props) {
       {/* Dimensions */}
       <View style={styles.dimsSection}>
         <Text style={styles.sectionLabel}>READINESS DIMENSIONS</Text>
-        {(Object.entries(readiness.dimensions) as [keyof RaceReadinessDimensions, number][]).map(
+        {(Object.entries(readiness.dimensions) as [keyof RaceReadinessDimensions, number | null][]).map(
           ([key, value]) => (
-            <DimRow key={key} label={DIM_LABEL[key]} value={value} />
+            <DimRow key={key} label={DIM_LABEL[key]} value={value} description={key === 'consistency' ? completionDescription : undefined} />
           ),
         )}
       </View>

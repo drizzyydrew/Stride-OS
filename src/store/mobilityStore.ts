@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createAppJSONStorage } from './persistStorage';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ownerLeaseIsCurrent, type OwnerLease } from '../lib/localDataOwner';
 
 import type { MobilityCompletion } from '../types/mobility';
 import { useActivityStore } from './activityStore';
@@ -16,7 +16,7 @@ type MobilityStore = {
   recommendedWorkoutIds: string[];
   recommendationSourceId: string | null;
 
-  logCompletion:  (entry: Omit<MobilityCompletion, 'id'>) => void;
+  logCompletion: (entry: MobilityCompletion, lease: OwnerLease) => Promise<string>;
   deleteCompletion: (id: string) => void;
   resetMobility:  () => void;
 
@@ -30,15 +30,15 @@ export const useMobilityStore = create<MobilityStore>()(
       recommendedWorkoutIds: [],
       recommendationSourceId: null,
 
-      logCompletion: (entry) => {
-        const completion: MobilityCompletion = {
-          id: `mob_${entry.workoutId}_${Date.now()}`,
-          ...entry,
-        };
-        set(state => ({ completions: [...state.completions, completion] }));
-        useActivityStore.getState().addActivity(
-          activityFromMobilityCompletion(completion, false),
+      logCompletion: async (completion, lease) => {
+        const activityId = await useActivityStore.getState().addActivityAndPersist(
+          activityFromMobilityCompletion(completion, false), lease, { onlyIfMissing: true },
         );
+        if (!ownerLeaseIsCurrent(lease)) throw new Error('The active account changed.');
+        set(state => state.completions.some(item => item.id === completion.id)
+          ? state
+          : { completions: [...state.completions, completion] });
+        return activityId;
       },
 
       deleteCompletion: (id) => {

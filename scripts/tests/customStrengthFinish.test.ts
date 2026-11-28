@@ -94,11 +94,14 @@ test('custom-session.tsx writes through one strength-store path that creates exa
   assert.match(strengthStore, /manualLog:[\s\S]*addActivity\(activityFromStrengthRecord\(record, false\)\)/);
 });
 
-test('custom-session.tsx is registered as a strength route reachable from the Strength screen and Calendar', () => {
+test('Strength and Calendar open custom workout setup before the live route', () => {
   const strengthScreen = readFileSync(join(process.cwd(), 'app/(tabs)/strength/index.tsx'), 'utf8');
   const calendar = readFileSync(join(process.cwd(), 'app/(tabs)/calendar/index.tsx'), 'utf8');
-  assert.match(strengthScreen, /strength\/custom-session/);
+  const setup = readFileSync(join(process.cwd(), 'app/(tabs)/strength/saved-workouts.tsx'), 'utf8');
+  assert.match(strengthScreen, /strength\/saved-workouts/);
   assert.match(strengthScreen, /Do My Own Workout/);
-  assert.match(calendar, /strength\/custom-session/);
-  assert.match(calendar, /Do My Own Workout/);
+  assert.match(calendar, /strength\/saved-workouts/);
+  assert.match(calendar, /Do my own workout/);
+  assert.doesNotMatch(calendar, /startCustomStrengthSession/);
+  assert.match(setup, /async function start\([\s\S]*?active\.startSession\([\s\S]*?strength\/custom-session/);
 });

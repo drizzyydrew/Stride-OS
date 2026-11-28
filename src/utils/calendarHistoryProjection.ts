@@ -8,8 +8,13 @@ export function mergeCalendarHistory(planned: readonly CalendarEntry[], actual: 
       (!!recorded.completedActivityId && entry.completedActivityId === recorded.completedActivityId)
       || (!!recorded.scheduledSessionId && entry.scheduledSessionId === recorded.scheduledSessionId));
     if (existing < 0) entries.push(recorded);
-    else entries[existing] = { ...entries[existing], completed: recorded.completed,
-      missed: recorded.missed, completedActivityId: recorded.completedActivityId };
+    else if (!entries[existing]?.designation || !entries[existing].completedActivityId
+      || entries[existing].completedActivityId === recorded.completedActivityId) {
+      entries[existing] = { ...entries[existing], completed: recorded.completed,
+        missed: recorded.missed, completedActivityId: recorded.completedActivityId,
+        status: recorded.status ?? entries[existing].status,
+        completionState: recorded.completionState ?? entries[existing].completionState };
+    }
   }
   return entries;
 }

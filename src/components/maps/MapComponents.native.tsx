@@ -1,5 +1,8 @@
 import React, {
+  createContext,
   forwardRef,
+  useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -7,17 +10,22 @@ import React, {
   useState,
   type ReactNode,
 } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { PixelRatio, Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import Mapbox, {
   Camera,
   LineLayer,
   MapView as MapboxMapView,
+  MarkerView,
   PointAnnotation,
   ShapeSource,
   UserLocation,
   type Camera as CameraRef,
 } from '@rnmapbox/maps';
 import { MAPBOX_ACCESS_TOKEN, MAPBOX_STYLE_URL, isMapboxConfigured } from '../../lib/mapboxConfig';
+import type { RouteMarkerProps } from './routeEditorMapTypes';
 
 export type LatLng = {
   latitude: number;
@@ -40,6 +48,7 @@ type MapViewProps = {
   region?: Region;
   customMapStyle?: unknown;
   scrollEnabled?: boolean;
+  editableRoute?: boolean;
   zoomEnabled?: boolean;
   rotateEnabled?: boolean;
   pitchEnabled?: boolean;
@@ -70,6 +79,22 @@ type PolylineProps = {
   strokeWidth?: number;
   lineDashPattern?: number[];
 };
+
+const EDITOR_GESTURE_SETTINGS = {
+  panEnabled: false,
+  pinchPanEnabled: false,
+  pinchZoomEnabled: false,
+  doubleTapToZoomInEnabled: false,
+  doubleTouchToZoomOutEnabled: false,
+  quickZoomEnabled: false,
+};
+
+const RouteEditorContext = createContext<{
+  mapTap: ReturnType<typeof Gesture.Tap>;
+  coordinateAfterDrag: (coordinate: LatLng, dx: number, dy: number) => Promise<LatLng | null>;
+} | null>(null);
+const CAMERA_PIXEL_RATIO = Platform.OS === 'android' ? PixelRatio.get() : 1;
+const MARKER_HOLD_MS = 1000;
 
 if (isMapboxConfigured()) {
   void Mapbox.setAccessToken(MAPBOX_ACCESS_TOKEN);
@@ -131,6 +156,7 @@ const MapView = forwardRef<MapViewRef, MapViewProps>(({
   initialRegion,
   region,
   scrollEnabled = true,
+  editableRoute = false,
   zoomEnabled = true,
   rotateEnabled = true,
   pitchEnabled = true,
@@ -141,8 +167,18 @@ const MapView = forwardRef<MapViewRef, MapViewProps>(({
   onPanDrag,
   onPress,
 }, ref) => {
+  const mapRef = useRef<MapboxMapView>(null);
   const cameraRef = useRef<CameraRef>(null);
   const [cameraRegion, setCameraRegion] = useState<Region | undefined>(region ?? initialRegion);
+  const initialCamera = useRef(cameraRegion && {
+    centerCoordinate: center(cameraRegion),
+    zoomLevel: zoomForRegion(cameraRegion),
+  });
+  const mapReady = useRef(false);
+  const lastPanX = useSharedValue(0);
+  const lastPanY = useSharedValue(0);
+  const onPressRef = useRef(onPress);
+  onPressRef.current = onPress;
 
   useEffect(() => {
     if (region) setCameraRegion(region);
@@ -159,29 +195,77 @@ const MapView = forwardRef<MapViewRef, MapViewProps>(({
     },
   }), []);
 
-  const cameraProps = cameraRegion
+  const cameraProps = useMemo(() => cameraRegion
     ? {
       centerCoordinate: center(cameraRegion),
       zoomLevel: zoomForRegion(cameraRegion),
       animationDuration: 0,
     }
-    : {};
+    : {}, [cameraRegion]);
 
-  return (
+  const coordinateFromPoint = useCallback(async (x: number, y: number) => {
+    if (!mapReady.current) return null;
+    const coordinates = await mapRef.current?.getCoordinateFromView([x, y]);
+    return coordinates ? eventCoordinate({ coordinates }) : null;
+  }, []);
+
+  const editor = useMemo(() => {
+    function moveCamera(dx: number, dy: number) {
+      if (mapReady.current) cameraRef.current?.moveBy({ x: dx * CAMERA_PIXEL_RATIO, y: dy * CAMERA_PIXEL_RATIO });
+    }
+    function scaleCamera(x: number, y: number, scaleFactor: number) {
+      if (mapReady.current) cameraRef.current?.scaleBy({ x: x * CAMERA_PIXEL_RATIO, y: y * CAMERA_PIXEL_RATIO, scaleFactor });
+    }
+    function addPointAt(x: number, y: number) {
+      void coordinateFromPoint(x, y).then(coordinate => {
+        if (coordinate) onPressRef.current?.({ nativeEvent: { coordinate } });
+      }).catch(() => undefined);
+    }
+    const pan = Gesture.Pan().minPointers(2).maxPointers(2).averageTouches(true)
+      .onStart(event => {
+        lastPanX.value = event.translationX;
+        lastPanY.value = event.translationY;
+      })
+      .onUpdate(event => {
+        const x = event.translationX - lastPanX.value;
+        const y = event.translationY - lastPanY.value;
+        lastPanX.value = event.translationX;
+        lastPanY.value = event.translationY;
+        if (event.numberOfPointers === 2 && (x || y)) scheduleOnRN(moveCamera, x, y);
+      });
+    const pinch = Gesture.Pinch().onChange(event => {
+      if (event.numberOfPointers !== 2 || !Number.isFinite(event.scaleChange) || event.scaleChange <= 0) return;
+      if (event.scaleChange !== 1) scheduleOnRN(scaleCamera, event.focalX, event.focalY, event.scaleChange);
+    });
+    const mapTap = Gesture.Tap().maxDuration(300).maxDistance(8)
+      .onTouchesDown((event, manager) => { if (event.numberOfTouches !== 1) manager.fail(); })
+      .onEnd((event, success) => { if (success) scheduleOnRN(addPointAt, event.x, event.y); });
+    async function coordinateAfterDrag(coordinate: LatLng, dx: number, dy: number) {
+      if (!mapReady.current) return null;
+      const point = await mapRef.current?.getPointInView([coordinate.longitude, coordinate.latitude]);
+      if (!point) return null;
+      return coordinateFromPoint(point[0]! + dx, point[1]! + dy);
+    }
+    return { gesture: Gesture.Simultaneous(pan, pinch, mapTap), context: { mapTap, coordinateAfterDrag } };
+  }, [coordinateFromPoint, lastPanX, lastPanY]);
+
+  const map = (
     <MapboxMapView
-      style={[styles.map, style]}
+      ref={mapRef}
+      style={editableRoute ? StyleSheet.absoluteFill : [styles.map, style]}
       styleURL={styleUrlForMapType(mapType)}
-      scrollEnabled={scrollEnabled}
-      zoomEnabled={zoomEnabled}
-      rotateEnabled={rotateEnabled}
-      pitchEnabled={pitchEnabled}
+      scrollEnabled={!editableRoute && scrollEnabled}
+      zoomEnabled={!editableRoute && zoomEnabled}
+      rotateEnabled={!editableRoute && rotateEnabled}
+      pitchEnabled={!editableRoute && pitchEnabled}
+      gestureSettings={editableRoute ? EDITOR_GESTURE_SETTINGS : undefined}
       logoEnabled={false}
       attributionEnabled={false}
       compassEnabled={false}
       scaleBarEnabled={false}
-      onDidFinishLoadingMap={onMapReady}
-      onCameraChanged={state => { if (state.gestures.isGestureActive) onPanDrag?.(); }}
-      onPress={(event) => {
+      onDidFinishLoadingMap={() => { mapReady.current = true; onMapReady?.(); }}
+      onCameraChanged={onPanDrag ? state => { if (state.gestures.isGestureActive) onPanDrag(); } : undefined}
+      onPress={editableRoute ? undefined : (event) => {
         const coordinate = eventCoordinate(event);
         if (coordinate) onPress?.({ nativeEvent: { coordinate } });
       }}
@@ -190,15 +274,103 @@ const MapView = forwardRef<MapViewRef, MapViewProps>(({
         ref={cameraRef}
         followUserLocation={followsUserLocation}
         followZoomLevel={cameraRegion ? zoomForRegion(cameraRegion) : undefined}
-        {...cameraProps}
+        {...(editableRoute ? { defaultSettings: initialCamera.current } : cameraProps)}
       />
       {showsUserLocation ? <UserLocation visible animated /> : null}
       {children}
     </MapboxMapView>
   );
+  if (!editableRoute) return map;
+  return (
+    <GestureHandlerRootView style={[styles.map, style]}>
+      <RouteEditorContext.Provider value={editor.context}>
+        <GestureDetector gesture={editor.gesture}>
+          <View style={styles.editorArea} collapsable={false}>{map}</View>
+        </GestureDetector>
+      </RouteEditorContext.Provider>
+    </GestureHandlerRootView>
+  );
 });
 
 MapView.displayName = 'MapboxMapComponentsMapView';
+
+export function EditableRouteMarker({ coordinate, label, children, onLift, onMove, onRemove }: RouteMarkerProps) {
+  const editor = useContext(RouteEditorContext);
+  const dragX = useSharedValue(0);
+  const dragY = useSharedValue(0);
+  const lifted = useSharedValue(false);
+  const committing = useSharedValue(false);
+  const latest = useRef({ coordinate, onLift, onMove, onRemove });
+  latest.current = { coordinate, onLift, onMove, onRemove };
+  const gesture = useMemo(() => {
+    const lift = () => latest.current.onLift();
+    const remove = () => latest.current.onRemove();
+    async function drop(dx: number, dy: number) {
+      const { coordinate: start, onMove: move } = latest.current;
+      try {
+        const destination = await editor?.coordinateAfterDrag(start, dx, dy);
+        if (destination && latest.current.coordinate === start) move(destination);
+      } catch {
+        // A closed map or interrupted projection leaves the waypoint in place.
+      } finally {
+        dragX.value = 0;
+        dragY.value = 0;
+        lifted.value = false;
+        committing.value = false;
+      }
+    }
+    const drag = Gesture.Pan().maxPointers(1).activateAfterLongPress(MARKER_HOLD_MS)
+      .onTouchesDown((event, manager) => {
+        if (committing.value || event.numberOfTouches !== 1) manager.fail();
+      })
+      .onStart(() => {
+        lifted.value = true;
+        scheduleOnRN(lift);
+      })
+      .onUpdate(event => {
+        if (event.numberOfPointers !== 1) return;
+        dragX.value = event.translationX;
+        dragY.value = event.translationY;
+      })
+      .onEnd((_event, success) => {
+        if (!success || Math.hypot(dragX.value, dragY.value) < 2) return;
+        committing.value = true;
+        scheduleOnRN(drop, dragX.value, dragY.value);
+      })
+      .onFinalize(() => {
+        if (committing.value) return;
+        dragX.value = 0;
+        dragY.value = 0;
+        lifted.value = false;
+      });
+    const tap = Gesture.Tap().maxDuration(300).maxDistance(8)
+      .onTouchesDown((event, manager) => { if (event.numberOfTouches !== 1) manager.fail(); })
+      .onEnd((_event, success) => { if (success && !committing.value) scheduleOnRN(remove); });
+    if (editor) {
+      drag.blocksExternalGesture(editor.mapTap);
+      tap.blocksExternalGesture(editor.mapTap);
+    }
+    return Gesture.Simultaneous(drag, tap);
+  }, [editor, dragX, dragY, lifted, committing]);
+  const dragStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: dragX.value }, { translateY: dragY.value }, { scale: lifted.value ? 1.24 : 1 }],
+  }));
+
+  return (
+    <MarkerView coordinate={[coordinate.longitude, coordinate.latitude]} allowOverlap allowOverlapWithPuck>
+      <GestureDetector gesture={gesture}>
+        <Animated.View style={[styles.editableMarker, dragStyle]} collapsable={false} accessible
+          accessibilityRole="button" accessibilityLabel={label}
+          accessibilityHint="Hold, then drag to move. Activate to confirm removal."
+          onAccessibilityTap={onRemove}
+          accessibilityActions={[{ name: 'activate' }]}
+          onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'activate') onRemove(); }}>
+          {children}
+        </Animated.View>
+      </GestureDetector>
+    </MarkerView>
+  );
+}
 
 export function Marker({
   coordinate,
@@ -311,6 +483,8 @@ export function Polyline({
 export default MapView;
 
 const styles = StyleSheet.create({
+  editorArea: { flex: 1 },
+  editableMarker: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   map: {
     overflow: 'hidden',
   },

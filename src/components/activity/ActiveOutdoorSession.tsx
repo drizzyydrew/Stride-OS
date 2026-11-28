@@ -1,3 +1,4 @@
+import Button from '../ui/Button';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -45,6 +46,7 @@ export type ActiveOutdoorSessionProps = {
   powerSettings?: ReactNode;
   onPauseResume: () => void;
   onFinish: () => void;
+  saving?: boolean;
 };
 
 export function liveOutdoorMapSegments(points: TrackPoint[], activityType: TrackedActivityType,
@@ -168,15 +170,14 @@ export default function ActiveOutdoorSession(props: ActiveOutdoorSessionProps) {
       </View>
     </ScrollView>
     <View style={[s.controls, { borderColor: C.border, backgroundColor: C.bg }]}>
-      <TouchableOpacity onPress={props.ending ? undefined : props.onPauseResume} disabled={props.ending} accessibilityRole="button"
-        accessibilityState={{ disabled: !!props.ending }}
-        accessibilityLabel={props.ending ? 'Activity ending' : props.paused ? 'Resume activity' : 'Pause activity'} style={[s.pause, { backgroundColor: props.ending ? C.disabledSurface : C.primary }]}>
-        <Ionicons name={props.paused && !props.ending ? 'play' : 'pause'} size={27} color={props.ending ? C.disabledText : C.onPrimary} />
-      </TouchableOpacity>
-      <TouchableOpacity onPress={props.onFinish} accessibilityRole="button" accessibilityLabel={props.ending ? 'Retry finish activity' : 'Complete activity'} style={[s.finish, { backgroundColor: C.critical }]}>
-        <Ionicons name="stop-circle" size={21} color="#FFFFFF" />
-        <Text style={s.finishText}>{props.ending ? 'Retry Finish' : 'Finish'}</Text>
-      </TouchableOpacity>
+      <Button size="live" label={props.paused ? 'Resume' : 'Pause'} icon={props.paused ? 'play' : 'pause'}
+        accessibilityLabel={props.ending ? 'Activity ending' : props.paused ? 'Resume activity' : 'Pause activity'}
+        variant={props.paused ? 'primary' : 'secondary'} disabled={props.ending || props.saving}
+        style={{ flex: 1 }} onPress={props.onPauseResume} />
+      <Button size="live" label={props.ending ? 'Retry finish' : 'Finish'} icon="stop-circle-outline"
+        accessibilityLabel={props.ending ? 'Retry finish activity' : 'Complete activity'}
+        style={{ flex: 1 }} busyLabel={props.saving ? 'Saving workout…' : undefined}
+        onPress={props.onFinish} />
     </View>
   </View>;
 }

@@ -53,6 +53,31 @@ export type StrideStrengthLiveActivityPayload = {
   controlState?: 'ready' | 'pause_pending' | 'resume_pending' | 'complete_pending';
 };
 
+export type NativeStrengthStepReceipt = {
+  id: string;
+  workoutInstanceId: string;
+  exerciseId: string;
+  setId: string;
+  action: 'next' | 'skip_rest' | 'pause' | 'resume';
+  now: number;
+  restEndsAt?: number;
+};
+
+export type NativeStrengthProjection = {
+  workoutInstanceId: string;
+  workoutName: string;
+  snapshotAt: number;
+  clockAt: number;
+  elapsedSeconds: number;
+  isPaused: boolean;
+  sets: {
+    exerciseId: string; exerciseName: string; exerciseNumber: number; exerciseCount: number;
+    setId: string; setNumber: number; setCount: number; restSeconds: number;
+  }[];
+  restTimer?: { workoutId: string; exerciseId: string; setId: string; endsAt: number; exerciseNumber?: number; exerciseCount?: number };
+  hapticsEnabled: boolean;
+};
+
 export type AppleRouteDirectionsResult = {
   geometry: { latitude: number; longitude: number }[];
   steps: {
@@ -158,6 +183,12 @@ type StrideLiveActivityModule = {
     isPaused: boolean,
   ) => Promise<void>;
   endStrength: () => Promise<void>;
+  startStrengthSession?: (projection: NativeStrengthProjection) => Promise<string | null>;
+  updateStrengthSession?: (projection: NativeStrengthProjection) => Promise<void>;
+  endStrengthSession?: (workoutInstanceId: string) => Promise<void>;
+  setStrengthSessionFinishing?: (workoutInstanceId: string, finishing: boolean) => Promise<boolean>;
+  pendingStrengthSteps?: () => Promise<NativeStrengthStepReceipt[]>;
+  acknowledgeStrengthSteps?: (ids: string[], workoutInstanceId: string) => Promise<void>;
 };
 
 let cachedNativeModule: StrideLiveActivityModule | null | undefined;
@@ -326,6 +357,20 @@ export async function endStrengthLiveActivity(_payload?: Partial<Pick<StrideStre
   if (!nativeModule) return;
   await nativeModule.endStrength();
 }
+
+export const hasNativeStrengthProjection = () => Boolean(getNativeModule()?.startStrengthSession);
+export const startNativeStrengthProjection = async (projection: NativeStrengthProjection) =>
+  getNativeModule()?.startStrengthSession?.(projection) ?? null;
+export const updateNativeStrengthProjection = async (projection: NativeStrengthProjection) =>
+  getNativeModule()?.updateStrengthSession?.(projection);
+export const endNativeStrengthProjection = async (workoutInstanceId: string) =>
+  getNativeModule()?.endStrengthSession?.(workoutInstanceId);
+export const setNativeStrengthFinishing = async (workoutInstanceId: string, finishing: boolean) =>
+  getNativeModule()?.setStrengthSessionFinishing?.(workoutInstanceId, finishing);
+export const pendingNativeStrengthSteps = async () =>
+  await getNativeModule()?.pendingStrengthSteps?.() ?? [];
+export const acknowledgeNativeStrengthSteps = async (ids: string[], workoutInstanceId: string) =>
+  getNativeModule()?.acknowledgeStrengthSteps?.(ids, workoutInstanceId);
 
 // Phase 3: Strength lock screen intent listeners
 export function addStrengthIntentListener(

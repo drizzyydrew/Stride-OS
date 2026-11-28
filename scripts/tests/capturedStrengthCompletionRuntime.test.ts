@@ -72,25 +72,31 @@ test('unconfirmed disk or retired account rejects completion confirmation', asyn
   await assert.rejects(h.confirmStrengthCompletionSaved(entry.completionKey, lease), /not ready/);
 });
 
-test('Strength screen undo clears the same captured set flags that complete marks', async () => {
+test('Undo in the shared strength set editor clears only the selected set and the completed exercise mark', async () => {
   const { ensureExerciseShape, toggleSetCompleted } = await import('../../src/utils/strengthSession');
-  const source = readFileSync('app/(tabs)/strength/index.tsx', 'utf8');
-  const start = source.indexOf('  function undoExercise(');
-  const end = source.indexOf('\n  function launchTrainingBlock', start);
-  const code = ts.transpileModule(`${source.slice(start, end)}\nundoExercise({ id: 'row' });`, {
+  const source = readFileSync('src/components/strength/StrengthSetEditor.tsx', 'utf8');
+  const start = source.indexOf('  function logSet(');
+  const end = source.indexOf('\n  const isBand', start);
+  const code = ts.transpileModule(`${source.slice(start, end)}\nlogSet({ id: 's1' });`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  let captured = { exercises: [ensureExerciseShape({ id: 'row', name: 'Row', sets: 2, reps: '10', equipment: ['dumbbell'],
+  let captured = { workoutInstanceId: 'workout', status: 'active', exercises: [ensureExerciseShape({ id: 'row', name: 'Row', sets: 2, reps: '10', equipment: ['dumbbell'],
     setEntries: [{ id: 's1', reps: 10, completed: true }, { id: 's2', reps: 10, completed: true }] })],
     completedExerciseIds: ['row'] };
-  vm.runInNewContext(code, { ownsActiveTrainingBlock: true, activeStrengthSession: captured,
-    setCompletedExercises: () => {},
-    toggleActiveStrengthSetCompleted: (exercise: string, set: string, value: boolean) => {
-      captured = toggleSetCompleted(captured as never, exercise, set, value);
-    }, uncompleteActiveStrengthExercise: (id: string) => { captured.completedExerciseIds = captured.completedExerciseIds.filter(item => item !== id); },
+  let clearedRest = false;
+  vm.runInNewContext(code, {
+    captureOwnerLease: () => ({ ownerUserId: 'owner' }), ownerLeaseIsCurrent: () => true,
+    workoutId: 'workout', exerciseId: 'row',
+    useActiveStrengthSessionStore: { getState: () => ({
+      session: captured, restTimer: { setId: 's1' }, getStrengthStep: () => null,
+      uncompleteExercise: (id: string) => { captured.completedExerciseIds = captured.completedExerciseIds.filter(item => item !== id); },
+      clearRestTimer: () => { clearedRest = true; },
+    }) },
+    onToggleCompleted: (set: string) => { captured = toggleSetCompleted(captured as never, 'row', set, false); },
   });
   assert.deepEqual(captured.completedExerciseIds, []);
-  assert.ok(captured.exercises[0]!.setEntries.every(set => !set.completed));
+  assert.deepEqual(captured.exercises[0]!.setEntries.map(set => set.completed), [false, true]);
+  assert.equal(clearedRest, true);
 });
 
 

@@ -133,7 +133,7 @@ test('builder: presets can be expanded into the full segment editor; Start Run n
   assert.match(creator, /Save & Go to Start Run/);
   assert.doesNotMatch(creator, /handleStartGPS/);
   const runScreen = read('app/(tabs)/training/index.tsx');
-  assert.match(runScreen, /if \(selectedCustomWorkout\?\.id && !isActive && !raceParams\.raceId\) setPendingMode\('workout'\)/);
+  assert.match(runScreen, /selectedCustomWorkout\?\.id\) && !isActive && !raceParams\.raceId\) setPendingMode\('workout'\)/);
   assert.match(runScreen, /Build Custom Workout Instead/);
   assert.doesNotMatch(read('app/(tabs)/training/[dayIndex].tsx'), /run-tracking\?dayIndex/);
 });
@@ -276,8 +276,11 @@ test('off-route / wrong-way cues speak once, then at most once per minute', () =
 
 test('indoor ride prefers live Apple Watch / sensor heart rate and real sensor power', () => {
   const ride = read('app/(tabs)/activity/indoor-ride.tsx');
-  assert.match(ride, /selectLiveHeartRate\(liveSensorReadings/);
-  assert.match(ride, /if \(liveHeartRateBpm != null\) return;/);
+  const bridge = read('src/components/watch/RunTelemetryBridge.tsx');
+  const rideBridge = bridge.slice(bridge.indexOf('function IndoorRideTelemetryBridge'));
+  assert.match(rideBridge, /useOutdoorTelemetry\([\s\S]*workoutInstanceId: ride\.workoutInstanceId[\s\S]*appendHeartRate\(id,/);
+  assert.match(ride, /selectLiveTelemetry\(/);
+  assert.doesNotMatch(ride, /getLatestHeartRateSample\(/);
   assert.match(ride, /selectLatestLiveMetric\(liveSensorReadings, 'power'/);
   assert.doesNotMatch(ride, /label="Cadence"/);
 });

@@ -24,6 +24,7 @@ import { shareCardUnavailableReason, shareReportCard } from '../../../src/lib/sh
 import { useActivityStore } from '../../../src/store/activityStore';
 import { useAchievementStore } from '../../../src/store/achievementStore';
 import { useAssessmentStore } from '../../../src/store/assessmentStore';
+import { trainingPointsSummary } from '../../../src/utils/trainingRewards';
 import { useReadinessStore } from '../../../src/store/readinessStore';
 import { useSettingsStore } from '../../../src/store/settingsStore';
 import { useActiveProfile } from '../../../src/store/profileStore';
@@ -119,6 +120,9 @@ export default function AchievementHubScreen() {
   const profile = useActiveProfile();
   const isPrimaryAthlete = profile?.athleteId === 'athlete_default';
   const visibleAwards = useMemo(() => isPrimaryAthlete ? awarded : awarded.filter(item => !item.id.startsWith('race_pr_')), [awarded, isPrimaryAthlete]);
+  const restDays = useReadinessStore(state => state.restDays);
+  const points = useMemo(() => trainingPointsSummary(activities, restDays, visibleAwards.map(award => award.id)),
+    [activities, restDays, visibleAwards]);
   const readinessHistory = useReadinessStore(state => state.history);
   const assessmentResults = useAssessmentStore(state => state.results);
   const units = useSettingsStore(state => state.units);
@@ -179,6 +183,12 @@ export default function AchievementHubScreen() {
         contentContainerStyle={[s.content, { paddingBottom: LAYOUT.tabBarHeight + Math.max(insets.bottom, 16) + 28 }]}
         showsVerticalScrollIndicator={false}
       >
+        <View style={[s.hero, { backgroundColor: C.card, borderColor: C.border }]}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text accessibilityRole="header" style={[s.heroTitle, { color: C.text }]}>{points.lifetime.toLocaleString()} lifetime points</Text>
+            <Text style={[s.body, { color: C.textMuted }]}>{points.workoutPoints.toLocaleString()} workouts · {points.streakPoints.toLocaleString()} streaks · {points.badgePoints.toLocaleString()} badges</Text>
+          </View>
+        </View>
         <FeatureTourTarget targetId="achievements.hub" style={[s.hero, { backgroundColor: C.card, borderColor: C.primary }]}>
           <AchievementBadge id={activeLevel?.id ?? 'run_level_foundation'} category="run_level" size="medium" unitSystem={units} />
           <View style={{ flex: 1, minWidth: 0 }}>

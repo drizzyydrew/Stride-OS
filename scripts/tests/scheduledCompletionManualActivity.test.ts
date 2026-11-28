@@ -173,12 +173,15 @@ test('manual Activity UI includes running, run-walk, strength, optional routes, 
 
 test('Calendar exposes completion and linked-activity actions from scheduled session cards', () => {
   const calendar = read('app/(tabs)/calendar/index.tsx');
-  assert.match(calendar, /Mark Completed/);
-  assert.match(calendar, /Log Manually/);
-  assert.match(calendar, /View Completed Activity/);
-  assert.match(calendar, /Edit Activity/);
-  assert.match(calendar, /Compare Planned vs\. Completed/);
-  assert.match(calendar, /scheduledSessionId: entry\.scheduledSessionId/);
+  assert.equal([...calendar.matchAll(/mode: 'complete'/g)].length, 1);
+  assert.match(calendar, /Log completed workout/);
+  assert.match(calendar, /handleEntryPress\(entry, toYMD\(selectedDate\)\)/);
+  assert.match(calendar, /<DisclosureBody open=\{actionsOpen\}/);
+  assert.doesNotMatch(calendar, /Choose how to use this scheduled session/);
+  assert.match(calendar, /activityId: entry\.completedActivityId/);
+  assert.match(calendar, /Edit activity/);
+  assert.match(calendar, /Compare planned and completed/);
+  assert.match(calendar, /const scheduledSessionId = entry\.scheduledSessionId/);
 });
 
 test('Activity store deduplicates exact recording identity, not a shared schedule alone', () => {
@@ -192,7 +195,9 @@ test('Running, Strength, Today, Activity, and Coach expose linked completion pat
   assert.match(read('app/(tabs)/training/index.tsx'), /Log Completion/);
   assert.match(read('app/(tabs)/training/index.tsx'), /todayPlannedSession\?\.completedActivityId/);
   assert.match(read('app/(tabs)/strength/index.tsx'), /scheduledSessionId: activeEntry\?\.scheduledSessionId/);
-  assert.match(read('app/(tabs)/dashboard/index.tsx'), /primarySession\.completedActivityId/);
+  const today = read('app/(tabs)/dashboard/index.tsx');
+  assert.match(today, /openTrainingEntry\(session\)/);
+  assert.match(today, /pathname: '\/\(tabs\)\/activity\/\[activityId\]', params: \{ activityId: session\.completedActivityId \}/);
   assert.match(read('app/(tabs)/activity/[activityId].tsx'), /Edit activity/);
   assert.match(read('app/(tabs)/coach/index.tsx'), /getPlannedVersusCompletedComparison/);
 });

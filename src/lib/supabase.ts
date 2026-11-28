@@ -141,7 +141,7 @@ export async function hasRetainedLocalData(): Promise<boolean> {
     'strength-store': ['history', 'completedSessions'],
     'custom-workout-store': ['logs', 'workouts', 'customRuns', 'overrides', 'notTodayLogIds', 'selectedTodayCustomRunId', 'selectedTodayDate', 'dismissedTodayCustomRunId'],
     'mobility-store': ['completions', 'recommendedWorkoutIds', 'recommendationSourceId'], 'checkin-store': ['checkIns'],
-    'readiness-store': ['history', 'todayReadiness'],
+    'readiness-store': ['history', 'todayReadiness', 'restDays', 'pointCheckIns'],
   };
   const keys = (await AsyncStorage.getAllKeys()).filter(key => !benign.has(key) && key !== LOCAL_DATA_OWNER_KEY
     && (key.includes('-store') || key.startsWith('active-') || key.startsWith('goal-archives:') || key.startsWith('goal-transition:') || key.startsWith('strength-templates:')

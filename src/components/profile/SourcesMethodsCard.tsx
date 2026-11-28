@@ -1,3 +1,4 @@
+import DisclosureBody from '../ui/DisclosureBody';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Card from '../ui/Card';
@@ -73,7 +74,7 @@ function CitationRow({ entry }: CitationRowProps) {
         <Text style={row.chevron}>{expanded ? '↑' : '↓'}</Text>
       </Pressable>
       {expanded && (
-        <View style={row.body}>
+        <DisclosureBody open><View style={row.body}>
           {entry.formula && (
             <View style={row.formula}>
               <Text style={row.formulaText}>{entry.formula}</Text>
@@ -81,7 +82,7 @@ function CitationRow({ entry }: CitationRowProps) {
           )}
           <Text style={row.note}>{entry.note}</Text>
           <Text style={row.citation}>{entry.full}</Text>
-        </View>
+        </View></DisclosureBody>
       )}
     </View>
   );

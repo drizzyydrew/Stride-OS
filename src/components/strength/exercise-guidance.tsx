@@ -3,6 +3,7 @@ import { Text, View, useWindowDimensions } from 'react-native';
 import { Collapsible, Host } from '@expo/ui';
 import { useThemeMode } from '../../store/themeStore';
 import { useColors } from '../../theme/useColors';
+import DisclosureBody from '../ui/DisclosureBody';
 
 export type ExerciseGuidanceContent = {
   how: string; cues: string; feel: string; stop: string; easier: string;
@@ -29,8 +30,10 @@ export default function ExerciseGuidance({ content }: { content: ExerciseGuidanc
           onOpenChange={value => setOpen(previous => ({ ...previous, [key]: value }))}
           labelStyle={{ color: C.textMuted, fontSize: 12 * fontScale, fontWeight: '600' }} />
       </Host>
-      {open[key] ? <Text selectable style={{ color: C.textMuted, fontSize: 12, lineHeight: 19,
-        width: '100%', flexShrink: 1, paddingHorizontal: 4, paddingBottom: 10 }}>{content[key]}</Text> : null}
+      <DisclosureBody open={!!open[key]}>
+        <Text selectable style={{ color: C.textMuted, fontSize: 12, lineHeight: 19,
+          width: '100%', flexShrink: 1, paddingHorizontal: 4, paddingBottom: 10 }}>{content[key]}</Text>
+      </DisclosureBody>
     </View>)}
   </View>;
 }

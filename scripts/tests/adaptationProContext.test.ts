@@ -31,7 +31,7 @@ function harness(action = 'rebuild_week') {
     toYMD: (date: Date) => date.toISOString().slice(0, 10),
     addCalendarDays: (date: Date, count: number) => new Date(date.getTime() + count * 86_400_000),
     createAdaptationPreview: () => { generations++; return { overlays: [] }; },
-    setPreview: () => { writes++; }, Date, Error,
+    setPreview: () => { writes++; }, setReview: () => {}, Date, Error,
   };
   const run = vm.runInNewContext(`${js}\npreview`, context);
   return { run, release, messages, deny: () => { allowed = false; }, counts: () => ({ reads, writes, generations }),

@@ -405,6 +405,7 @@ export function applyAdaptationOverlays(
       ...cloneSession(overlay.adapted),
       scheduledSessionId: session.scheduledSessionId,
       originalDate: session.originalDate,
+      status: session.completedActivityId ? session.status : overlay.adapted.status,
       completedActivityId: session.completedActivityId,
       completionState: session.completionState,
       adaptationReason: overlay.explanation,

@@ -1,9 +1,11 @@
+import DisclosureBody from '../../../src/components/ui/DisclosureBody';
+import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
 import { useProAccess } from '../../../src/hooks/useProAccess';
 import ProAccessNotice from '../../../src/components/subscription/ProAccessNotice';
 import FeatureTourScrollView from '../../../src/components/featureTour/FeatureTourScrollView';
 import Modal from '../../../src/components/ui/RecoverableModal';
-import { useMemo, useRef, useState } from 'react';
-import { Pressable, ActivityIndicator, Alert, Linking, StyleSheet, Text, TouchableOpacity, View, type DimensionValue, type ScrollView } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Pressable, ActivityIndicator, Alert, Linking, StyleSheet, Text, TouchableOpacity, View, type DimensionValue, type ScrollView } from 'react-native';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,29 +15,35 @@ import { useColors } from '../../../src/theme/useColors';
 import { useWeather } from '../../../src/hooks/useWeather';
 import { formatTemp } from '../../../src/lib/weather';
 import { useSettingsStore } from '../../../src/store/settingsStore';
-import { useActiveProfile } from '../../../src/store/profileStore';
-import { profileIdentityLabel } from '../../../src/utils/profileIdentity';
 import { useReadinessStore } from '../../../src/store/readinessStore';
 import { useActivityStore } from '../../../src/store/activityStore';
 import { useAchievementStore } from '../../../src/store/achievementStore';
 import { useRecalculationStore } from '../../../src/store/recalculationStore';
-import { todayDateKey } from '../../../src/types/checkin';
+import TrainingProgressCard from '../../../src/components/today/TrainingProgressCard';
+import { calendarOffset, trainingDay, trainingPointsSummary } from '../../../src/utils/trainingRewards';
+import { scheduledWeekProgress } from '../../../src/utils/calendarPresentation';
+import { useTrainingPlanStore } from '../../../src/store/trainingPlanStore';
 import ReadinessCheckInCard from '../../../src/components/today/ReadinessCheckInCard';
-import { useTodayScrollToTop } from '../../../src/components/layout/NavigationEscape';
+import { useLiveWorkoutShortcut, useTodayScrollToTop } from '../../../src/components/layout/NavigationEscape';
 import GoalLifecycleCard from '../../../src/components/goals/GoalLifecycleCard';
 import { StreakBadge, StreakProgress, buildCurrentStreakSummary } from '../../../src/achievements/streaks';
 import FeatureTourTarget from '../../../src/components/featureTour/FeatureTourTarget';
 import { useFeatureTour } from '../../../src/components/featureTour/FeatureTourProvider';
 import ForecastChartDetailModal from '../../../src/components/performance/ForecastChartDetailModal';
 import { LAYOUT } from '../../../src/constants/layout';
+import { usePlanTimeline } from '../../../src/hooks/usePlanTimeline';
 import { useWeekPlan } from '../../../src/hooks/useWeekPlan';
 import { useScheduledSessions } from '../../../src/hooks/useScheduledSessions';
 import { experienceModeAllows, useExperienceMode } from '../../../src/hooks/useExperienceMode';
-import { actionLabelForScheduledSession, describeRunWalk } from '../../../src/utils/scheduledSessions';
-import { activityTypeFromScheduledSession } from '../../../src/utils/activityCompletion';
+import type { ScheduledSession } from '../../../src/utils/scheduledSessions';
+import { displayLabel } from '../../../src/utils/displayLabels';
+import { getTodayTraining, scheduledWorkoutSetup, scheduledWorkoutSummary } from '../../../src/utils/todayTraining';
+import { TodaySessionRow, TrainingBrief, TrainingBriefAction, TrainingBriefLink, trainingIcon } from '../../../src/components/today/training-brief';
+import { useScheduledSessionSelectionStore } from '../../../src/store/scheduledSessionSelectionStore';
+import { parseYMD } from '../../../src/utils/calendarEngine';
+import { spacingTokens, typographyTokens } from '../../../src/theme/tokens';
 import { US_AQI_BANDS, aqiVoiceOverLabel, getAqiScalePosition } from '../../../src/utils/aqi';
 import { buildPerformanceForecast, buildTrainingOutlook, type PerformanceForecastMetric } from '../../../src/utils/trainingOutlook';
-import { buildAchievementHubModel } from '../../../src/utils/achievements';
 
 function lastUpdatedLabel(fetchedAt: number | null): string | null {
   if (fetchedAt === null) return null;
@@ -167,16 +175,6 @@ function ForecastMiniChart({
       <Path d="M24 42c23-2 34-8 51-6 21 2 35-12 53-15" stroke={positive} strokeWidth="9" opacity={0.08} fill="none" strokeLinecap="round" />
     </Svg>
   );
-}
-
-function cleanFeelLine(target: string | undefined, durationMinutes: number | undefined): string {
-  const fallback = 'Easy and restorative';
-  if (!target) return fallback;
-  if (!durationMinutes) return target;
-  return target
-    .replace(new RegExp(`^${durationMinutes}\\s*min\\s*[-·:]\\s*`, 'i'), '')
-    .replace(new RegExp(`^${durationMinutes}\\s*minutes\\s*[-·:]\\s*`, 'i'), '')
-    .trim() || target;
 }
 
 // Live local weather card. Every displayed value is real fetched weather —
@@ -340,7 +338,7 @@ function WeatherCard() {
               </Text>
             </View>
             <TouchableOpacity style={[styles.infoClose, { backgroundColor: C.primary }]} onPress={() => setInfoOpen(false)}>
-              <Text style={[styles.workoutBtnText, { color: C.onPrimary }]}>Done</Text>
+              <Text style={[styles.infoCloseText, { color: C.onPrimary }]}>Done</Text>
             </TouchableOpacity>
           </Pressable>
         </Pressable>
@@ -362,11 +360,28 @@ export default function TodayScreen() {
   const scrollRef = useRef<ScrollView>(null);
   useTodayScrollToTop(scrollRef);
   const C = useColors();
-  const athleteName = profileIdentityLabel(useActiveProfile());
+  const liveWorkout = useLiveWorkoutShortcut('/dashboard');
   const { activeTargetId: tourTarget } = useFeatureTour('today');
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const todayReadiness = useReadinessStore(s => s.todayReadiness);
+  const restDays = useReadinessStore(s => s.restDays);
+  const pointCheckIns = useReadinessStore(s => s.pointCheckIns);
+  const acknowledgeRestDay = useReadinessStore(s => s.acknowledgeRestDay);
+  const goalBlockId = useTrainingPlanStore(s => s.goalBlockId);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') setNow(Date.now());
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, []);
+  const goalEndDate = useTrainingPlanStore(s => s.goalEndDate ?? s.goalIntent?.eventDate ??
+    s.races.find(race => race.id === s.goalRaceId)?.date);
   const [checkInOpen, setCheckInOpen] = useState(false);
   const [editingCheckIn, setEditingCheckIn] = useState(false);
   const [whyOpen, setWhyOpen] = useState(false);
@@ -380,30 +395,63 @@ export default function TodayScreen() {
   const [openOptionSection, setOpenOptionSection] = useState<'today' | 'plan' | 'help' | null>(null);
   const experienceMode = useExperienceMode();
   const weekPlan = useWeekPlan();
+  const timeline = usePlanTimeline();
   const scheduled = useScheduledSessions(weekPlan);
   const activities = useActivityStore(s => s.activities);
   const awarded = useAchievementStore(s => s.awarded);
   const decisionSnapshot = useRecalculationStore(s => s.decisionSnapshot);
   const beforeStart = weekPlan.metadata.currentWeek === 0;
-  const primarySession = scheduled.activeTodayPrimary;
-  const phaseLabel = weekPlan.metadata.trainingPhase.charAt(0).toUpperCase() + weekPlan.metadata.trainingPhase.slice(1);
-  const streakModel = useMemo(
-    () => buildAchievementHubModel(activities, awarded, { scheduledSessions: scheduled.weekSessions }).streak,
-    [activities, awarded, scheduled.weekSessions],
-  );
-  const currentStreak = useMemo(
-    () => buildCurrentStreakSummary(streakModel.currentStreakDays),
-    [streakModel.currentStreakDays],
+  const openTraining = weekPlan.metadata.trainingMode === 'open';
+  const startsOn = weekPlan.metadata.startsOn;
+  const planStartLabel = startsOn
+    ? parseYMD(startsOn).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })
+    : null;
+  const removedFromToday = useScheduledSessionSelectionStore(state => state.removedFromToday);
+  const selectedTodaySessionId = useScheduledSessionSelectionStore(state => state.selectedByDate[scheduled.todayYMD]);
+  const todayTraining = getTodayTraining(scheduled.activeTodaySessions, removedFromToday, scheduled.todayYMD, selectedTodaySessionId);
+  const primarySession = todayTraining.next;
+  const primarySetup = primarySession ? scheduledWorkoutSetup(primarySession) : null;
+  const dayEntries = todayTraining.sessions.filter(session =>
+    liveWorkout || session.scheduledSessionId !== primarySession?.scheduledSessionId,
   );
 
-  const hasCheckedInToday = todayReadiness?.date === todayDateKey();
+  const localDate = trainingDay(now).date;
+  const restEligible = (openTraining || !beforeStart) && !liveWorkout && (openTraining
+    ? !activities.some(item => item.trainingReward?.date === localDate && item.trainingReward.reason !== 'too_short')
+    : scheduled.todaySessions.length === 0);
+  const restCompleted = restDays.some(day => day.date === localDate);
+  const points = useMemo(() => trainingPointsSummary(activities, restDays, awarded.map(item => item.id),
+    now, pointCheckIns), [activities, restDays, awarded, now, pointCheckIns]);
+  const planProgress = scheduledWeekProgress(scheduled.weekSessions, localDate);
+  const weekStartDate = weekPlan.weekStartDate.getTime();
+  const completedThisWeek = useMemo(() => activities.filter(item => item.status === 'completed'
+    && item.startTime >= weekStartDate && trainingDay(item.startTime).date <= localDate),
+  [activities, weekStartDate, localDate]);
+  const weeklyRecap = {
+    runs: completedThisWeek.filter(item => item.activityType === 'running').length,
+    lifts: completedThisWeek.filter(item => item.activityType === 'strength').length,
+    rest: restDays.filter(day => day.date >= trainingDay(weekStartDate).date && day.date <= localDate).length,
+  };
+  const remainingDays = goalEndDate ? (Date.parse(goalEndDate) - Date.parse(localDate)) / 86_400_000 : -1;
+  const daysToGoal = remainingDays >= 0 ? remainingDays : null;
+  const goalWeeks = useMemo(() => {
+    const weeks = timeline.macroPlan?.weeks.filter(week => goalEndDate && week.startDate <= goalEndDate) ?? [];
+    if (openTraining || weeks.length < 2 || !goalEndDate || !goalBlockId) return null;
+    const loggedDates = activities.filter(item => item.associatedTrainingBlockId === goalBlockId && item.scheduledSessionId
+      && item.status === 'completed')
+      .map(item => trainingDay(item.startTime).date)
+      .filter(date => date <= localDate && date <= goalEndDate);
+    const logged = weeks.filter(week => {
+      const nextWeek = calendarOffset(week.startDate, 7);
+      return loggedDates.some(date => date >= week.startDate && date < nextWeek);
+    }).length;
+    return { logged, planned: weeks.length };
+  }, [activities, timeline.macroPlan, goalEndDate, localDate, goalBlockId, openTraining]);
+  const currentStreak = useMemo(() => buildCurrentStreakSummary(points.streak), [points.streak]);
+  const hasCheckedInToday = todayReadiness?.date === localDate;
   const readiness = hasCheckedInToday ? todayReadiness!.score : null;
   const showCheckInForm = !hasCheckedInToday || editingCheckIn;
   const recommendation = hasCheckedInToday ? todayReadiness!.details : null;
-  const workoutDuration = primarySession?.runWalk
-    ? describeRunWalk(primarySession.runWalk)
-    : primarySession ? `${primarySession.durationMinutes} min` : 'Rest day';
-  const workoutFeel = cleanFeelLine(primarySession?.target, primarySession?.durationMinutes);
   const showBalancedDetails = experienceModeAllows(experienceMode, 'balanced') || tourTarget === 'today.forecast';
   const showDataRichDetails = experienceModeAllows(experienceMode, 'data_rich');
   const trainingOutlook = useMemo(() => buildTrainingOutlook({
@@ -437,40 +485,12 @@ export default function TodayScreen() {
     readiness,
     decisionSnapshot,
   ]);
-  const primaryDayIndex = primarySession
-    ? (new Date(`${primarySession.date}T12:00:00`).getDay() + 6) % 7
-    : null;
-
-  function startWorkout() {
-    if (primarySession?.completedActivityId) {
-      router.push({ pathname: '/(tabs)/activity/[activityId]', params: { activityId: primarySession.completedActivityId } } as never);
-      return;
+  function openTrainingEntry(session: ScheduledSession) {
+    if (session.completedActivityId) {
+      router.push({ pathname: '/(tabs)/activity/[activityId]', params: { activityId: session.completedActivityId } });
+    } else {
+      router.push({ pathname: '/(tabs)/training/workout-detail', params: { scheduledSessionId: session.scheduledSessionId } });
     }
-    if (primarySession?.activityType === 'strength') {
-      router.push('/(tabs)/strength' as never);
-      return;
-    }
-    if (primarySession?.activityType === 'run' || primarySession?.activityType === 'run_walk') {
-      router.push('/(tabs)/training' as never);
-      return;
-    }
-    if (primarySession?.activityType === 'cycling') {
-      router.push({ pathname: '/(tabs)/activity/indoor-ride', params: { scheduledSessionId: primarySession.scheduledSessionId } } as never);
-      return;
-    }
-    if (primarySession) {
-      router.push({
-        pathname: '/(tabs)/activity/start',
-        params: {
-          scheduledSessionId: primarySession.scheduledSessionId,
-          activityType: activityTypeFromScheduledSession(primarySession),
-          associatedTrainingBlockId: primarySession.trainingBlockId,
-          associatedGoalId: primarySession.goalPlanId,
-        },
-      } as never);
-      return;
-    }
-    router.push('/(tabs)/calendar' as never);
   }
 
   const optionSections = [
@@ -531,27 +551,243 @@ export default function TodayScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: C.bg }]}>
-      {/* Header */}
-      <View style={[styles.headerRow, styles.fixedHeader, { paddingTop: insets.top + 20, backgroundColor: C.bg, borderBottomColor: C.border }]}>
-        <View>
-          <Text style={[styles.headerDate, { color: C.textDim }]}>{getDayLabel()}</Text>
-          <Text style={[styles.headerGreeting, { color: C.text }]}>Good morning{athleteName ? `, ${athleteName}` : ''}.</Text>
+      <View style={[styles.headerRow, styles.fixedHeader, { paddingTop: insets.top + spacingTokens.space3 }]}>
+        <View style={styles.headerCopy}>
+          <Text accessibilityRole="header" style={[styles.headerTitle, { color: C.text }]}>Today</Text>
+          <Text style={[styles.headerDate, { color: C.textMuted }]}>{getDayLabel()}</Text>
         </View>
         <TouchableOpacity
           style={[styles.avatarBtn, { backgroundColor: C.card, borderColor: C.border }]}
           onPress={() => router.push('/(tabs)/profile')}
-          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Open profile"
         >
-          <Ionicons name="person-outline" size={18} color={C.textMuted} />
+          <Ionicons name="person-outline" size={19} color={C.textSecondary} accessible={false} />
         </TouchableOpacity>
       </View>
 
       <FeatureTourScrollView
         ref={scrollRef}
         style={styles.scroll}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: LAYOUT.screenPadBottom }}
+        contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
+      <FeatureTourTarget targetId="today.workout" style={styles.trainingSection}>
+        {liveWorkout ? (
+          <TrainingBrief label="In progress" title={liveWorkout.name} icon="time-outline">
+            <TrainingBriefAction label="Resume workout" onPress={liveWorkout.open} icon="return-up-back-outline" />
+          </TrainingBrief>
+        ) : openTraining ? (
+          <TrainingBrief label="Workout tracking" title="Open training" icon="fitness-outline"
+            meta="Start or log a workout on your own schedule.">
+            <TrainingBriefAction label="Start an activity" onPress={() => router.push('/(tabs)/activity/start')} />
+            <View style={[styles.briefLinks, { borderTopColor: C.separator }]}>
+              <TrainingBriefLink label="Open strength training" onPress={() => router.push('/(tabs)/strength')} />
+              <TrainingBriefLink label="Log a completed workout" onPress={() => router.push('/(tabs)/activity/manual')} />
+            </View>
+          </TrainingBrief>
+        ) : beforeStart ? (
+          <TrainingBrief label="Training plan" title={planStartLabel ? 'Your plan starts soon' : 'Your plan needs a start date'}
+            meta={planStartLabel ?? undefined} icon="calendar-outline">
+            {planStartLabel ? (
+              <TrainingBriefAction label="Open calendar" onPress={() => router.push('/(tabs)/calendar')} />
+            ) : (
+              <TrainingBriefAction label="Open training settings" onPress={() => router.push('/(tabs)/settings')} />
+            )}
+          </TrainingBrief>
+        ) : primarySession ? (
+          <TrainingBrief
+            label={[todayTraining.remaining > 1 ? 'Next workout' : "Today's workout", displayLabel(primarySession.activityType)].join(' · ')}
+            title={primarySession.title}
+            meta={scheduledWorkoutSummary(primarySession)}
+            note={primarySession.adaptationReason}
+            icon={trainingIcon(primarySession.activityType)}
+          >
+            {primarySetup ? (
+              <>
+                <TrainingBriefAction label="Open workout setup" onPress={() => router.push(primarySetup)} />
+                <TrainingBriefLink label="View workout details" onPress={() => openTrainingEntry(primarySession)} />
+              </>
+            ) : <TrainingBriefAction label="Review workout" onPress={() => openTrainingEntry(primarySession)} />}
+          </TrainingBrief>
+        ) : (
+          <TrainingBrief label="Training plan"
+            title={restEligible ? 'Rest day' : dayEntries.length ? 'No workouts remaining' : 'No workout scheduled'}
+            icon={dayEntries.length ? 'list-outline' : 'calendar-outline'}>
+            {restEligible && !restCompleted ? (
+              <TrainingBriefAction label="Mark rest day complete" icon="checkmark-circle-outline" onPress={() => {
+                if (trainingDay().date === localDate) acknowledgeRestDay();
+              }} />
+            ) : restEligible ? (
+              <Animated.View entering={FadeInDown.duration(175).reduceMotion(ReduceMotion.System)}>
+                <Text accessibilityLiveRegion="polite" style={{ color: C.positive }}>Rest day completed</Text>
+              </Animated.View>
+            ) : (
+              <TrainingBriefAction label="Open calendar" onPress={() => router.push('/(tabs)/calendar')} />
+            )}
+            <TrainingBriefLink label={restEligible ? "Open calendar" : "Log a completed workout"}
+              onPress={() => router.push(restEligible ? '/(tabs)/calendar' : '/(tabs)/activity/manual')} />
+          </TrainingBrief>
+        )}
+      </FeatureTourTarget>
+
+      {dayEntries.length > 0 ? (
+        <View style={styles.daySchedule}>
+          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: C.text }]}>
+            {primarySession && !liveWorkout ? 'Also today' : "Today's schedule"}
+          </Text>
+          {dayEntries.map(session => (
+            <TodaySessionRow key={session.scheduledSessionId} session={session} onPress={() => openTrainingEntry(session)} />
+          ))}
+        </View>
+      ) : null}
+
+      {!liveWorkout && <TrainingProgressCard
+        completed={planProgress.completed} assigned={planProgress.planned} workoutsThisWeek={completedThisWeek.length} recap={weeklyRecap}
+        daysToGoal={daysToGoal} goalWeeks={goalWeeks} guidance={recommendation?.label}
+        buildingBaseline={trainingOutlook.confidence === 'limited'} higherLoad={points.recoveryAdjustment < 0}
+        restAction={openTraining && restEligible && !restCompleted ? () => {
+          if (trainingDay().date === localDate) acknowledgeRestDay();
+        } : undefined}
+        restCompleted={openTraining && restCompleted}
+      />}
+
+      {!beforeStart && !liveWorkout ? (
+        <View style={styles.trainingOptions}>
+        <TouchableOpacity
+          onPress={() => setMoreOptionsOpen(open => !open)}
+          style={[styles.moreOptionsButton, { borderColor: C.border, backgroundColor: C.cardAlt }]}
+          activeOpacity={0.82}
+          accessibilityRole="button"
+          accessibilityLabel={moreOptionsOpen ? 'Hide more workout options' : 'Show more workout options'}
+          accessibilityHint="Opens workout adjustment and help choices"
+          accessibilityState={{ expanded: moreOptionsOpen }}
+        >
+          <Ionicons name="ellipsis-horizontal-circle-outline" size={18} color={C.primary} />
+          <Text style={[styles.moreOptionsText, { color: C.text }]}>More Options</Text>
+          <Ionicons name={moreOptionsOpen ? 'chevron-up' : 'chevron-down'} size={16} color={C.textMuted} />
+        </TouchableOpacity>
+        {moreOptionsOpen ? (
+          <DisclosureBody open><View style={styles.optionGroups}>
+            {optionSections.filter(section => primarySession || section.key !== 'today').map(section => {
+              const expanded = openOptionSection === section.key;
+              return (
+                <View key={section.key} style={styles.optionGroup}>
+                  <TouchableOpacity
+                    onPress={() => setOpenOptionSection(current => current === section.key ? null : section.key)}
+                    style={[styles.optionDisclosureButton, { backgroundColor: C.cardAlt, borderColor: expanded ? C.primary : C.border }]}
+                    activeOpacity={0.82}
+                    accessibilityRole="button"
+                    accessibilityLabel={section.title}
+                    accessibilityHint={section.subtitle}
+                    accessibilityState={{ expanded }}
+                  >
+                    <Ionicons name={section.icon} size={18} color={expanded ? C.primary : C.textMuted} />
+                    <View style={styles.optionDisclosureCopy}>
+                      <Text style={[styles.optionDisclosureTitle, { color: C.text }]}>{section.title}</Text>
+                      <Text style={[styles.optionDisclosureSubtitle, { color: C.textMuted }]}>{section.subtitle}</Text>
+                    </View>
+                    <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={C.textMuted} />
+                  </TouchableOpacity>
+                  {expanded ? (
+                    <DisclosureBody open><View style={styles.optionActionList}>
+                      {section.items.map(item => (
+                        <TouchableOpacity
+                          key={item.label}
+                          onPress={item.action}
+                          style={[styles.optionActionButton, { backgroundColor: C.card, borderColor: C.border }]}
+                          activeOpacity={0.82}
+                          accessibilityRole="button"
+                          accessibilityLabel={item.label}
+                        >
+                          <Text style={[styles.optionActionText, { color: C.text }]}>{item.label}</Text>
+                          <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
+                        </TouchableOpacity>
+                      ))}
+                    </View></DisclosureBody>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View></DisclosureBody>
+        ) : null}
+        </View>
+      ) : null}
+
+      <GoalLifecycleCard />
+
+      {/* Readiness stays supportive: interpretation first, numeric mechanics only on request. */}
+      {showCheckInForm ? (
+        <FeatureTourTarget targetId="today.readiness" style={[styles.checkInDisclosureCard, { backgroundColor: C.card, borderColor: C.border }]}>
+          <TouchableOpacity
+            onPress={() => setCheckInOpen(open => !open)}
+            activeOpacity={0.84}
+            style={styles.checkInDisclosureButton}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: checkInOpen }}
+            accessibilityLabel={checkInOpen ? 'Collapse daily check-in' : 'Expand daily check-in'}
+            accessibilityHint="Opens the daily readiness questions"
+          >
+            <View style={styles.checkInDisclosureCopy}>
+              <Text style={[styles.cardLabel, { color: C.textDim }]}>DAILY CHECK-IN</Text>
+              <Text style={[styles.checkInDisclosureTitle, { color: C.text }]}>
+                {editingCheckIn ? "Update today's readiness" : 'Quick readiness check'}
+              </Text>
+              <Text style={[styles.checkInDisclosureSub, { color: C.textMuted }]}>
+                Log sleep, soreness, energy, and stress.
+              </Text>
+            </View>
+            <View style={[styles.checkInDisclosureIcon, { backgroundColor: C.primaryDim }]}>
+              <Ionicons name={checkInOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.primary} />
+            </View>
+          </TouchableOpacity>
+          {checkInOpen ? (
+            <DisclosureBody open><View style={styles.checkInFormWrap}>
+              <ReadinessCheckInCard
+                initialValues={todayReadiness ?? undefined}
+                onSaved={() => {
+                  if (restEligible && trainingDay().date === localDate) acknowledgeRestDay();
+                  setEditingCheckIn(false);
+                  setCheckInOpen(false);
+                }}
+                embedded
+              />
+            </View></DisclosureBody>
+          ) : null}
+        </FeatureTourTarget>
+      ) : (
+        <FeatureTourTarget targetId="today.readiness" style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
+          <Text style={[styles.cardLabel, { color: C.textDim }]}>TODAY'S READINESS</Text>
+          <Text style={[styles.readinessLabel, { color: C.text }]}>{recommendation!.label}</Text>
+          <Text style={[styles.readinessInterpretation, { color: C.textMuted }]}>{recommendation!.message}</Text>
+          {showBalancedDetails ? (
+            <TouchableOpacity onPress={() => setWhyOpen(open => !open)} style={styles.disclosureButton}>
+              <Text style={[styles.updateCheckInText, { color: C.primary }]}>Why this recommendation {whyOpen ? '−' : '+'}</Text>
+            </TouchableOpacity>
+          ) : null}
+          {showBalancedDetails && whyOpen ? (
+            <DisclosureBody open><View style={styles.readinessDetails}>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Sleep: {formatReadinessSleep(todayReadiness!.sleepMinutesTotal)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Sleep quality: {readinessChoiceLabel(SLEEP_QUALITY_LABELS, todayReadiness!.sleepQuality)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Body: {readinessChoiceLabel(BODY_LABELS, todayReadiness!.bodyStatus)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Energy: {readinessChoiceLabel(ENERGY_LABELS, todayReadiness!.energy)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Stress: {readinessChoiceLabel(STRESS_LABELS, todayReadiness!.stress)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Recent training: {recentTrainingLabel(recommendation!.trainingRecoveryContribution)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Recommendation: {recommendation!.message}</Text>
+              {recommendation!.reasons.map(reason => <Text key={reason} style={[styles.reasonText, { color: C.textMuted }]}>• {reason}</Text>)}
+            </View></DisclosureBody>
+          ) : null}
+          {showDataRichDetails ? (
+            <TouchableOpacity onPress={() => setAdvancedOpen(open => !open)} style={styles.disclosureButton}>
+              <Text style={[styles.advancedLink, { color: C.textDim }]}>Advanced details {advancedOpen ? '−' : '+'}</Text>
+            </TouchableOpacity>
+          ) : null}
+          {showDataRichDetails && advancedOpen ? <DisclosureBody open><Text style={[styles.advancedText, { color: C.textDim }]}>Readiness score {readiness}/100 · sleep {todayReadiness!.sleepMinutesTotal} min · sleep contribution {recommendation!.sleepContribution}/100 · {recommendation!.baselineSource === 'personal_28_day' ? 'your 28-day sleep baseline' : 'starter sleep baseline'} {recommendation!.baselineSleepMinutes} min.</Text></DisclosureBody> : null}
+          <TouchableOpacity onPress={() => { setEditingCheckIn(true); setCheckInOpen(true); }} style={styles.disclosureButton} hitSlop={8}>
+            <Text style={[styles.updateCheckInText, { color: C.primary }]}>Update check-in</Text>
+          </TouchableOpacity>
+        </FeatureTourTarget>
+      )}
 
       <WeatherCard />
 
@@ -572,185 +808,6 @@ export default function TodayScreen() {
           <StreakProgress days={currentStreak.days} />
         </View>
       </TouchableOpacity>
-      <GoalLifecycleCard />
-
-      {/* One dominant answer for the day: what to do, how it should feel, and why. */}
-      <FeatureTourTarget targetId="today.workout" style={[styles.primaryWorkoutCard, { backgroundColor: C.card, borderColor: C.primary }]}>
-        <View style={styles.cardHeaderRow}>
-          <Text style={[styles.cardLabel, { color: C.primary }]}>TODAY'S WORKOUT</Text>
-          {!beforeStart && (
-            <View style={[styles.badge, { backgroundColor: C.primaryDim }]}>
-              <Text style={[styles.badgeText, { color: C.primary }]}>{phaseLabel.toUpperCase()}</Text>
-            </View>
-          )}
-        </View>
-        {beforeStart ? (
-          weekPlan.metadata.trainingMode === 'open' ? <View style={{ gap: 12 }}>
-            <Text style={[styles.primaryWorkoutTitle, { color: C.text }]}>Open training</Text>
-            <Text style={[styles.workoutMeta, { color: C.textMuted }]}>Record a workout, explore your history, or choose a goal whenever you are ready.</Text>
-            <TouchableOpacity accessibilityRole="button" style={[styles.startButton, { backgroundColor: C.primary }]} onPress={() => router.push('/(tabs)/activity/start')}>
-              <Text style={[styles.workoutBtnText, { color: C.onPrimary }]}>Start a workout</Text>
-            </TouchableOpacity>
-          </View> :
-          <Text style={[styles.workoutMeta, { color: C.textMuted }]}>
-            {weekPlan.metadata.startsOn
-              ? `Your plan starts ${weekPlan.metadata.startsOn}.`
-              : 'Set a program start date in Settings to see your plan here.'}
-          </Text>
-        ) : (
-          <>
-            <Text style={[styles.primaryWorkoutTitle, { color: C.text }]}>
-              {primarySession?.title ?? 'Rest day'}
-            </Text>
-            <Text style={[styles.workoutMeta, { color: C.textMuted }]}>What: {workoutDuration}</Text>
-            <Text style={[styles.workoutMeta, { color: C.textMuted }]}>Feel: {workoutFeel}</Text>
-            <Text style={[styles.workoutMeta, { color: C.textMuted }]}>Why: {primarySession?.purpose ?? 'Recovery is part of training, too.'}</Text>
-            {primarySession?.adaptationReason ? (
-              <Text style={[styles.workoutChange, { color: C.warning }]}>
-                What changed: {primarySession.adaptationReason}
-              </Text>
-            ) : null}
-            <TouchableOpacity style={[styles.startButton, { backgroundColor: C.primary }]} onPress={startWorkout} activeOpacity={0.8}>
-              <Text style={[styles.workoutBtnText, { color: C.onPrimary }]}>{actionLabelForScheduledSession(primarySession)}</Text>
-            </TouchableOpacity>
-            <View style={styles.secondaryActions}>
-              <TouchableOpacity onPress={() => primaryDayIndex === null
-                ? router.push('/(tabs)/training' as never)
-                : router.push({ pathname: '/(tabs)/training/[dayIndex]', params: { dayIndex: String(primaryDayIndex) } } as never)}
-              ><Text style={[styles.secondaryActionText, { color: C.primary }]}>View Details</Text></TouchableOpacity>
-            </View>
-            <TouchableOpacity
-              onPress={() => setMoreOptionsOpen(open => !open)}
-              style={[styles.moreOptionsButton, { borderColor: C.border, backgroundColor: C.cardAlt }]}
-              activeOpacity={0.82}
-              accessibilityRole="button"
-              accessibilityLabel={moreOptionsOpen ? 'Hide more workout options' : 'Show more workout options'}
-              accessibilityHint="Opens workout adjustment and help choices"
-              accessibilityState={{ expanded: moreOptionsOpen }}
-            >
-              <Ionicons name="ellipsis-horizontal-circle-outline" size={18} color={C.primary} />
-              <Text style={[styles.moreOptionsText, { color: C.text }]}>More Options</Text>
-              <Ionicons name={moreOptionsOpen ? 'chevron-up' : 'chevron-down'} size={16} color={C.textMuted} />
-            </TouchableOpacity>
-            {moreOptionsOpen ? (
-              <View style={styles.optionGroups}>
-                {optionSections.map(section => {
-                  const expanded = openOptionSection === section.key;
-                  return (
-                    <View key={section.key} style={styles.optionGroup}>
-                      <TouchableOpacity
-                        onPress={() => setOpenOptionSection(current => current === section.key ? null : section.key)}
-                        style={[styles.optionDisclosureButton, { backgroundColor: C.cardAlt, borderColor: expanded ? C.primary : C.border }]}
-                        activeOpacity={0.82}
-                        accessibilityRole="button"
-                        accessibilityLabel={section.title}
-                        accessibilityHint={section.subtitle}
-                        accessibilityState={{ expanded }}
-                      >
-                        <Ionicons name={section.icon} size={18} color={expanded ? C.primary : C.textMuted} />
-                        <View style={styles.optionDisclosureCopy}>
-                          <Text style={[styles.optionDisclosureTitle, { color: C.text }]}>{section.title}</Text>
-                          <Text style={[styles.optionDisclosureSubtitle, { color: C.textMuted }]}>{section.subtitle}</Text>
-                        </View>
-                        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={C.textMuted} />
-                      </TouchableOpacity>
-                      {expanded ? (
-                        <View style={styles.optionActionList}>
-                          {section.items.map(item => (
-                            <TouchableOpacity
-                              key={item.label}
-                              onPress={item.action}
-                              style={[styles.optionActionButton, { backgroundColor: C.card, borderColor: C.border }]}
-                              activeOpacity={0.82}
-                              accessibilityRole="button"
-                              accessibilityLabel={item.label}
-                            >
-                              <Text style={[styles.optionActionText, { color: C.text }]}>{item.label}</Text>
-                              <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
-                            </TouchableOpacity>
-                          ))}
-                        </View>
-                      ) : null}
-                    </View>
-                  );
-                })}
-              </View>
-            ) : null}
-          </>
-        )}
-      </FeatureTourTarget>
-
-      {/* Readiness stays supportive: interpretation first, numeric mechanics only on request. */}
-      {showCheckInForm ? (
-        <FeatureTourTarget targetId="today.readiness" style={[styles.checkInDisclosureCard, { backgroundColor: C.card, borderColor: C.border }]}>
-          <TouchableOpacity
-            onPress={() => setCheckInOpen(open => !open)}
-            activeOpacity={0.84}
-            style={styles.checkInDisclosureButton}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: checkInOpen }}
-            accessibilityLabel={checkInOpen ? 'Collapse daily check-in' : 'Expand daily check-in'}
-            accessibilityHint="Opens the daily readiness questions"
-          >
-            <View style={styles.checkInDisclosureCopy}>
-              <Text style={[styles.cardLabel, { color: C.textDim }]}>DAILY CHECK-IN</Text>
-              <Text style={[styles.checkInDisclosureTitle, { color: C.text }]}>
-                {editingCheckIn ? "Update today's readiness" : 'Quick readiness check'}
-              </Text>
-              <Text style={[styles.checkInDisclosureSub, { color: C.textMuted }]}>
-                Sleep, body, energy, and stress stay tucked away until you open this.
-              </Text>
-            </View>
-            <View style={[styles.checkInDisclosureIcon, { backgroundColor: C.primaryDim }]}>
-              <Ionicons name={checkInOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.primary} />
-            </View>
-          </TouchableOpacity>
-          {checkInOpen ? (
-            <View style={styles.checkInFormWrap}>
-              <ReadinessCheckInCard
-                initialValues={todayReadiness ?? undefined}
-                onSaved={() => {
-                  setEditingCheckIn(false);
-                  setCheckInOpen(false);
-                }}
-                embedded
-              />
-            </View>
-          ) : null}
-        </FeatureTourTarget>
-      ) : (
-        <FeatureTourTarget targetId="today.readiness" style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[styles.cardLabel, { color: C.textDim }]}>TODAY'S READINESS</Text>
-          <Text style={[styles.readinessLabel, { color: C.text }]}>{recommendation!.label}</Text>
-          <Text style={[styles.readinessInterpretation, { color: C.textMuted }]}>{recommendation!.message}</Text>
-          {showBalancedDetails ? (
-            <TouchableOpacity onPress={() => setWhyOpen(open => !open)} style={styles.disclosureButton}>
-              <Text style={[styles.updateCheckInText, { color: C.primary }]}>Why this recommendation {whyOpen ? '−' : '+'}</Text>
-            </TouchableOpacity>
-          ) : null}
-          {showBalancedDetails && whyOpen ? (
-            <View style={styles.readinessDetails}>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Sleep: {formatReadinessSleep(todayReadiness!.sleepMinutesTotal)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Sleep quality: {readinessChoiceLabel(SLEEP_QUALITY_LABELS, todayReadiness!.sleepQuality)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Body: {readinessChoiceLabel(BODY_LABELS, todayReadiness!.bodyStatus)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Energy: {readinessChoiceLabel(ENERGY_LABELS, todayReadiness!.energy)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Stress: {readinessChoiceLabel(STRESS_LABELS, todayReadiness!.stress)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Recent training: {recentTrainingLabel(recommendation!.trainingRecoveryContribution)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Recommendation: {recommendation!.message}</Text>
-              {recommendation!.reasons.map(reason => <Text key={reason} style={[styles.reasonText, { color: C.textMuted }]}>• {reason}</Text>)}
-            </View>
-          ) : null}
-          {showDataRichDetails ? (
-            <TouchableOpacity onPress={() => setAdvancedOpen(open => !open)} style={styles.disclosureButton}>
-              <Text style={[styles.advancedLink, { color: C.textDim }]}>Advanced details {advancedOpen ? '−' : '+'}</Text>
-            </TouchableOpacity>
-          ) : null}
-          {showDataRichDetails && advancedOpen ? <Text style={[styles.advancedText, { color: C.textDim }]}>Readiness score {readiness}/100 · sleep {todayReadiness!.sleepMinutesTotal} min · sleep contribution {recommendation!.sleepContribution}/100 · {recommendation!.baselineSource === 'personal_28_day' ? 'your 28-day sleep baseline' : 'starter sleep baseline'} {recommendation!.baselineSleepMinutes} min.</Text> : null}
-          <TouchableOpacity onPress={() => { setEditingCheckIn(true); setCheckInOpen(true); }} style={styles.disclosureButton} hitSlop={8}>
-            <Text style={[styles.updateCheckInText, { color: C.primary }]}>Update check-in</Text>
-          </TouchableOpacity>
-        </FeatureTourTarget>
-      )}
 
       {/* Training Outlook */}
       <FeatureTourTarget targetId="today.outlook" style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
@@ -766,7 +823,7 @@ export default function TodayScreen() {
           <Text style={[styles.updateCheckInText, { color: C.primary }]}>Training Details {outlookOpen ? '−' : '+'}</Text>
         </TouchableOpacity> : null}
         {showBalancedDetails && outlookOpen ? (
-          <View style={styles.outlookDecisionStack}>
+          <DisclosureBody open><View style={styles.outlookDecisionStack}>
             <View style={[styles.outlookDecisionRow, { borderColor: C.border, backgroundColor: C.cardAlt }]}>
               <Text style={[styles.forecastCellLabel, { color: C.textDim }]}>Training Focus</Text>
               <Text style={[styles.outlookValue, { color: C.text }]}>{trainingOutlook.focus ?? 'Aerobic Foundation'}</Text>
@@ -775,40 +832,40 @@ export default function TodayScreen() {
               <Text style={[styles.forecastCellLabel, { color: C.textDim }]}>Recommended Action</Text>
               <Text style={[styles.outlookValue, { color: C.text }]}>{trainingOutlook.recommendation}</Text>
             </View>
-          </View>
+          </View></DisclosureBody>
         ) : null}
         {showBalancedDetails && outlookOpen ? (
-          <TouchableOpacity
+          <DisclosureBody open><TouchableOpacity
             onPress={() => setOutlookRationaleOpen(open => !open)}
             style={styles.disclosureButton}
             accessibilityRole="button"
             accessibilityState={{ expanded: outlookRationaleOpen }}
           >
             <Text style={[styles.updateCheckInText, { color: C.primary }]}>Why? {outlookRationaleOpen ? '−' : '+'}</Text>
-          </TouchableOpacity>
+          </TouchableOpacity></DisclosureBody>
         ) : null}
         {showBalancedDetails && outlookOpen && outlookRationaleOpen ? (
-          <Text style={[styles.outlookCopy, { color: C.textMuted }]}>
+          <DisclosureBody open><Text style={[styles.outlookCopy, { color: C.textMuted }]}>
             {trainingOutlook.focus ? `Why this is the focus: ${trainingOutlook.focus}. ` : 'Why this is the focus: build consistency before adding more stress. '}
             {trainingOutlook.message}
-          </Text>
+          </Text></DisclosureBody>
         ) : null}
         {showDataRichDetails && outlookOpen ? (
-          <TouchableOpacity
+          <DisclosureBody open><TouchableOpacity
             onPress={() => setOutlookHistoryOpen(open => !open)}
             style={styles.disclosureButton}
             accessibilityRole="button"
             accessibilityState={{ expanded: outlookHistoryOpen }}
           >
             <Text style={[styles.advancedLink, { color: C.textDim }]}>History and Confidence {outlookHistoryOpen ? '−' : '+'}</Text>
-          </TouchableOpacity>
+          </TouchableOpacity></DisclosureBody>
         ) : null}
         {showDataRichDetails && outlookOpen && outlookHistoryOpen ? (
-          <View style={[styles.outlookDataBox, { borderTopColor: C.border }]}>
+          <DisclosureBody open><View style={[styles.outlookDataBox, { borderTopColor: C.border }]}>
             <Text style={[styles.advancedText, { color: C.textDim }]}>
               History {trainingOutlook.historyWeeks} week{trainingOutlook.historyWeeks === 1 ? '' : 's'} · completed {trainingOutlook.completedActivities} · adherence and workload analysis update after completed, skipped, edited, deleted, backdated, deload, interruption, readiness, and plan-change events · confidence {trainingOutlook.confidence}
             </Text>
-          </View>
+          </View></DisclosureBody>
         ) : null}
       </FeatureTourTarget>
 
@@ -873,9 +930,9 @@ export default function TodayScreen() {
           </TouchableOpacity>
         ) : null}
         {showDataRichDetails && forecastDetailsOpen ? (
-          <Text style={[styles.advancedText, { color: C.textDim }]}>
+          <DisclosureBody open><Text style={[styles.advancedText, { color: C.textDim }]}>
             {performanceForecast.metrics.map(metric => `${metric.label}: ${metric.summary}`).join(' ')} Forecast confidence {performanceForecast.confidence}. {performanceForecast.limitations}
-          </Text>
+          </Text></DisclosureBody>
         ) : null}
       </FeatureTourTarget> : null}
       </FeatureTourScrollView>
@@ -890,46 +947,47 @@ export default function TodayScreen() {
 }
 
 const styles = StyleSheet.create({
+  infoCloseText: { fontSize: typographyTokens.sizes.button, fontWeight: typographyTokens.weights.bold },
   screen: {
     flex: 1,
   },
   scroll: {
     flex: 1,
   },
+  content: {
+    paddingHorizontal: LAYOUT.screenPadH,
+    paddingTop: spacingTokens.space3,
+    paddingBottom: LAYOUT.screenPadBottom,
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+  },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 16,
+    alignItems: 'center',
+    gap: spacingTokens.space3,
   },
-  fixedHeader: {
-    zIndex: 10,
-    marginBottom: 0,
-    paddingHorizontal: 16,
-    paddingBottom: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  fixedHeader: { width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: LAYOUT.screenPadH },
+  headerCopy: { flex: 1, gap: spacingTokens.space1 },
+  headerTitle: {
+    fontSize: typographyTokens.sizes.screenTitle,
+    fontWeight: typographyTokens.weights.black,
   },
-  headerDate: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
-  headerGreeting: {
-    fontSize: 18,
-    fontWeight: '600',
-    fontFamily: 'CormorantGaramond_700Bold',
-    lineHeight: 24,
-    marginTop: 4,
-  },
+  headerDate: { fontSize: typographyTokens.sizes.helper },
   avatarBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  trainingSection: { marginBottom: spacingTokens.space4 },
+  trainingOptions: { marginBottom: spacingTokens.space4 },
+  briefLinks: { borderTopWidth: StyleSheet.hairlineWidth },
+  daySchedule: { marginBottom: spacingTokens.space4 },
+  sectionTitle: { fontSize: typographyTokens.sizes.sectionTitle, fontWeight: typographyTokens.weights.bold },
   card: {
     borderRadius: 12,
     borderWidth: 1,
@@ -999,12 +1057,6 @@ const styles = StyleSheet.create({
   checkInFormWrap: {
     marginTop: 14,
   },
-  primaryWorkoutCard: {
-    borderRadius: 16,
-    borderWidth: 1.5,
-    padding: 18,
-    marginBottom: 16,
-  },
   weatherCard: {
     borderRadius: 10,
     borderWidth: 1,
@@ -1025,16 +1077,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.5,
     textTransform: 'uppercase',
-  },
-  badge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  badgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.5,
   },
   bigNum: {
     fontSize: 52,
@@ -1202,39 +1244,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontFamily: 'DMSans_400Regular',
   },
-  primaryWorkoutTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    marginBottom: 10,
-  },
-  workoutChange: {
-    fontSize: 12,
-    lineHeight: 18,
-    marginBottom: 16,
-    fontStyle: 'italic',
-  },
-  startButton: {
-    minHeight: 50,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondaryActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    columnGap: 14,
-    rowGap: 10,
-    marginTop: 14,
-  },
-  secondaryActionText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
   moreOptionsButton: {
     minHeight: 44,
     borderRadius: 12,
     borderWidth: 1,
-    marginTop: 14,
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1351,30 +1364,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 20,
     fontWeight: '900',
-  },
-  workoutMeta: {
-    fontSize: 13,
-    lineHeight: 20,
-    marginBottom: 12,
-    fontFamily: 'DMSans_400Regular',
-  },
-  workoutBtns: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  workoutBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  workoutBtnPrimary: {},
-  workoutBtnSecondary: {},
-  workoutBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
   },
   forecastRow: {
     flexDirection: 'row',

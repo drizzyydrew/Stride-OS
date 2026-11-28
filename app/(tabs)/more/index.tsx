@@ -1,3 +1,4 @@
+import ProfileChecklist from '../../../src/components/onboarding/ProfileChecklist';
 import { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
@@ -100,6 +101,7 @@ export default function MoreScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
+        <ProfileChecklist />
         <View style={s.grid}>
           {visibleItems.map(item => (
             <Pressable
@@ -115,7 +117,13 @@ export default function MoreScreen() {
               <Text style={[s.label, { color: C.text }]}>{item.label}</Text>
             </Pressable>
           ))}
+          <Pressable onPress={() => router.push('/(tabs)/more/invite' as never)} accessibilityRole="button"
+            style={({ pressed }) => [s.card, { backgroundColor: C.bg, borderColor: C.border }, pressed && s.cardPressed]}>
+            <Ionicons name="person-add-outline" size={20} color={C.primary} accessible={false} />
+            <Text style={[s.label, { color: C.text }]}>Invite a friend</Text>
+          </Pressable>
         </View>
+        <ProfileChecklist compact />
         {newestAchievement ? (
           <View style={[s.achievementCard, { backgroundColor: C.bg, borderColor: C.border }]}>
             <Text style={[s.eyebrow, { color: C.textDim }]}>HEALTHY PROGRESS</Text>

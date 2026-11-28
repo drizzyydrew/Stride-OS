@@ -95,10 +95,10 @@ test('expanded content-state fields are optional, encoded natively, and preserve
   assert.match(widgetSource, /context\.isStale/);
   assert.match(widgetSource, /context\.state\.zoneLabel/);
   assert.match(widgetSource, /context\.state\.currentExercise/);
-  assert.match(widgetSource, /context\.state\.setsCompleted/);
+  assert.match(widgetSource, /context\.state\.exerciseNumber/);
   assert.doesNotMatch(widgetSource, /context\.state\.prescription/);
   assert.doesNotMatch(widgetSource, /context\.state\.loadDisplay/);
   assert.doesNotMatch(widgetSource, /priorityGuidance/);
-  assert.match(widgetSource, /PauseStrengthIntent/);
-  assert.match(widgetSource, /ResumeStrengthIntent/);
+  assert.match(widgetSource, /StrengthSetAction/);
+  assert.match(widgetSource, /StrengthStepIntent.*"resume" : "pause"/);
 });

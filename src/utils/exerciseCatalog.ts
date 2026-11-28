@@ -9,6 +9,7 @@ export type ExerciseMetadata = { canonicalId: string; name: string; primaryMuscl
   movementPattern: string; kind: 'strength'|'capacity'|'power'|'mobility'|'balance'|'unknown'; setup: string; benefit: string; adjustment: string; known: boolean };
 export const normalizeExerciseName = (value: string) => value.toLowerCase().replace(/[–—_]/g, '-').replace(/[^a-z0-9]+/g, ' ').trim();
 const NAME_ALIASES: Record<string,string> = {
+  'barbell back squat':'back squat', 'barbell squat':'back squat',
   'single arm db row':'single arm dumbbell row', 'one arm dumbbell row':'single arm dumbbell row',
   'single leg rdl':'single leg romanian deadlift', 'face pull band':'band face pull',
   'dumbbell farmers carry':'dumbbell farmer carry', 'farmer s carry':'farmer carry',

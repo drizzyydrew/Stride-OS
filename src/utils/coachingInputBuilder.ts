@@ -33,6 +33,7 @@ export type CoachingInputSources = {
   weeksRemaining:         number;
   plannedSessionsPerWeek: number;
   history:                CompletedWorkoutRecord[];
+  planProgress?:           CoachingInput['planProgress'];
 };
 
 export function buildCoachingInput(src: CoachingInputSources): CoachingInput {
@@ -48,9 +49,9 @@ export function buildCoachingInput(src: CoachingInputSources): CoachingInput {
   const historyWeeks = weeks.length;
 
   const plannedPerWeek = Math.max(1, src.plannedSessionsPerWeek);
-  const adherenceRate = historyWeeks === 0
-    ? 0
-    : Math.min(1, completed.length / (historyWeeks * plannedPerWeek));
+  const adherenceRate = src.planProgress
+    ? src.planProgress.completed / Math.max(1, src.planProgress.due)
+    : historyWeeks === 0 ? 0 : Math.min(1, completed.length / (historyWeeks * plannedPerWeek));
 
   const longRunConsistency = historyWeeks === 0
     ? 0
@@ -63,7 +64,7 @@ export function buildCoachingInput(src: CoachingInputSources): CoachingInput {
   const weeklyMiles = weeks.map(([, records]) =>
     records.reduce((s, r) => s + (r.actualDistanceMiles ?? r.estimatedDistanceMiles), 0),
   );
-  const consistencyScore = computeConsistency(weeklyMiles);
+  const consistencyScore = weeklyMiles.length >= 2 ? computeConsistency(weeklyMiles) : 0;
 
   const weeklyFatigue = weeks.map(([, records]) =>
     records.reduce((s, r) => s + r.fatigueAfter, 0) / records.length,
@@ -91,6 +92,7 @@ export function buildCoachingInput(src: CoachingInputSources): CoachingInput {
     isTodayComplete:  src.isTodayComplete,
     acwr:             calculateACWR(completed).acwr,
     adherenceRate,
+    planProgress: src.planProgress,
     longRunConsistency,
     easyProportion,
     historyWeeks,

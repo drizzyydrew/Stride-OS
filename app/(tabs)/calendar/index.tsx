@@ -7,30 +7,24 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { GoalAction } from '../../../src/components/goals/GoalLifecycleCard';
+import DisclosureBody from '../../../src/components/ui/DisclosureBody';
 import { LAYOUT } from '../../../src/constants/layout';
 import { useColors } from '../../../src/theme/useColors';
-import InfoButton from '../../../src/components/shared/InfoButton';
 import FeatureTourTarget from '../../../src/components/featureTour/FeatureTourTarget';
 import { useFeatureTour } from '../../../src/components/featureTour/FeatureTourProvider';
 
 import { useWeekPlan }      from '../../../src/hooks/useWeekPlan';
 import { usePlanTimeline }  from '../../../src/hooks/usePlanTimeline';
 import { useAthleteStore }  from '../../../src/store/athleteStore';
+import { useReadinessStore } from '../../../src/store/readinessStore';
+import { trainingDay } from '../../../src/utils/trainingRewards';
 import { useActivityStore } from '../../../src/store/activityStore';
-import { useScheduledSessionSelectionStore } from '../../../src/store/scheduledSessionSelectionStore';
 import { useScheduledSessions } from '../../../src/hooks/useScheduledSessions';
 import { calendarEntriesFromScheduledSessions, sessionsFromBeginnerPlanForDate } from '../../../src/utils/scheduledSessions';
 import { visibleGoalArchives } from '../../../src/lib/goalArchiveOperations';
 import { useGoalArchiveStore } from '../../../src/store/goalArchiveStore';
 import { mergeCalendarHistory } from '../../../src/utils/calendarHistoryProjection';
-import { buildSkippedActivityDraft } from '../../../src/utils/activityCompletion';
-import { useActiveStrengthSessionStore } from '../../../src/store/activeStrengthSessionStore';
-import {
-  activeSessionStoresHydrated,
-  discardActiveSession,
-  getConflictingActiveSession,
-} from '../../../src/lib/activeSessionCoordinator';
-import { endStrengthLiveActivity } from '../../../src/lib/strengthLiveActivity';
+import { activityStatusForClassification, classificationForActivity } from '../../../src/utils/activityCompletion';
 
 import { addDays, parseYMD, toYMD } from '../../../src/utils/calendarEngine';
 import type { CalendarEntry as BaseCalendarEntry }       from '../../../src/utils/calendarEngine';
@@ -44,12 +38,12 @@ import { useProfileStore } from '../../../src/store/profileStore';
 import { goalArchiveLink } from '../../../src/utils/goal-archive-link';
 import { raceEventSnapshot, resolveArchiveActivityResult, resolveRaceActivityResult } from '../../../src/utils/raceLink';
 import { displayLabel } from '../../../src/utils/displayLabels';
-import { requireProAccess } from '../../../src/lib/pro-access';
-import { calendarDayStatus, calendarActivityIcon, CALENDAR_STATUS_LABEL } from '../../../src/utils/calendarPresentation';
+import { calendarDayStatus, calendarActivityIcon, CALENDAR_STATUS_LABEL, scheduledWeekProgress } from '../../../src/utils/calendarPresentation';
 
 type CalendarEntry = BaseCalendarEntry & { raceId?: string; raceOutcome?: string; raceArchiveKey?: string };
 
 type CalendarView = 'month' | 'week' | 'day';
+type CalendarAction = { text: string; onPress: () => void };
 
 type CalendarCell = {
   date: Date | null;
@@ -165,19 +159,10 @@ function detailRouteForEntry(
   return routeForEntry(entry);
 }
 
-function actionLabelForEntries(entries: CalendarEntry[], isToday: boolean): string {
-  const first = entries.find(e => e.type !== 'race') ?? entries[0];
-  if (!first) return 'View Plan →';
-  if (!isToday) return 'View Workout →';
-  if (first.type === 'strength') return 'View Strength Workout →';
-  if (first.type === 'run_walk') return 'Start Run/Walk →';
-  if (first.type === 'walk') return 'Start Walk →';
-  if (first.type === 'run') return 'Start Run →';
-  return 'Start Activity →';
-}
-
 export default function CalendarScreen() {
   const C = useColors();
+  const restDays = useReadinessStore(state => state.restDays);
+  const acknowledgeRestDay = useReadinessStore(state => state.acknowledgeRestDay);
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
@@ -192,18 +177,13 @@ export default function CalendarScreen() {
   const progressionLevel = useAthleteStore(s => s.progressionLevel);
   const activities = useActivityStore(s => s.activities);
   const activityStatus = useActivityStore(s => s.hydrationStatus);
-  const addActivity = useActivityStore(s => s.addActivity);
   const scheduled = useScheduledSessions(weekPlan);
-  const selectScheduledSessionForDate = useScheduledSessionSelectionStore(s => s.selectForDate);
-  const removeScheduledSessionFromToday = useScheduledSessionSelectionStore(s => s.removeFromToday);
-  const activeStrengthSession = useActiveStrengthSessionStore(s => s.session);
-  const startCustomStrengthSession = useActiveStrengthSessionStore(s => s.startSession);
-  const clearActiveStrengthSession = useActiveStrengthSessionStore(s => s.clearSession);
 
   const today    = useMemo(() => startOfDay(new Date()), []);
   const todayYMD = useMemo(() => toYMD(today), [today]);
 
   const [view, setView] = useState<CalendarView>('week');
+  const [openActions, setOpenActions] = useState<string | null>(null);
   useFeatureTour('calendar', targetId => {
     if (targetId === 'calendar.week') setView('week');
     if (targetId === 'calendar.day') setView('day');
@@ -243,8 +223,10 @@ export default function CalendarScreen() {
           ? 'Run / Walk'
           : displayLabel(activity.activityType),
         color: activity.activityType === 'strength' ? C.accent : C.primary,
-        completed: activity.status === 'completed' || activity.status === 'partial',
+        completed: activity.status !== 'skipped',
         missed: activity.status === 'skipped',
+        status: activityStatusForClassification(classificationForActivity(activity)),
+        completionState: classificationForActivity(activity),
         completedActivityId: activity.id,
         scheduledSessionId: activity.scheduledSessionId,
       }));
@@ -361,6 +343,7 @@ export default function CalendarScreen() {
   }
 
   function changePeriod(direction: -1 | 1) {
+    setOpenActions(null);
     if (view === 'month') {
       const next = new Date(displayedMonth);
       next.setMonth(next.getMonth() + direction);
@@ -375,246 +358,70 @@ export default function CalendarScreen() {
   }
 
   function selectDate(date: Date) {
+    setOpenActions(null);
     setSelectedDate(date);
     setDisplayedMonth(new Date(date.getFullYear(), date.getMonth(), 1));
     setView('day');
   }
 
-  function handleEntryPress(entry: CalendarEntry, entryDateYMD: string, isToday: boolean) {
+  function handleEntryPress(entry: CalendarEntry, entryDateYMD: string) {
     if (entry.type === 'race' && entry.raceId) {
       router.push({ pathname: '/(tabs)/activity/link-race', params: { raceId: entry.raceId,
         ...(entry.raceArchiveKey ? { archiveKey: entry.raceArchiveKey } : {}) } } as never);
       return;
     }
-    if (entry.completedActivityId && !entry.scheduledSessionId) {
-      router.push({ pathname: '/(tabs)/activity/[activityId]', params: { activityId: entry.completedActivityId } } as never);
+    if (entry.completedActivityId && entry.status !== 'skipped') {
+      router.push({ pathname: '/(tabs)/activity/[activityId]', params: { activityId: entry.completedActivityId } });
       return;
     }
-    if (!entry.scheduledSessionId || entry.type === 'race') {
-      router.push(routeForEntry(entry) as never);
+    if (entry.scheduledSessionId && scheduled.getSessionById(entry.scheduledSessionId)) {
+      router.push({ pathname: '/(tabs)/training/workout-detail', params: { scheduledSessionId: entry.scheduledSessionId } });
       return;
     }
-    const isFuture = entryDateYMD > todayYMD;
-    const completionRoute = {
-      pathname: '/(tabs)/activity/manual',
-      params: {
-        scheduledSessionId: entry.scheduledSessionId,
-        activityType: entry.type,
-        mode: 'complete',
-      },
-    } as const;
-    if (entry.completedActivityId || entry.completed) {
-      const completedActivityId = entry.completedActivityId;
-      Alert.alert(entry.label, 'This scheduled session already has a linked completed activity.', [
-        ...(completedActivityId ? [{
-          text: 'View Completed Activity',
-          onPress: () => router.push({ pathname: '/(tabs)/activity/[activityId]', params: { activityId: completedActivityId } } as never),
-        }] : []),
-        ...(completedActivityId ? [{
-          text: 'Edit Activity',
-          onPress: () => router.push({ pathname: '/(tabs)/activity/manual', params: { activityId: completedActivityId, scheduledSessionId: entry.scheduledSessionId } } as never),
-        }] : []),
-        {
-          text: 'Compare Planned vs. Completed',
-          onPress: () => router.push({ pathname: '/(tabs)/activity/compare', params: { scheduledSessionId: entry.scheduledSessionId } } as never),
-        },
-        {
-          text: 'Discuss with AI Coach',
-          onPress: () => router.push('/(tabs)/coach' as never),
-        },
-        { text: 'Cancel', style: 'cancel' },
-      ]);
-      return;
-    }
-    function skipEntry() {
-      if (!entry.scheduledSessionId) return;
-      const session = scheduled.getSessionById(entry.scheduledSessionId);
-      if (session) {
-        addActivity(buildSkippedActivityDraft(session));
-        return;
-      }
-      // Session outside the hook's current-week window (e.g. a far-future
-      // template preview) — still record a linked skipped Activity from the
-      // fields the calendar entry already has, rather than doing nothing.
-      addActivity({
-        activityType: entry.type === 'strength' ? 'strength'
-          : entry.type === 'walk' ? 'walking'
-          : entry.type === 'cycling' ? 'cycling'
-          : entry.type === 'mobility' ? 'mobility'
-          : entry.type === 'hiking' ? 'hiking'
-          : entry.type === 'swimming' ? 'swimming'
-          : 'other',
-        subtype: 'general',
-        source: 'training_plan',
-        status: 'skipped',
-        completionClassification: 'skipped',
-        scheduled: true,
-        scheduledSessionId: entry.scheduledSessionId,
-        startTime: Date.now(),
-        endTime: Date.now(),
-        indoor: entry.type === 'strength' || entry.type === 'mobility',
-        metrics: { durationSeconds: 0, elapsedTimeSeconds: 0, activeTimeSeconds: 0 },
-      });
-    }
+    router.push(detailRouteForEntry(entry, entryDateYMD) as never);
+  }
 
-    // "Do My Own Workout" is offered for scheduled sessions where a freeform
-    // custom strength session is a reasonable substitute — strength and
-    // mobility are the categories the calendar entry model can identify
-    // cleanly today; active-recovery/cross-train don't have a distinct
-    // CalendarEntry['type'] to key off yet.
-    const offersCustomWorkout = entry.type === 'strength' || entry.type === 'mobility';
-    function launchCustomWorkout() {
-      if (!entry.scheduledSessionId) return;
-      if (!activeSessionStoresHydrated()) {
-        Alert.alert('Restoring session', 'StrideOS is restoring your active-session state. Try again in a moment.');
-        return;
-      }
-      const crossDomainConflict = getConflictingActiveSession('strength');
-      if (crossDomainConflict) {
-        Alert.alert(
-          'Another session is active',
-          `${crossDomainConflict.name} is still in progress. Continue it or end it before starting a custom workout.`,
-          [
-            { text: 'Continue Current Session', onPress: () => router.push(crossDomainConflict.route as never) },
-            { text: 'End Previous Session and Start New', style: 'destructive', onPress: () => { void discardActiveSession(crossDomainConflict).then(() => launchCustomWorkout()); } },
-            { text: 'Cancel', style: 'cancel' },
-          ],
-        );
-        return;
-      }
-      const start = () => {
-        startCustomStrengthSession({
-          source: 'custom',
-          workoutId: entry.scheduledSessionId!,
-          workoutName: `Custom · ${entry.label}`,
-          plannedDurationMin: 0,
-          exercises: [],
-          scheduledSessionId: entry.scheduledSessionId,
-          scheduledCategory: entry.type,
-        });
-        router.push('/(tabs)/strength/custom-session' as never);
-      };
-      if (!activeStrengthSession) { start(); return; }
-      Alert.alert(
-        'Another strength session is active',
-        `${activeStrengthSession.workoutName} is still in progress. StrideOS will never end it silently.`,
-        [
-          {
-            text: 'Continue Current Session',
-            onPress: () => router.push(activeStrengthSession.source === 'preset'
-              ? '/(tabs)/strength/preset-session' as never
-              : activeStrengthSession.source === 'custom'
-                ? '/(tabs)/strength/custom-session' as never
-                : '/(tabs)/strength' as never),
-          },
-          {
-            text: 'End Current Session and Start Custom Workout',
-            style: 'destructive',
-            onPress: async () => {
-              await endStrengthLiveActivity().catch(console.warn);
-              clearActiveStrengthSession();
-              start();
-            },
-          },
-          { text: 'Cancel', style: 'cancel' },
-        ],
-      );
-    }
-
-    const buttons = [
-      {
-        text: 'View Details',
-        onPress: () => router.push(detailRouteForEntry(entry, entryDateYMD) as never),
-      },
-      ...(offersCustomWorkout ? [{
-        text: 'Do My Own Workout',
-        onPress: launchCustomWorkout,
+  function renderWorkoutActions(entry: CalendarEntry) {
+    const scheduledSessionId = entry.scheduledSessionId;
+    if (!scheduledSessionId) return null;
+    const askCoach: CalendarAction = { text: 'Discuss with AI Coach', onPress: () => router.push('/(tabs)/coach') };
+    const completedActivityId = entry.completedActivityId;
+    const actions: CalendarAction[] = completedActivityId || entry.completed ? [
+      ...(completedActivityId && entry.status !== 'skipped' ? [{
+        text: 'Edit activity',
+        onPress: () => router.push({ pathname: '/(tabs)/activity/manual', params: { activityId: completedActivityId, scheduledSessionId } }),
       }] : []),
       {
-        text: isToday ? 'Start Workout' : isFuture ? 'Perform Today' : 'Start Workout',
-        onPress: () => {
-          if (isFuture) {
-            Alert.alert('Perform this workout today?', 'StrideOS will use this scheduled session as today’s active selection and nearby sessions may adapt.', [
-              { text: 'Keep Scheduled Date', style: 'cancel' },
-              {
-                text: 'Perform Today',
-                onPress: () => {
-                  selectScheduledSessionForDate(todayYMD, entry.scheduledSessionId!);
-                  setSelectedDate(today);
-                },
-              },
-            ]);
-            return;
-          }
-          selectScheduledSessionForDate(todayYMD, entry.scheduledSessionId!);
-          router.push(routeForEntry(entry) as never);
-        },
+        text: 'Compare planned and completed',
+        onPress: () => router.push({ pathname: '/(tabs)/activity/compare', params: { scheduledSessionId } }),
       },
+    ] : [
       {
-        text: 'Mark Completed',
-        onPress: () => router.push(completionRoute as never),
-      },
-      {
-        text: 'Log Manually',
-        onPress: () => router.push(completionRoute as never),
-      },
-      {
-        text: 'Reschedule',
-        // Every move now uses the canonical preview/conflict validator. The
-        // legacy dateOverrides store remains readable for existing users but
-        // no new unchecked override is written from Calendar.
+        text: 'Log completed workout',
         onPress: () => router.push({
-          pathname: '/(tabs)/training/adapt',
-          params: {
-            mode: entry.missed ? 'missed' : 'week',
-            scheduledSessionId: entry.scheduledSessionId,
-            preferredAction: 'moved',
-          },
-        } as never),
+          pathname: '/(tabs)/activity/manual', params: { scheduledSessionId, activityType: entry.type, mode: 'complete' },
+        }),
       },
+      ...(entry.type === 'strength' || entry.type === 'mobility' ? [{
+        text: 'Do my own workout',
+        onPress: () => router.push({ pathname: '/(tabs)/strength/saved-workouts', params: { scheduledSessionId } }),
+      }] : []),
       {
-        text: entry.missed ? 'What happened?' : 'Adapt My Week',
-        onPress: () => router.push({
-          pathname: '/(tabs)/training/adapt',
-          params: { mode: entry.missed ? 'missed' : 'week', scheduledSessionId: entry.scheduledSessionId },
-        } as never),
-      },
-      {
-        text: 'Not Feeling 100%',
-        onPress: () => router.push({
-          pathname: '/(tabs)/training/adapt',
-          params: { mode: 'health', scheduledSessionId: entry.scheduledSessionId },
-        } as never),
-      },
-      {
-        text: 'Skip',
-        style: 'destructive' as const,
-        onPress: () => {
-          Alert.alert('Skip this session?', 'This records it as skipped in your training history rather than leaving it unresolved.', [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Skip Session', style: 'destructive', onPress: skipEntry },
-          ]);
-        },
-      },
-      ...(isToday ? [{
-        text: 'Remove from Today',
-        style: 'destructive' as const,
-        onPress: () => { void requireProAccess('schedule-changes').then(() => removeScheduledSessionFromToday(todayYMD, entry.scheduledSessionId!))
-          .catch(error => Alert.alert('Plan adjustments', error instanceof Error ? error.message : 'Membership could not be verified.')); },
-      }] : [{
-        text: 'Keep Scheduled Date',
-        style: 'cancel' as const,
-      }]),
-      {
-        text: 'Discuss with AI Coach',
-        onPress: () => router.push('/(tabs)/coach' as never),
-      },
-      {
-        text: 'Cancel',
-        style: 'cancel' as const,
+        text: 'Adjust workout',
+        onPress: () => router.push({ pathname: '/(tabs)/training/adapt', params: { mode: 'workout', scheduledSessionId } }),
       },
     ];
-    Alert.alert(entry.label, 'Choose how to use this scheduled session. This does not delete the planned session or completed history.', buttons);
+    return [...actions, askCoach].map(action => (
+      <TouchableOpacity key={action.text} accessibilityRole="button" activeOpacity={0.72}
+        style={[styles.workoutActionRow, { borderBottomColor: C.separator }]}
+        onPress={() => {
+          setOpenActions(null);
+          action.onPress();
+        }}>
+        <Text style={[styles.workoutActionText, { color: C.text }]}>{action.text}</Text>
+        <Ionicons name="chevron-forward" size={14} color={C.textDim} />
+      </TouchableOpacity>
+    ));
   }
 
   function renderSegment(label: string, value: CalendarView, wrapped = false) {
@@ -623,7 +430,7 @@ export default function CalendarScreen() {
       <TouchableOpacity
         style={[styles.segment, wrapped && { flex: 0 }, selected && { backgroundColor: C.primaryDim }]}
         accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }}
-        onPress={() => setView(value)}
+        onPress={() => { setOpenActions(null); setView(value); }}
         activeOpacity={0.75}
       >
         <Text style={[styles.segmentText, { color: selected ? C.primary : C.textDim }]}>{label}</Text>
@@ -694,8 +501,11 @@ export default function CalendarScreen() {
       return { day, info, state, title };
     });
 
-    const completedCount = weekItems.filter(i => i.state === 'completed').length;
-    const totalPlanned   = weekItems.filter(i => i.info.entries.length > 0).length;
+    const progress = toYMD(weekStart) === toYMD(weekPlan.weekStartDate)
+      ? scheduledWeekProgress(scheduled.weekSessions, todayYMD) : null;
+    const loggedCount = new Set(weekItems.flatMap(item => item.info.entries)
+      .filter(entry => entry.completedActivityId && entry.status !== 'skipped')
+      .map(entry => entry.completedActivityId)).size;
     const badge = weekBadge(weekItems.find(i => i.info.macroWeek)?.info.macroWeek ?? null);
     const focus = weekItems.find(i => i.info.macroWeek)?.info.macroWeek?.focus;
 
@@ -749,15 +559,20 @@ export default function CalendarScreen() {
         </View>
 
         {renderStatusLegend()}
-        {totalPlanned > 0 ? (
+        {activityStatus === 'ready' && progress && progress.planned > 0 ? (
           <View style={[styles.weekProgress, { borderTopColor: C.border }]}>
             <Text style={[styles.weekProgressText, { color: C.textMuted }]}>
-              Weekly Progress · {completedCount} / {totalPlanned}
+              Weekly progress · {progress.completed} of {progress.planned} planned sessions complete
             </Text>
+            {progress.due > 0 && progress.due !== progress.planned ? (
+              <Text style={[styles.weekProgressText, { color: C.textMuted }]}>{progress.completed} of {progress.due} due through today</Text>
+            ) : null}
             <View style={[styles.progressTrack, { backgroundColor: C.border }]}>
-              <View style={[styles.progressFill, { backgroundColor: C.primary, width: `${Math.round((completedCount / totalPlanned) * 100)}%` }]} />
+              <View style={[styles.progressFill, { backgroundColor: C.primary, width: `${Math.round((progress.completed / progress.planned) * 100)}%` }]} />
             </View>
           </View>
+        ) : loggedCount > 0 ? (
+          <Text style={[styles.weekProgressText, { color: C.textMuted }]}>{loggedCount === 1 ? '1 workout logged' : `${loggedCount} workouts logged`} this week</Text>
         ) : null}
       </FeatureTourTarget>
     );
@@ -785,20 +600,34 @@ export default function CalendarScreen() {
         ) : info.entries.length === 0 ? (
           <View style={[styles.summaryBox, { backgroundColor: C.cardAlt }]}>
             <Text style={[styles.futureText, { color: C.textMuted }]}>Rest day. No structured session planned.</Text>
+            {restDays.some(day => day.date === toYMD(selectedDate)) ? (
+              <Text style={[styles.futureText, { color: C.text }]}>Rest day completed</Text>
+            ) : isToday && (
+              <TouchableOpacity accessibilityRole="button" onPress={() => {
+                if (trainingDay().date === toYMD(selectedDate)) acknowledgeRestDay();
+              }} style={{ minHeight: 52, justifyContent: 'center', paddingHorizontal: 12, marginTop: 8, borderWidth: 1, borderColor: C.border, borderRadius: 12 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontWeight: '600' }}>Mark rest day complete</Text>
+              </TouchableOpacity>
+            )}
           </View>
         ) : (
-          info.entries.map((entry, i) => (
-            <View
+          info.entries.map((entry, i) => {
+            const actionKey = `${entry.date}:${entry.scheduledSessionId ?? entry.completedActivityId ?? i}`;
+            const actionsOpen = openActions === actionKey;
+            return <View
               key={`${entry.type}-${i}`}
               style={[styles.summaryBox, { backgroundColor: C.cardAlt }]}
             >
               <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
                 <TouchableOpacity
                   style={{ flex: 1 }}
-                  onPress={() => handleEntryPress(entry, toYMD(selectedDate), isToday)}
+                  onPress={() => {
+                    setOpenActions(null);
+                    handleEntryPress(entry, toYMD(selectedDate));
+                  }}
                   activeOpacity={0.82}
                   accessibilityRole="button"
-                  accessibilityLabel={`Open actions for ${entry.label}`}
+                  accessibilityLabel={entry.label}
                 >
                   <Text style={[styles.summaryLabel, { color: C.textDim }]}>
                     {entry.type === 'race' ? 'RACE DAY' : displayLabel(entry.type).toUpperCase()}
@@ -824,19 +653,29 @@ export default function CalendarScreen() {
                     {entry.type === 'race' ? entry.raceOutcome === 'finished' ? 'Finished' : entry.raceOutcome === 'did_not_finish' ? 'Did not finish' : entry.raceOutcome === 'did_not_start' ? 'Did not start' : entry.raceOutcome === 'unavailable' ? 'Race result unavailable' : !entry.raceOutcome ? 'Loading race result…' : isFuture ? 'Upcoming' : 'No result added yet' : entry.status === 'partial' ? 'Partially completed' : entry.completed ? 'Completed' : entry.missed ? 'Missed' : isFuture ? 'Upcoming' : 'Planned'}
                   </Text>
                 </TouchableOpacity>
-                {entry.type !== 'race' ? (
-                  <InfoButton term={entry.workout?.type ?? (entry.type === 'strength' ? 'strength' : 'rest')} />
-                ) : null}
+                {entry.type !== 'race' && !!entry.scheduledSessionId && (
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Options for ' + entry.label}
+                    accessibilityState={{ expanded: actionsOpen }}
+                    onPress={() => setOpenActions(actionsOpen ? null : actionKey)}
+                    style={styles.workoutOptionsButton}>
+                    <Ionicons name={actionsOpen ? 'close' : 'ellipsis-horizontal'} size={22} color={C.textMuted} />
+                  </TouchableOpacity>
+                )}
               </View>
+              {entry.scheduledSessionId ? (
+                <DisclosureBody open={actionsOpen} style={[styles.workoutActions, { borderTopColor: C.separator }]}>
+                  {actionsOpen ? renderWorkoutActions(entry) : null}
+                </DisclosureBody>
+              ) : null}
               {entry.type === 'race' && entry.raceId ? <View style={{ gap: 10, marginTop: 14 }}>
                 <GoalAction label={entry.completed ? 'Edit race result' : 'Link a saved run'} secondary
-                  onPress={() => handleEntryPress(entry, toYMD(selectedDate), isToday)} />
+                  onPress={() => handleEntryPress(entry, toYMD(selectedDate))} />
                 {(isToday || isFuture) && !entry.completed ? <GoalAction label="Record this race" onPress={() => router.push({
                   pathname: '/(tabs)/training', params: { tab: 'active', raceId: entry.raceId! },
                 } as never)} /> : null}
               </View> : null}
-            </View>
-          ))
+            </View>;
+          })
         )}
 
         {isCurrentWeek && weekPlan.adaptations.length > 0 ? (
@@ -848,20 +687,6 @@ export default function CalendarScreen() {
           </View>
         ) : null}
 
-        {!info.beforeStart && info.entries.some(e => !e.completed && e.type !== 'race') && (isToday || (isFuture && isCurrentWeek)) ? (
-          <TouchableOpacity
-            style={[styles.startButton, { backgroundColor: C.primary }]}
-            onPress={() => {
-              const entry = info.entries.find(e => e.type !== 'race') ?? info.entries[0];
-              router.push((isToday
-                ? routeForEntry(entry)
-                : detailRouteForEntry(entry, toYMD(selectedDate))) as never);
-            }}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.startButtonText, { color: C.onPrimary }]}>{actionLabelForEntries(info.entries, isToday)}</Text>
-          </TouchableOpacity>
-        ) : null}
       </FeatureTourTarget>
     );
   }
@@ -921,6 +746,13 @@ function badgeFg(kind: 'race' | 'taper' | 'deload', C: ReturnType<typeof useColo
 }
 
 const styles = StyleSheet.create({
+  workoutOptionsButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  workoutActions: { marginTop: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  workoutActionRow: {
+    minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 6,
+  },
+  workoutActionText: { flex: 1, fontSize: 15, fontWeight: '600' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1151,15 +983,5 @@ const styles = StyleSheet.create({
   futureText: {
     fontSize: 11,
     lineHeight: 18,
-  },
-  startButton: {
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  startButtonText: {
-    fontSize: 14,
-    fontWeight: '700',
   },
 });

@@ -121,11 +121,15 @@ test('last performed reference requires the same canonical name and recorded equ
 
 test('actual shared set editor displays converted units, stores edits in displayed units and names the warm-up control',()=>{
  const file=resolve('src/components/strength/StrengthSetEditor.tsx');const req=createRequire(file);const module={exports:{} as any};
- const mocks:Record<string,unknown>={'react-native':{View:'View',Text:'Text',TextInput:'TextInput',TouchableOpacity:'Button',StyleSheet:{create:(v:unknown)=>v}},'@expo/vector-icons':{Ionicons:'Icon'},'../../theme/useColors':{useColors:()=>({})},'../../utils/strengthDesign':{strengthWeightForDisplay}};
+ const mocks:Record<string,unknown>={
+  'expo-haptics': {}, 'react-native-reanimated': {},
+  '../../store/activeStrengthSessionStore': {useActiveStrengthSessionStore: (select: any) => select({restTimer: null})},
+  '../../store/settingsStore': {useSettingsStore: (select: any) => select({})},
+  'react-native':{View:'View',Text:'Text',TextInput:'TextInput',TouchableOpacity:'Button',StyleSheet:{create:(v:unknown)=>v}},'@expo/vector-icons':{Ionicons:'Icon'},'../../theme/useColors':{useColors:()=>({})},'../../utils/strengthDesign':{strengthWeightForDisplay}};
  vm.runInNewContext(ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{module,exports:module.exports,require:(name:string)=>Object.hasOwn(mocks,name)?mocks[name]:req(name)});
- const edits:unknown[]=[];const element=module.exports.default({sets:[actual('unit',{completed:false,previousPerformance:{weight:100,weightUnit:'lb',rpe:8}})],weightUnit:'kg',equipmentType:'barbell',onEdit:(...args:unknown[])=>edits.push(args)});
+ const edits:unknown[]=[];const element=module.exports.default({sets:[actual('unit',{completed:false,previousPerformance:{weight:100,weightUnit:'lb',rpe:8}})],workoutId:'workout',exerciseId:'exercise',weightUnit:'kg',equipmentType:'barbell',onEdit:(...args:unknown[])=>edits.push(args)});
  const nodes=(node:any):any[]=>!node||typeof node!=='object'?[]:[node,...[node.props?.children].flat(Infinity).flatMap(nodes)];const all=nodes(element);
- const input=all.find(node=>node.props?.accessibilityLabel==='Set 1 weight in kg');assert.equal(input.props.value,'45.4');input.props.onChangeText('50');assert.equal((edits[0] as any)[1].weight,50);assert.equal((edits[0] as any)[1].weightUnit,'kg');
+ const input=all.find(node=>node.props?.accessibilityLabel==='Set 1 weight in kg');assert.equal(input.props.defaultValue,'45.4');input.props.onChangeText('50,5');assert.equal((edits[0] as any)[1].weight,50.5);assert.equal((edits[0] as any)[1].weightUnit,'kg');
  assert.ok(all.some(node=>node.props?.accessibilityLabel==='Toggle warm-up set'));assert.ok(all.some(node=>JSON.stringify(node.props?.children).includes('Warm-up')));
  assert.ok(all.some(node=>node.props?.style?.flexWrap==='wrap'));
 });

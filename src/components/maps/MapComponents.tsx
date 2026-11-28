@@ -1,5 +1,6 @@
 import { forwardRef, useImperativeHandle, type ReactNode } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import type { RouteMarkerProps } from './routeEditorMapTypes';
 
 export type LatLng = {
   latitude: number;
@@ -22,6 +23,7 @@ type MapViewProps = {
   region?: Region;
   customMapStyle?: unknown;
   scrollEnabled?: boolean;
+  editableRoute?: boolean;
   zoomEnabled?: boolean;
   rotateEnabled?: boolean;
   pitchEnabled?: boolean;
@@ -64,6 +66,10 @@ const MapView = forwardRef<MapViewRef, MapViewProps>(({ children, style }, ref) 
 MapView.displayName = 'MapViewFallback';
 
 export function Marker(_props: MarkerProps) {
+  return null;
+}
+
+export function EditableRouteMarker(_props: RouteMarkerProps) {
   return null;
 }
 

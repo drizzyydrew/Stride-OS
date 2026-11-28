@@ -83,7 +83,7 @@ export const FEATURE_TOURS: FeatureTourDefinition[] = [
         targetId: 'today.workout',
         eyebrow: 'TODAY',
         title: "Today's Workout",
-        description: 'This is the scheduled training StrideOS is using for today. Starting here keeps the workout linked to the plan.',
+        description: 'Review your next planned workout or return to one in progress. Other sessions for the day are listed below.',
         preferredPlacement: 'bottom',
       },
       {

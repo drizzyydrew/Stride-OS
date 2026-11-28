@@ -60,7 +60,7 @@ export default function SignUpScreen() {
           <Text style={s.successDesc}>
             If confirmation is required, check the inbox and spam folder for {email}. Use the confirmation link before signing in. Email delivery may be delayed.
           </Text>
-          <Pressable style={s.btn} onPress={() => router.replace('/auth/sign-in' as never)}>
+          <Pressable style={s.btn} onPress={() => router.replace({ pathname: '/auth/sign-in', params: { form: '1' } })}>
             <Text style={s.btnTxt}>Go to Sign In</Text>
           </Pressable>
         </View>
@@ -131,7 +131,7 @@ export default function SignUpScreen() {
           </View>
         </View>
 
-        <Pressable style={s.toggle} onPress={() => router.replace('/auth/sign-in' as never)}>
+        <Pressable style={s.toggle} onPress={() => router.replace({ pathname: '/auth/sign-in', params: { form: '1' } })}>
           <Text style={s.toggleTxt}>
             Already have an account? <Text style={s.toggleLink}>Sign in</Text>
           </Text>

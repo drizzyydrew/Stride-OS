@@ -98,7 +98,7 @@ test('Landmark editor owns drag gestures and uses visible-media coordinate mappi
   assert.doesNotMatch(editor, /MAX_DRAG_RADIUS|radiusLimit|snapBack/);
 });
 
-test('strength Live Activity complete requests session completion through the shared store contract', () => {
+test('strength Live Activity advances individual sets and retires the obsolete finish command', () => {
   const store = readFileSync('src/store/activeStrengthSessionStore.ts', 'utf8');
   const reconciler = readFileSync('src/components/liveActivity/LiveActivityCommandReconciler.tsx', 'utf8');
   const preset = readFileSync('app/(tabs)/strength/preset-session.tsx', 'utf8');
@@ -107,8 +107,9 @@ test('strength Live Activity complete requests session completion through the sh
   assert.match(store, /completionRequestedAt/);
   assert.match(store, /requestCompletion/);
   assert.match(reconciler, /strength_complete/);
-  assert.match(reconciler, /requestCompletion\(\)/);
-  assert.doesNotMatch(reconciler, /strength_complete:[\s\S]*completeExercise\(current\.id\)/);
+  assert.match(reconciler, /strength_complete: \(\) => undefined/);
+  assert.match(store, /applyStrengthStep/);
+  assert.doesNotMatch(reconciler, /requestCompletion\(\)/);
   assert.match(preset, /completionRequestedAt/);
   assert.match(preset, /saveAndFinish\(\)/);
   assert.match(strength, /completionRequestedAt/);

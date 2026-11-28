@@ -10,11 +10,13 @@ type Element = { type: any; props: Record<string, any> };
 function elements(tree: any): Element[] {
   if (!tree || typeof tree !== 'object') return [];
   if (Array.isArray(tree)) return tree.flatMap(elements);
+  if (tree.type === 'DisclosureBody') return tree.props.open ? elements(tree.props.children) : [];
   return [tree, ...elements(tree.props?.children)];
 }
 function text(tree: any): string {
   if (typeof tree === 'string' || typeof tree === 'number') return String(tree);
   if (Array.isArray(tree)) return tree.map(text).join(' ');
+  if (tree?.type === 'DisclosureBody' && !tree.props.open) return '';
   return tree?.props ? text(tree.props.children) : '';
 }
 function load(filename: string, extra: Record<string, unknown> = {}) {
@@ -30,6 +32,7 @@ function load(filename: string, extra: Record<string, unknown> = {}) {
     'react-native': { Text: 'Text', View: 'View', ScrollView: 'ScrollView', TouchableOpacity: 'TouchableOpacity',
       Keyboard: { dismiss() {} }, useWindowDimensions: () => ({ width: 320, fontScale: 1.5 }) },
     '@expo/ui': { Host: 'Host', Collapsible: 'Collapsible', Button: 'Button', Picker: 'Picker', TextInput: 'TextInput' },
+    '../ui/DisclosureBody': { default: 'DisclosureBody', __esModule: true },
     'expo-router': { Stack: { Screen: 'Screen' }, Link: 'Link' },
     '../../store/themeStore': { useThemeMode: () => 'dark' }, '../../theme/useColors': { useColors: () => ({}) },
     '../../../src/store/themeStore': { useThemeMode: () => 'dark' }, '../../../src/theme/useColors': { useColors: () => ({}) },

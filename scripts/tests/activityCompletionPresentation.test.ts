@@ -64,3 +64,18 @@ test('a linked legacy record without a classification does not invent a completi
   assert.equal(rows.some(row => row.label === 'Completed vs planned'), false);
   assert.equal(rows.find(row => row.label === 'Linked plan')?.value, 'Scheduled workout');
 });
+
+test('a strength receipt counts performed exercises rather than preloaded rows', () => {
+  const completed: Activity = { ...savedManual(), activityType: 'strength', metrics: { durationSeconds: 180, strength: {
+    exerciseCount: 4, sets: 1, exercises: [
+      { exerciseId: 'squat', name: 'Back Squat', sets: [{ completed: true, reps: 3 }] },
+      ...['press', 'row', 'hinge'].map(exerciseId => ({ exerciseId, name: exerciseId, sets: [{ completed: false, reps: 5 }] })),
+    ],
+  } } };
+  const summary = buildActivitySummary(completed, 'imperial');
+  assert.equal(summary.primary.find(metric => metric.label === 'Exercises')?.value, '1');
+  assert.equal(summaryRows(completed).find(metric => metric.label === 'Exercise list')?.value, 'Back Squat');
+  assert.equal(completed.metrics.strength?.exerciseCount, 4);
+  const legacy = { ...completed, metrics: { durationSeconds: 600, strength: { exerciseCount: 3, sets: 9 } } };
+  assert.equal(buildActivitySummary(legacy, 'imperial').primary.find(metric => metric.label === 'Exercises')?.value, '3');
+});

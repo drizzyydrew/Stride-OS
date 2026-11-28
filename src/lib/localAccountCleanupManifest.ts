@@ -15,7 +15,7 @@ export const ACCOUNT_DATA_KEYS = [
   'strava_access_token', 'strava_refresh_token', 'strava_token_expiry',
 ] as const;
 
-export const ACCOUNT_DOCUMENT_DIRS = ['movement-videos', 'movement-analyses', 'movement-pose'] as const;
+export const ACCOUNT_DOCUMENT_DIRS = ['movement-videos', 'movement-analyses', 'movement-pose', 'profile-photos'] as const;
 export const ACCOUNT_CACHE_DIRS = ['movement-imports'] as const;
 export const ACCOUNT_SECURE_KEYS = ['strava_access_token', 'strava_refresh_token', 'strava_token_expiry'] as const;
 

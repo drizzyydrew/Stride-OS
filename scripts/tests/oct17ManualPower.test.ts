@@ -167,7 +167,7 @@ function harness(path: string, initial?: Activity, options: { units?: 'metric' |
   };
   const store = {
     get activities() { return records; },
-    addActivity: (draft: ActivityDraft) => {
+    addActivityAndPersist: async (draft: ActivityDraft) => {
       assert.equal(rendering, false, 'store write during render');
       if (failWrite) throw new Error('History locked');
       writes.push(draft);
@@ -176,6 +176,7 @@ function harness(path: string, initial?: Activity, options: { units?: 'metric' |
       dirty = true;
       return 'new';
     },
+    awaitPersistence: async () => {},
     updateActivity: (id: string, patch: Partial<Activity>) => {
       assert.equal(rendering, false, 'store write during render');
       if (failWrite) throw new Error('History locked');
@@ -195,6 +196,7 @@ function harness(path: string, initial?: Activity, options: { units?: 'metric' |
       useRouter: () => ({ replace: (value: any) => navigation.push(value), back: () => navigation.push('back') }) },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     activityStore: { useActivityStore: useStore },
+    localDataOwner: { captureOwnerLease: () => ({ ownerUserId: 'fixture', generation: 1 }) },
     profileStore: { useActiveProfile: () => activeProfile },
     settingsStore: { useSettingsStore: (selector: any) => selector({ units: options.units ?? 'metric' }) },
     recalculationStore: { useRecalculationStore: (selector: any) => selector({ status: 'idle', error: null }) },
@@ -238,7 +240,11 @@ function harness(path: string, initial?: Activity, options: { units?: 'metric' |
   }
   return { render, nodes, alerts, navigation, writes, get record() { return records[0]!; },
     field: (label: string) => nodes().find(node => node.type === 'TextInput' && node.props.accessibilityLabel === label)!,
-    save: () => { nodes().find(node => ['Save activity changes', 'Save activity'].includes(node.props.accessibilityLabel))!.props.onPress(); render(); },
+    save: async () => {
+      nodes().find(node => node.props.accessibilityLabel === 'Save activity' || node.props.label === 'Save workout' || node.props.label === 'Save changes')!.props.onPress();
+      await new Promise(resolve => setImmediate(resolve));
+      render();
+    },
     changeProfile: (next: typeof profile | undefined) => { activeProfile = next; render(); },
     changeRecord: (next: Activity) => { records = [next]; render(); },
     refocus: () => { focusCallback?.(); render(); },
@@ -249,13 +255,13 @@ function harness(path: string, initial?: Activity, options: { units?: 'metric' |
 const manualPath = 'app/(tabs)/activity/manual.tsx';
 const panelPath = 'src/components/activity/ActivityPowerPanel.tsx';
 
-test('real manual form save persists optional zero/gain with correct units and never fabricates timed GPS from a planned route', () => {
+test('real manual form save persists optional zero/gain with correct units and never fabricates timed GPS from a planned route', async () => {
   for (const units of ['metric', 'imperial'] as const) {
     for (const value of ['', '0', '1000']) {
       const ui = harness(manualPath, undefined, { units }); ui.render();
       ui.field('Elevation gain').props.onChangeText(value); ui.render();
       const route = ui.nodes().find(node => node.type === 'TouchableOpacity' && node.children.some(child => child?.children?.includes('Planned Route')))!;
-      route.props.onPress(); ui.render(); ui.save();
+      route.props.onPress(); ui.render(); await ui.save();
       assert.equal(ui.record.metrics.elevationGainMeters, value === '' ? undefined : value === '0' ? 0 : units === 'metric' ? 1000 : 304.8);
       assert.equal(ui.record.metrics.routeId, 'planned-route');
       assert.equal(ui.record.metrics.routeCoordinates, undefined);
@@ -265,20 +271,20 @@ test('real manual form save persists optional zero/gain with correct units and n
   }
 });
 
-test('real manual save rejects negative elevation and stays on the form for failure and recovery', () => {
+test('real manual save rejects negative elevation and stays on the form for failure and recovery', async () => {
   const ui = harness(manualPath); ui.render();
-  ui.field('Elevation gain').props.onChangeText('-2'); ui.render(); ui.save();
+  ui.field('Elevation gain').props.onChangeText('-2'); ui.render(); await ui.save();
   assert.equal(ui.writes.length, 0); assert.equal(ui.navigation.length, 0);
   assert.equal(ui.alerts[0]![0], 'Check elevation gain');
-  ui.field('Elevation gain').props.onChangeText('10'); ui.render(); ui.lock(); ui.save();
+  ui.field('Elevation gain').props.onChangeText('10'); ui.render(); ui.lock(); await ui.save();
   assert.equal(ui.navigation.length, 0);
-  ui.unlock(); ui.save(); assert.equal(ui.navigation.length, 1);
+  ui.unlock(); await ui.save(); assert.equal(ui.navigation.length, 1);
 });
 
-test('real recorded edit saves elevation alone without changing identity, time, raw samples, route or rounded totals', () => {
+test('real recorded edit saves elevation alone without changing identity, time, raw samples, route or rounded totals', async () => {
   const original = activity();
   const ui = harness(manualPath, original); ui.render();
-  ui.field('Elevation gain').props.onChangeText('0'); ui.render(); ui.save();
+  ui.field('Elevation gain').props.onChangeText('0'); ui.render(); await ui.save();
   const saved = ui.record;
   for (const key of ['id', 'source', 'startTime', 'endTime', 'workoutInstanceId', 'createdAt'] as const) assert.equal(saved[key], original[key]);
   for (const key of ['durationSeconds', 'activeTimeSeconds', 'elapsedTimeSeconds', 'distanceMeters', 'routeCoordinates', 'recordingPauses', 'rawHeartRateSamples', 'cadenceSamples'] as const) assert.deepEqual(saved.metrics[key], original.metrics[key], key);
@@ -288,45 +294,45 @@ test('real recorded edit saves elevation alone without changing identity, time, 
   assert.equal(original.metrics.elevationGainMeters, 30.123);
 });
 
-test('editing an encoded recording ID updates that exact row instead of creating another activity', () => {
+test('editing an encoded recording ID updates that exact row instead of creating another activity', async () => {
   const original = { ...activity(), id: 'activity_workout_run_adhoc%3Asynthetic' };
   const ui = harness(manualPath, original); ui.render();
   assert.ok(ui.nodes().some(node => node.props.accessibilityLabel === 'Save activity changes'));
-  ui.field('Elevation gain').props.onChangeText('0'); ui.render(); ui.save();
+  ui.field('Elevation gain').props.onChangeText('0'); ui.render(); await ui.save();
   assert.equal(ui.record.id, original.id);
   assert.equal(ui.writes.length, 1);
   assert.equal(ui.navigation.at(-1).params.activityId, original.id);
 });
 
-test('delayed activity hydration establishes the baseline before the first actual elevation edit', () => {
+test('delayed activity hydration establishes the baseline before the first actual elevation edit', async () => {
   const ui = harness(manualPath, undefined, { activityId: true }); ui.render();
   ui.changeRecord(activity());
   assert.equal(ui.field('Elevation gain').props.value, '30.12');
-  ui.field('Elevation gain').props.onChangeText('111'); ui.render(); ui.save();
+  ui.field('Elevation gain').props.onChangeText('111'); ui.render(); await ui.save();
   assert.equal(ui.record.metrics.elevationGainMeters, 111);
   assert.equal(ui.record.metrics.distanceMeters, 299.123);
 });
 
-test('notes-only saves and delayed enrichment preserve every unedited metric and the latest raw route', () => {
+test('notes-only saves and delayed enrichment preserve every unedited metric and the latest raw route', async () => {
   const original = activity();
   const ui = harness(manualPath, original); ui.render();
   const newer = { ...original, metrics: { ...original.metrics, distanceMeters: 456.789,
     routeCoordinates: [...original.metrics.routeCoordinates!, { latitude: 0.003, longitude: 0, timestamp: startTime + 100000 }] } };
   ui.changeRecord(newer);
   const notes = ui.nodes().find(node => node.type === 'TextInput' && node.props.multiline)!;
-  notes.props.onChangeText('new note'); ui.render(); ui.save();
+  notes.props.onChangeText('new note'); ui.render(); await ui.save();
   assert.equal(ui.record.notes, 'new note');
   assert.equal(ui.record.metrics.distanceMeters, 456.789);
   assert.equal(ui.record.metrics.elevationGainMeters, 30.123);
   assert.deepEqual(ui.record.metrics.routeCoordinates, newer.metrics.routeCoordinates);
 });
 
-test('real normal and recorded edits preserve elapsed seconds even when active duration is corrected', () => {
+test('real normal and recorded edits preserve elapsed seconds even when active duration is corrected', async () => {
   for (const recorded of [false, true]) {
     const original = activity();
     if (!recorded) { original.source = 'manual'; delete original.workoutInstanceId; delete original.metrics.routeCoordinates; delete original.metrics.rawHeartRateSamples; delete original.metrics.cadenceSamples; }
     const ui = harness(manualPath, original); ui.render();
-    ui.field('Duration').props.onChangeText('5'); ui.render(); ui.save();
+    ui.field('Duration').props.onChangeText('5'); ui.render(); await ui.save();
     assert.equal(ui.record.metrics.durationSeconds, 300);
     assert.equal(ui.record.metrics.activeTimeSeconds, 300);
     assert.equal(ui.record.metrics.elapsedTimeSeconds, 100);
@@ -336,26 +342,26 @@ test('real normal and recorded edits preserve elapsed seconds even when active d
   }
 });
 
-test('real recorded edit leaves measured power and raw samples intact and accepts a manual power correction without a model overwrite', () => {
+test('real recorded edit leaves measured power and raw samples intact and accepts a manual power correction without a model overwrite', async () => {
   const original = activity();
   original.metrics.cyclingPowerWatts = 180; original.metrics.metricSources!.power = 'cycling_power_meter';
   original.metrics.powerSamples = [{ timestamp: startTime, watts: 180, kind: 'measured', sport: 'cycling', source: 'cycling_power_meter' }];
-  const ui = harness(manualPath, original); ui.render(); ui.save();
+  const ui = harness(manualPath, original); ui.render(); await ui.save();
   assert.equal(ui.record.metrics.cyclingPowerWatts, 180);
   assert.deepEqual(ui.record.metrics.powerSamples, original.metrics.powerSamples);
-  ui.field('Average power').props.onChangeText('210'); ui.render(); ui.save();
+  ui.field('Average power').props.onChangeText('210'); ui.render(); await ui.save();
   assert.equal(ui.record.metrics.cyclingPowerWatts, 210);
   assert.equal(ui.record.metrics.metricSources?.power, 'manual_entry');
   assert.equal(ui.record.metrics.powerEstimate, undefined);
-  ui.field('Average power').props.onChangeText('0'); ui.render(); ui.save();
+  ui.field('Average power').props.onChangeText('0'); ui.render(); await ui.save();
   assert.equal(ui.record.metrics.cyclingPowerWatts, 0);
 });
 
-test('touring choices are available through the real form without receiving cycling/running estimates', () => {
+test('touring choices are available through the real form without receiving cycling/running estimates', async () => {
   for (const [label, type] of [['Ski Touring', 'ski_touring'], ['Snowboard Touring', 'snowboard_touring']]) {
     const ui = harness(manualPath); ui.render();
     const button = ui.nodes().find(node => node.type === 'TouchableOpacity' && node.children.some(child => child?.children?.includes(label)))!;
-    button.props.onPress(); ui.render(); ui.field('Elevation gain').props.onChangeText('100'); ui.render(); ui.save();
+    button.props.onPress(); ui.render(); ui.field('Elevation gain').props.onChangeText('100'); ui.render(); await ui.save();
     assert.equal(ui.record.activityType, type); assert.equal(ui.record.metrics.elevationGainMeters, 100);
     assert.equal(ui.record.metrics.powerEstimate, undefined);
   }
@@ -452,7 +458,7 @@ test('failed source links show a retryable error without changing saved activity
   assert.equal(ui.writes.length, before);
 });
 
-test('settings units control new, prefilled and delayed-hydration distance and the saved meters', () => {
+test('settings units control new, prefilled and delayed-hydration distance and the saved meters', async () => {
   for (const units of ['metric', 'imperial'] as const) {
     const expected = units === 'metric' ? '1.61' : '1.00';
     const original = activity('running'); original.metrics.distanceMeters = 1609.344;
@@ -460,34 +466,34 @@ test('settings units control new, prefilled and delayed-hydration distance and t
       const ui = harness(manualPath, delayed ? undefined : original, { units, activityId: true }); ui.render();
       if (delayed) ui.changeRecord(original);
       assert.equal(ui.field('Distance').props.value, expected);
-      ui.save(); assert.equal(ui.record.metrics.distanceMeters, 1609.344);
+      await ui.save(); assert.equal(ui.record.metrics.distanceMeters, 1609.344);
     }
     const ui = harness(manualPath, undefined, { units }); ui.render();
-    ui.field('Distance').props.onChangeText('2'); ui.render(); ui.save();
+    ui.field('Distance').props.onChangeText('2'); ui.render(); await ui.save();
     assert.equal(ui.record.metrics.distanceMeters, units === 'metric' ? 2000 : 3218.688);
   }
 });
 
-test('every manual activity choice retains optional elevation through the actual save handler and store filter', () => {
+test('every manual activity choice retains optional elevation through the actual save handler and store filter', async () => {
   const choices = ['Running', 'Treadmill', 'Run/Walk', 'Walking', 'Strength Training', 'Outdoor Cycling', 'Indoor Cycling', 'Swimming', 'Hiking',
     'Downhill Skiing', 'Cross-Country Skiing', 'Snowboarding', 'Ski Touring', 'Snowboard Touring', 'Mobility', 'Elliptical', 'Rowing', 'Stair Climbing', 'HIIT', 'HIIT / Mixed Conditioning', 'Active Recovery', 'Other'];
   for (const label of choices) {
     const ui = harness(manualPath); ui.render();
     ui.nodes().find(node => node.type === 'TouchableOpacity' && node.children.some(child => child?.children?.includes(label)))!.props.onPress();
-    ui.render(); ui.field('Elevation gain').props.onChangeText('125.5'); ui.render(); ui.save();
+    ui.render(); ui.field('Elevation gain').props.onChangeText('125.5'); ui.render(); await ui.save();
     assert.equal(ui.record.metrics.elevationGainMeters, 125.5, label);
     assert.equal(ui.record.metrics.metricSources?.elevation, 'manual_entry', label);
-    ui.field('Elevation gain').props.onChangeText('0'); ui.render(); ui.save();
+    ui.field('Elevation gain').props.onChangeText('0'); ui.render(); await ui.save();
     assert.equal(ui.record.metrics.elevationGainMeters, 0, label);
-    ui.field('Elevation gain').props.onChangeText(''); ui.render(); ui.save();
+    ui.field('Elevation gain').props.onChangeText(''); ui.render(); await ui.save();
     assert.equal(ui.record.metrics.elevationGainMeters, undefined, label);
   }
 });
 
-test('manual hike save persists mgh/time with active seconds and no fabricated GPS or total-power model', () => {
+test('manual hike save persists mgh/time with active seconds and no fabricated GPS or total-power model', async () => {
   const ui = harness(manualPath); ui.render();
   ui.nodes().find(node => node.type === 'TouchableOpacity' && node.children.some(child => child?.children?.includes('Hiking')))!.props.onPress(); ui.render();
-  ui.field('Elevation gain').props.onChangeText('100'); ui.field('Duration').props.onChangeText('10'); ui.render(); ui.save();
+  ui.field('Elevation gain').props.onChangeText('100'); ui.field('Duration').props.onChangeText('10'); ui.render(); await ui.save();
   const saved = climbing.storedClimbingWork(ui.record)!;
   assert.ok(Math.abs(saved.kilojoules - 82 * 9.80665 * 100 / 1000) < 1e-9);
   assert.ok(Math.abs(saved.averageClimbingWatts! - 82 * 9.80665 * 100 / 600) < 1e-9);

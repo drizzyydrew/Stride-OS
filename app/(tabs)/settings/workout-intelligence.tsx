@@ -48,6 +48,8 @@ export default function WorkoutIntelligenceSettingsScreen() {
   }
   const {
     liveActivitiesEnabled,
+    strengthRestTimerEnabled, setStrengthRestTimerEnabled,
+    workoutHapticsEnabled, setWorkoutHapticsEnabled,
     setLiveActivitiesEnabled,
     autoPauseMode,
     announceAutoPause,
@@ -90,6 +92,18 @@ export default function WorkoutIntelligenceSettingsScreen() {
             thumbColor={C.card}
           />
         </View>
+      </View>
+
+      <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
+        <Text style={[styles.sectionLabel, { color: C.textDim }]}>WORKOUT FEEDBACK</Text>
+        <Host matchContents={{ vertical: true }} colorScheme={theme} seedColor={C.primary} ignoreSafeArea="all" style={{ width: '100%' }}>
+          <NativeSwitch label="Strength rest timer" value={strengthRestTimerEnabled}
+            onValueChange={setStrengthRestTimerEnabled} />
+        </Host>
+        <Text style={[styles.caption, { color: C.textMuted }]}>Starts after logging a set with prescribed rest.</Text>
+        <Host matchContents={{ vertical: true }} colorScheme={theme} seedColor={C.primary} ignoreSafeArea="all" style={{ width: '100%', marginTop: 12 }}>
+          <NativeSwitch label="Workout haptics" value={workoutHapticsEnabled} onValueChange={setWorkoutHapticsEnabled} />
+        </Host>
       </View>
 
       <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>

@@ -70,6 +70,7 @@ export function mergeRecording(existing: ActivityLineage, incoming: ActivityLine
   return {
     ...secondary, ...primary,
     id: existing.id, createdAt: existing.createdAt,
+    trainingReward: existing.trainingReward ?? incoming.trainingReward,
     workoutInstanceId: primary.workoutInstanceId ?? secondary.workoutInstanceId,
     watchRecording: matchingWatchRecording(primary.watchRecording, primary.workoutInstanceId ?? secondary.workoutInstanceId, primary.startTime)
       ?? matchingWatchRecording(secondary.watchRecording, primary.workoutInstanceId ?? secondary.workoutInstanceId, primary.startTime),

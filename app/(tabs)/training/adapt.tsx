@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
+import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import SafeAreaView from '../../../src/components/layout/PageSafeAreaView';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -22,6 +23,8 @@ import {
   missedWorkoutActions,
   type AdaptationAction,
   type AdaptationReason,
+  type AdaptationPreview,
+  type ConfirmedAdaptation,
 } from '../../../src/utils/adaptationWorkflow';
 import { useProAccess } from '../../../src/hooks/useProAccess';
 import ProAccessNotice from '../../../src/components/subscription/ProAccessNotice';
@@ -31,6 +34,8 @@ import { captureOwnerLease, ownerLeaseIsCurrent } from '../../../src/lib/localDa
 import { useProfileStore } from '../../../src/store/profileStore';
 import { useTrainingPlanStore } from '../../../src/store/trainingPlanStore';
 import { useActivityStore } from '../../../src/store/activityStore';
+import { buildSkippedActivityDraft } from '../../../src/utils/activityCompletion';
+import { useScheduledSessionSelectionStore } from '../../../src/store/scheduledSessionSelectionStore';
 
 const WEEK_REASONS: { id: AdaptationReason; label: string }[] = [
   { id: 'illness_symptoms', label: 'Illness' },
@@ -79,6 +84,10 @@ const HEALTH_REASONS: { id: AdaptationReason; label: string }[] = [
   { id: 'returning_after_time_off', label: 'Returning after time off' },
 ];
 
+function moveDateLabel(date: string): string {
+  return new Date(date + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
 const ACTION_LABEL: Record<AdaptationAction, string> = {
   unchanged: 'Keep as planned',
   reduced: 'Reduce volume',
@@ -109,6 +118,7 @@ export default function AdaptMyWeekScreen() {
     scheduledSessionId?: string;
     preferredAction?: string;
   }>();
+  const workoutMode = mode === 'workout';
   const weekPlan = useWeekPlan();
   const scheduled = useScheduledSessions(weekPlan);
   const availableDays = useOnboardingStore(state => state.data.availableDays);
@@ -117,30 +127,112 @@ export default function AdaptMyWeekScreen() {
   const weekKey = adaptationWeekKey(toYMD(weekPlan.weekStartDate));
   const setPreview = useAdaptationStore(state => state.setPreview);
   const confirmPreview = useAdaptationStore(state => state.confirmPreview);
-  const storedPreview = useAdaptationStore(state => state.previews[weekKey]);
+  const savedPreview = useAdaptationStore(state => state.previews[weekKey]);
+  const undoConfirmed = useAdaptationStore(state => state.undoConfirmed);
   const [reason, setReason] = useState<AdaptationReason>(
     isHealthMode(mode) ? 'low_energy' : 'schedule_conflict',
   );
   const initial = scheduled.getSessionById(scheduledSessionId ?? '');
   const [selectedId, setSelectedId] = useState(initial?.scheduledSessionId ?? scheduled.weekSessions.find(item => item.status === 'missed')?.scheduledSessionId ?? scheduled.weekSessions[0]?.scheduledSessionId ?? '');
-  const session = scheduled.getSessionById(selectedId) ?? null;
+  const session = scheduled.getSessionById(workoutMode ? scheduledSessionId ?? '' : selectedId) ?? null;
+  const latestSession = useRef(session);
+  latestSession.current = session;
+  useEffect(() => () => { latestSession.current = null; }, []);
   const [action, setAction] = useState<AdaptationAction>(
-    preferredAction === 'moved' ? 'moved' : 'reduced',
+    workoutMode || preferredAction === 'moved' ? 'moved' : 'reduced',
   );
   const [selectedMoveDate, setSelectedMoveDate] = useState<string | null>(null);
-  const reasonChoices = isMissedMode(mode) ? MISSED_REASONS : isHealthMode(mode) ? HEALTH_REASONS : WEEK_REASONS;
+  const [review, setReview] = useState<{ preview: AdaptationPreview; context: string }>();
+  const [applied, setApplied] = useState<{
+    change: ConfirmedAdaptation;
+    previous: ConfirmedAdaptation | undefined;
+    moveDate?: string;
+    canUndo: () => boolean;
+  }>();
+  const scroll = useRef<ScrollView>(null);
+  const datePickerTop = useRef(0);
+  const skipping = useRef(false);
+  const [skipBusy, setSkipBusy] = useState(false);
+  const [skipFailed, setSkipFailed] = useState(false);
+  const [filteredFromToday, setFilteredFromToday] = useState(false);
+  const reasonChoices = workoutMode ? HEALTH_REASONS.filter(item => item.id !== 'feeling_good')
+    : isMissedMode(mode) ? MISSED_REASONS : isHealthMode(mode) ? HEALTH_REASONS : WEEK_REASONS;
 
   const choices = useMemo(() => {
     if (!session) return [];
     const requests = isMissedMode(mode) ? missedWorkoutActions(session, reason) : alternativesForSession(session, reason);
-    return requests.map(request => request.action);
-  }, [mode, reason, session]);
+    return requests.map(request => request.action).filter(item => !workoutMode || item !== 'unchanged' && item !== 'removed');
+  }, [mode, reason, session, workoutMode]);
   const previewContext = useRef('');
   previewContext.current = JSON.stringify({ weekKey, selectedId, action, reason, selectedMoveDate, availableDays,
-    sessions: scheduled.canonicalWeekSessions });
+    sessions: scheduled.weekSessions });
+  const storedPreview = review?.preview === savedPreview && review?.context === previewContext.current
+    ? savedPreview
+    : undefined;
+  const previewedMove = storedPreview?.overlays.find(overlay => overlay.action === 'moved' && overlay.adapted);
+  const moveDate = previewedMove?.adapted?.date;
+  const sameDaySessions = moveDate
+    ? scheduled.weekSessions.filter(item => item.date === moveDate && item.scheduledSessionId !== previewedMove?.scheduledSessionId)
+    : [];
+  const appliedDate = applied?.moveDate;
+  const workoutResolved = !!(session?.completedActivityId || session?.completionState);
+
+  function skipWorkout() {
+    const lease = captureOwnerLease();
+    if (!lease || !session || (workoutResolved && !skipFailed) || skipping.current) return;
+    const skipOwner = lease;
+    const id = session.scheduledSessionId;
+    const activityId = 'skipped_' + id;
+    const athlete = useProfileStore.getState().activeAthleteId;
+    const revision = useTrainingPlanStore.getState().revision;
+    const isCurrent = () => ownerLeaseIsCurrent(lease) && useProfileStore.getState().activeAthleteId === athlete
+      && useTrainingPlanStore.getState().revision === revision && latestSession.current?.scheduledSessionId === id
+      && !useActivityStore.getState().activities.some(item => item.scheduledSessionId === id && item.id !== activityId);
+    async function saveSkip() {
+      const current = latestSession.current;
+      if (!current || !isCurrent() || skipping.current) return;
+      skipping.current = true;
+      setSkipBusy(true);
+      try {
+        await useActivityStore.getState().addActivityAndPersist({ ...buildSkippedActivityDraft(current), id: activityId }, skipOwner,
+          { isCurrent, onlyIfMissing: true });
+        if (isCurrent()) { setSkipFailed(false); router.back(); }
+      } catch (error) {
+        if (isCurrent()) {
+          setSkipFailed(true);
+          Alert.alert('Workout skip could not be saved', error instanceof Error ? error.message : 'Try again.');
+        }
+      } finally {
+        skipping.current = false;
+        setSkipBusy(false);
+      }
+    }
+    if (skipFailed) { void saveSkip(); return; }
+    Alert.alert('Skip workout?', 'This records the workout as skipped in Training History.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Skip workout', style: 'destructive', onPress: () => { void saveSkip(); } },
+    ]);
+  }
+
+  async function hideFromToday() {
+    if (!session) return;
+    const lease = captureOwnerLease();
+    try {
+      await requireProAccess('schedule-changes');
+      if (!ownerLeaseIsCurrent(lease) || latestSession.current?.scheduledSessionId !== session.scheduledSessionId) return;
+      useScheduledSessionSelectionStore.getState().removeFromToday(scheduled.todayYMD, session.scheduledSessionId);
+      setFilteredFromToday(true);
+    } catch (error) {
+      if (ownerLeaseIsCurrent(lease)) Alert.alert('Plan adjustments', error instanceof Error ? error.message : 'Membership could not be verified.');
+    }
+  }
 
   async function preview() {
     if (!session) return;
+    if (action === 'moved' && session.completedActivityId) {
+      Alert.alert('Workout already logged', 'Open the saved workout in History to review it.');
+      return;
+    }
     {
       const lease = captureOwnerLease();
       const athlete = useProfileStore.getState().activeAthleteId;
@@ -189,7 +281,7 @@ export default function AdaptMyWeekScreen() {
       : [{ scheduledSessionId: session.scheduledSessionId, action, reason, moveToDate }];
     const next = createAdaptationPreview(
       weekKey,
-      scheduled.canonicalWeekSessions,
+      scheduled.weekSessions,
       requests,
       Date.now(),
       {
@@ -198,11 +290,25 @@ export default function AdaptMyWeekScreen() {
         lockedDates,
       },
     );
-    try { setPreview(action === 'rebuild_week' ? { ...next, requiresPro: 'week-rebuild' } : next); }
+    try {
+      const draft = action === 'rebuild_week' ? { ...next, requiresPro: 'week-rebuild' as const } : next;
+      setPreview(draft);
+      setReview({ preview: draft, context: previewContext.current });
+    }
     catch (error) { Alert.alert('Preview not saved', error instanceof Error ? error.message : 'Membership could not be verified.'); }
   }
 
   function confirm() {
+    if (!storedPreview || useAdaptationStore.getState().previews[weekKey] !== storedPreview) return;
+    const previous = useAdaptationStore.getState().confirmed[weekKey];
+    const lease = captureOwnerLease();
+    const athlete = useProfileStore.getState().activeAthleteId;
+    const revision = useTrainingPlanStore.getState().revision;
+    const activities = useActivityStore.getState().activities;
+    const canUndo = () => ownerLeaseIsCurrent(lease)
+      && useProfileStore.getState().activeAthleteId === athlete
+      && useTrainingPlanStore.getState().revision === revision
+      && useActivityStore.getState().activities === activities;
     let confirmed;
     try { confirmed = confirmPreview(weekKey); }
     catch (error) { Alert.alert('Change not applied', error instanceof Error ? error.message : 'Membership could not be verified.'); return; }
@@ -210,37 +316,64 @@ export default function AdaptMyWeekScreen() {
       Alert.alert('Review needed', 'Resolve the schedule conflicts before applying this change.');
       return;
     }
-    Alert.alert('Week updated', 'Your confirmed adaptation now appears everywhere your scheduled sessions are shown.', [
-      { text: 'Done', onPress: () => router.back() },
-    ]);
+    setApplied({ change: confirmed, previous, moveDate, canUndo });
+  }
+
+  function undo() {
+    if (applied?.canUndo() && undoConfirmed(applied.change, applied.previous)) {
+      setApplied(undefined);
+      setReview(undefined);
+      return;
+    }
+    Alert.alert('Schedule changed', 'Open Calendar to review the latest schedule before making another change.');
   }
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <LegacyBackControl onBack={() => router.back()} />
-        <Text style={styles.headerTitle}>{isMissedMode(mode) ? 'Missed Workout' : isHealthMode(mode) ? 'Not Feeling 100%' : 'Adapt My Week'}</Text>
+        <Text style={styles.headerTitle}>{workoutMode ? 'Adjust workout' : isMissedMode(mode) ? 'Missed Workout' : isHealthMode(mode) ? 'Not Feeling 100%' : 'Adapt My Week'}</Text>
         <View style={{ width: 48 }} />
       </View>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Card>
-          <Text style={styles.title}>{isMissedMode(mode) ? 'What happened?' : 'Choose a session to adapt'}</Text>
+      <ScrollView ref={scroll} contentContainerStyle={styles.content}>
+        {workoutMode && <Card>
+          <Text style={styles.title}>{session?.title ?? 'Workout unavailable'}</Text>
+          {!session ? <Text style={styles.copy}>Reopen the workout from Calendar to see its current options.</Text>
+            : skipFailed ? <Button label="Retry saving skip" onPress={skipWorkout} busyLabel={skipBusy ? 'Saving skip…' : undefined} />
+            : workoutResolved ? <Text style={styles.copy}>This workout already has an entry in Training History.</Text> : !applied ? (
+              <View style={{ gap: spacing.sm, marginTop: spacing.md }}>
+                <Button label="Move workout" variant={action === 'moved' ? 'primary' : 'secondary'} onPress={() => setAction('moved')} />
+                <Button label="Adjust effort" variant={action !== 'moved' ? 'primary' : 'secondary'} onPress={() => {
+                  if (action === 'moved') { setAction('reduced'); setReason('low_energy'); }
+                }} />
+                <Button label="Skip workout" variant="tertiary" busyLabel={skipBusy ? 'Saving skip…' : undefined} onPress={skipWorkout} />
+              </View>
+            ) : null}
+        </Card>}
+        {(!workoutMode || session && !workoutResolved && !applied && action !== 'moved') && <Card>
+          <Text style={styles.title}>{workoutMode ? 'How are you feeling?' : isMissedMode(mode) ? 'What happened?' : 'Choose a session to adapt'}</Text>
           <Text style={styles.copy}>{isMissedMode(mode) ? 'We will not stack a missed hard workout onto the rest of your week.' : 'Review a conservative alternative before making any change.'}</Text>
           <View style={styles.chips}>
             {reasonChoices.map(item => <Pressable key={item.id} onPress={() => { setReason(item.id); if (item.id === 'feeling_good') setAction('unchanged'); }} style={[styles.chip, reason === item.id && styles.chipActive]}><Text style={[styles.chipText, reason === item.id && styles.chipTextActive]}>{item.label}</Text></Pressable>)}
           </View>
-        </Card>
+        </Card>}
 
-        {isHealthMode(mode) && <Card style={styles.notice}><Text style={styles.noticeTitle}>Before changing your workout</Text><Text style={styles.noticeText}>{MEDICAL_ADAPTATION_DISCLAIMER}</Text></Card>}
+        {(isHealthMode(mode) || workoutMode && session && !workoutResolved && !applied && action !== 'moved') && <Card style={styles.notice}><Text style={styles.noticeTitle}>Before changing your workout</Text><Text style={styles.noticeText}>{MEDICAL_ADAPTATION_DISCLAIMER}</Text></Card>}
 
-        <Text style={styles.sectionTitle}>Scheduled session</Text>
-        {scheduled.weekSessions.map(item => <Pressable key={item.scheduledSessionId} onPress={() => setSelectedId(item.scheduledSessionId)} style={[styles.session, selectedId === item.scheduledSessionId && styles.sessionActive]}><Text style={styles.sessionTitle}>{item.title}</Text><Text style={styles.sessionMeta}>{item.date} · {item.target}</Text></Pressable>)}
+        {!workoutMode && <><Text style={styles.sectionTitle}>Scheduled session</Text>
+        {scheduled.weekSessions.map(item => <Pressable key={item.scheduledSessionId} onPress={() => {
+          if (applied) return;
+          setSelectedId(item.scheduledSessionId);
+          setSelectedMoveDate(null);
+        }} style={[styles.session, selectedId === item.scheduledSessionId && styles.sessionActive]}><Text style={styles.sessionTitle}>{item.title}</Text><Text style={styles.sessionMeta}>{item.date} · {item.target}</Text></Pressable>)}</>}
 
-        {session && <>
-          <Text style={styles.sectionTitle}>Conservative option</Text>
-          <View style={styles.chips}>{choices.map(item => <Pressable key={item} onPress={() => setAction(item)} style={[styles.chip, action === item && styles.chipActive]}><Text style={[styles.chipText, action === item && styles.chipTextActive]}>{ACTION_LABEL[item]}</Text></Pressable>)}</View>
+        {session && (!workoutMode || !workoutResolved && !applied) && <>
+          {(!workoutMode || action !== 'moved') && <>
+            <Text style={styles.sectionTitle}>Conservative option</Text>
+            <View style={styles.chips}>{choices.map(item => <Pressable key={item} onPress={() => setAction(item)} style={[styles.chip, action === item && styles.chipActive]}><Text style={[styles.chipText, action === item && styles.chipTextActive]}>{ACTION_LABEL[item]}</Text></Pressable>)}</View>
+          </>}
           {action === 'moved' ? (
-            <>
+            <View onLayout={event => { datePickerTop.current = event.nativeEvent.layout.y; }}>
               <Text style={styles.sectionTitle}>New date</Text>
               <View style={styles.chips}>
                 {Array.from({ length: 7 }, (_, index) => toYMD(addCalendarDays(weekPlan.weekStartDate, index)))
@@ -252,25 +385,59 @@ export default function AdaptMyWeekScreen() {
                       onPress={() => setSelectedMoveDate(date)}
                       style={[styles.chip, selectedMoveDate === date && styles.chipActive]}
                     >
-                      <Text style={[styles.chipText, selectedMoveDate === date && styles.chipTextActive]}>{date}</Text>
+                      <Text style={[styles.chipText, selectedMoveDate === date && styles.chipTextActive]}>{moveDateLabel(date)}</Text>
                     </Pressable>
                   ))}
               </View>
-            </>
+            </View>
           ) : null}
-          {!isHealthMode(mode) ? <Pressable onPress={() => setAction('rebuild_week')} style={[styles.chip, action === 'rebuild_week' && styles.chipActive, { marginTop: spacing.sm }]}><Text style={[styles.chipText, action === 'rebuild_week' && styles.chipTextActive]}>Rebuild the remainder of the week</Text></Pressable> : null}
-          <Text style={styles.limitation}>Moves are safe only within this displayed week. Cross-week rescheduling is intentionally not automated.</Text>
+          {!workoutMode && !isHealthMode(mode) ? <Pressable onPress={() => setAction('rebuild_week')} style={[styles.chip, action === 'rebuild_week' && styles.chipActive, { marginTop: spacing.sm }]}><Text style={[styles.chipText, action === 'rebuild_week' && styles.chipTextActive]}>Rebuild the remainder of the week</Text></Pressable> : null}
+          {(!workoutMode || action === 'moved') && <Text style={styles.limitation}>Choose a date within the displayed week.</Text>}
         </>}
 
-        {storedPreview && <Card style={styles.preview}>
+        {applied && <Animated.View entering={FadeInDown.duration(180).reduceMotion(ReduceMotion.System)}>
+          <Card style={styles.preview}>
+            <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={styles.title}>
+              {appliedDate ? 'Workout moved to ' + moveDateLabel(appliedDate) : 'Week updated'}
+            </Text>
+            <Text style={styles.copy}>You can see the updated workouts in Calendar.</Text>
+            <Button label="Done" onPress={() => router.back()} />
+            <Button label="Undo change" variant="tertiary" onPress={undo} />
+          </Card>
+        </Animated.View>}
+        {!applied && storedPreview && <Animated.View entering={FadeInDown.duration(180).reduceMotion(ReduceMotion.System)}><Card style={styles.preview}>
           <Text style={styles.title}>Preview — confirm before applying</Text>
-          {storedPreview.overlays.map(overlay => <View key={overlay.id} style={styles.previewRow}><Text style={styles.previewAction}>{overlay.action}</Text><Text style={styles.previewText}>{overlay.explanation}</Text><Text style={styles.previewText}>Training intent {overlay.intentPreserved ? 'preserved' : 'changed'}</Text></View>)}
+          {storedPreview.overlays.map(overlay => <View key={overlay.id} style={styles.previewRow}><Text style={styles.previewAction}>{overlay.action}</Text><Text style={styles.previewText}>{overlay.explanation}</Text>
+            {overlay.adapted && overlay.original.date !== overlay.adapted.date && (
+              <Text style={styles.previewText}>{overlay.original.title} · {moveDateLabel(overlay.original.date)} → {moveDateLabel(overlay.adapted.date)}</Text>
+            )}
+            <Text style={styles.previewText}>Training intent {overlay.intentPreserved ? 'preserved' : 'changed'}</Text></View>)}
+          {moveDate && sameDaySessions.length > 0 && (
+            <View style={styles.previewRow}>
+              <Text style={styles.previewAction}>Already on {moveDateLabel(moveDate)}</Text>
+              {sameDaySessions.map(item => <Text key={item.scheduledSessionId} style={styles.previewText}>{item.title}</Text>)}
+            </View>
+          )}
           <Text style={[styles.previewText, { marginTop: spacing.sm }]}>Unchanged: {(storedPreview.unchangedSessionIds ?? []).length} session{(storedPreview.unchangedSessionIds ?? []).length === 1 ? '' : 's'}</Text>
           {storedPreview.conflicts.length > 0 ? storedPreview.conflicts.map(conflict => <Text key={`${conflict.code}:${conflict.sessionIds.join(':')}`} style={styles.conflict}>{conflict.message}</Text>) : <Text style={styles.ok}>No scheduling conflicts found.</Text>}
-          <Button label="Apply confirmed change" onPress={confirm} disabled={storedPreview.conflicts.length > 0} style={{ marginTop: spacing.md }} />
-        </Card>}
-        <ProAccessNotice access={pro} title="Plan adjustments" />
-        <Button label="Preview change" onPress={() => { void preview(); }} variant="secondary" />
+          {action === 'moved' && storedPreview.conflicts.length > 0 ? (
+            <Button label="Choose another date" variant="secondary"
+              onPress={() => scroll.current?.scrollTo({ y: Math.max(0, datePickerTop.current - spacing.lg), animated: false })}
+              style={{ marginTop: spacing.md }} />
+          ) : (
+            <Button label="Apply schedule change" onPress={confirm} disabled={storedPreview.conflicts.length > 0}
+              style={{ marginTop: spacing.md }} />
+          )}
+        </Card></Animated.View>}
+        {(!workoutMode || session && !workoutResolved && !applied) && <ProAccessNotice access={pro} title="Plan adjustments" />}
+        {!applied && (!workoutMode || session && !workoutResolved && !skipFailed) && (
+          <Button label="Preview change" onPress={() => { void preview(); }} variant="secondary"
+            disabled={workoutMode && action === 'moved' && !selectedMoveDate} />
+        )}
+        {workoutMode && !workoutResolved && !applied && session?.date === scheduled.todayYMD && (
+          <Button label={filteredFromToday ? 'Hidden from Today' : 'Hide from Today'} variant="tertiary"
+            disabled={filteredFromToday} onPress={() => { void hideFromToday(); }} />
+        )}
       </ScrollView>
     </SafeAreaView>
   );

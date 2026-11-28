@@ -1,3 +1,4 @@
+import DisclosureBody from '../../../src/components/ui/DisclosureBody';
 import MovementLabCreateGate from '../../../src/components/movement/MovementLabCreateGate';
 import FeatureTourScrollView from '../../../src/components/featureTour/FeatureTourScrollView';
 import Modal from '../../../src/components/ui/RecoverableModal';
@@ -612,7 +613,7 @@ function MovementIndexScreenContent() {
           <Text style={s.legacyDisclosure}>{legacyOpen ? '−' : '+'}</Text>
         </Pressable>
         {legacyOpen && (
-        <>
+        <DisclosureBody open><>
         <View style={s.legacyBanner}>
           <Text style={s.legacyBannerSub}>
             Record video in your camera app, upload it here, and keep gait, lift, and
@@ -637,7 +638,7 @@ function MovementIndexScreenContent() {
             {videos.map(v => <VideoCard key={v.id} video={v} />)}
           </View>
         )}
-        </>
+        </></DisclosureBody>
         )}
       </FeatureTourScrollView>
 

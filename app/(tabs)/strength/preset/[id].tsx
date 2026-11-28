@@ -15,6 +15,10 @@ import { endStrengthLiveActivity, startStrengthLiveActivity } from '../../../../
 import { useColors } from '../../../../src/theme/useColors';
 import { LAYOUT } from '../../../../src/constants/layout';
 import ScreenHeader from '../../../../src/components/layout/ScreenHeader';
+import {
+  StrengthExerciseDisclosure, StrengthExerciseTarget, StrengthWorkoutIntention, useStrengthExerciseDisclosure,
+} from '../../../../src/components/strength/StrengthWorkoutCards';
+import { mapEquipmentType } from '../../../../src/utils/strengthSession';
 import { displayLabels } from '../../../../src/utils/displayLabels';
 import { formatPrescriptionWithSets } from '../../../../src/utils/prescriptionFormat';
 import {
@@ -57,6 +61,7 @@ export default function PresetStrengthDetailScreen() {
   const C = useColors();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
+  const disclosure = useStrengthExerciseDisclosure(String(id));
   const [mainSets, setMainSets] = useState<3 | 4 | 5>(3);
   useEffect(() => setMainSets(3), [id]);
   const mainSetsRef = useRef(mainSets);
@@ -238,8 +243,6 @@ export default function PresetStrengthDetailScreen() {
           <Text style={[styles.meta, { color: C.textMuted }]}> 
             {workout.durationMin} min · {workout.exercises.length} exercises · {displayLabels(workout.equipment)}
           </Text>
-          <Text style={[styles.detailLabel, { color: C.textDim }]}>INTENDED USE</Text>
-          <Text style={[styles.body, { color: C.textMuted }]}>{workout.description}</Text>
           {workout.planningNote ? <Text style={[styles.body, { color: C.textMuted }]}>{workout.planningNote}</Text> : null}
           {STRENGTH_PRESET_PRIORITY_MAINS[workout.id]?.length && resolved?.mode !== 'captured' ? <>
             <Text style={[styles.detailLabel, { color: C.textDim }]}>WORKING SETS PER MAIN LIFT</Text>
@@ -257,23 +260,21 @@ export default function PresetStrengthDetailScreen() {
             This preset provides a repeatable session for the stated purpose. Choose loads that preserve technique and adjust the session when symptoms, fatigue, or equipment change.
           </Text>
         </View>
+        <StrengthWorkoutIntention purpose={workout.trainingPurpose ?? 'strength'} exercises={workout.exercises.map(exercise => ({
+          plannedRpe: exercise.targetRpe, repScheme: exercise.repScheme, equipmentType: mapEquipmentType(exercise.equipment),
+        }))} />
         <StrengthCalculatorLink />
         <Text style={[styles.eyebrow, { color: C.textDim, marginBottom: 8 }]}>EXERCISES</Text>
-        {workout.exercises.map((exercise, index) => {
-          return (
-          <View key={exercise.name} style={[styles.exerciseCard, { backgroundColor: C.card, borderColor: C.border }]}> 
-            <Text style={[styles.exerciseNumber, { color: C.primary }]}>{index + 1}</Text>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={[styles.exerciseName, { color: C.text }]}>{exercise.name}</Text>
-              <Text style={[styles.meta, { color: C.textMuted }]}>{formatPrescriptionWithSets(exercise.sets, exercise.repScheme, exercise.reps)} · {displayLabels(exercise.equipment)}</Text>
-              <Text style={[styles.meta, { color: C.textMuted }]}>Target RPE {exercise.targetRpe ?? 'not set'} · rest {exercise.restSeconds ?? 90}s</Text>
-              <ExerciseGuidance key={exercise.name} content={strengthGuidance({ name: exercise.name, equipment: exercise.equipment }, exercise.notes)} />
-              <Text style={[styles.detailLabel, { color: C.textDim }]}>LOAD TYPE</Text>
-              <Text style={[styles.body, { color: C.textMuted }]}>{displayLabels(exercise.equipment)} · {formatPrescriptionWithSets(exercise.sets, exercise.repScheme, exercise.reps)}</Text>
-            </View>
-          </View>
-          );
-        })}
+        {workout.exercises.map(exercise => (
+          <StrengthExerciseDisclosure key={exercise.name} title={exercise.name}
+            summary={`${formatPrescriptionWithSets(exercise.sets, exercise.repScheme, exercise.reps)} · ${displayLabels(exercise.equipment)}`}
+            open={disclosure.isOpen(exercise.name, false)} onToggle={() => disclosure.toggle(exercise.name, false)}>
+            <Text style={[styles.meta, { color: C.textMuted }]}>Rest {exercise.restSeconds ?? 90}s</Text>
+            <StrengthExerciseTarget exercise={{ plannedRpe: exercise.targetRpe, repScheme: exercise.repScheme,
+              equipmentType: mapEquipmentType(exercise.equipment) }} purpose={workout.trainingPurpose ?? 'strength'} />
+            <ExerciseGuidance content={strengthGuidance({ name: exercise.name, equipment: exercise.equipment }, exercise.notes)} />
+          </StrengthExerciseDisclosure>
+        ))}
         <TouchableOpacity accessibilityRole="button" style={[styles.startButton, { backgroundColor: C.primary }]} onPress={() => begin()}>
           <Text style={[styles.startText, { color: C.onPrimary }]}>
             {active?.source === 'preset' && active.workoutId === workout.id ? `Continue ${workout.title}`
@@ -295,9 +296,6 @@ const styles = StyleSheet.create({
   meta: { fontSize: 12, lineHeight: 18, marginTop: 5 },
   sectionTitle: { fontSize: 10, fontWeight: '900', letterSpacing: 1.3, marginTop: 16, marginBottom: 5 },
   body: { fontSize: 12, lineHeight: 18 },
-  exerciseCard: { borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 10, flexDirection: 'row', gap: 12 },
-  exerciseNumber: { fontSize: 14, fontWeight: '900', width: 20 },
-  exerciseName: { fontSize: 16, fontWeight: '900' },
   detailLabel: { fontSize: 9, fontWeight: '900', letterSpacing: 1, marginTop: 10, marginBottom: 2 },
   startButton: { minHeight: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, marginTop: 10 },
   startText: { fontSize: 14, fontWeight: '900', textAlign: 'center' },

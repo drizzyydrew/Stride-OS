@@ -358,7 +358,7 @@ test('a stale pending initial URL must not supersede a newer live reset attempt'
   completion.resolve(success()); await ui.settle(); assert.deepEqual(ui.navigation, ['/auth/new-password']);
 });
 
-function gate(initial: { access: boolean; loading: boolean; onboarding: boolean; segments: string[] }) {
+function gate(initial: { access: boolean; loading: boolean; onboarding: boolean; celebrating?: boolean; segments: string[] }) {
   const ui = runtime(), navigation: string[] = [];
   let state = initial;
   const mod = { exports: {} as any };
@@ -366,7 +366,7 @@ function gate(initial: { access: boolean; loading: boolean; onboarding: boolean;
   runInNewContext(transpile(`${declaration('app/_layout.tsx', 'NavigationGate')}\nmodule.exports = NavigationGate;`), {
     module: mod, exports: mod.exports, useEffect: ui.hooks.useEffect,
     useAuthStore: (selector: any) => selector({ canAccessLocalData: state.access, loading: state.loading }),
-    useOnboardingStore: (selector: any) => selector({ onboardingComplete: state.onboarding }),
+    useOnboardingStore: (selector: any) => selector({ onboardingComplete: state.onboarding, celebrating: state.celebrating }),
     useSegments: () => state.segments,
     router: { replace: (path: string) => navigation.push(path) },
   }, { filename: 'app/_layout.tsx:NavigationGate' });
@@ -380,6 +380,14 @@ test('real NavigationGate preserves callback and new-password across loading, ac
     ui.render(); ui.update({ loading: false }); ui.update({ access: true }); ui.update({ onboarding: true });
     assert.deepEqual(ui.navigation, [], `${route} must remain mounted throughout recovery acceptance`);
   }
+});
+
+test('completion keeps the native celebration mounted before entering tabs', () => {
+  const ui = gate({ access: true, loading: false, onboarding: true, celebrating: true, segments: ['onboarding', 'complete'] });
+  ui.render();
+  assert.deepEqual(ui.navigation, []);
+  ui.update({ segments: ['(tabs)', 'dashboard'], celebrating: false });
+  assert.deepEqual(ui.navigation, []);
 });
 
 test('real NavigationGate retains signed-out, onboarding, dashboard and loading behavior for ordinary routes', () => {

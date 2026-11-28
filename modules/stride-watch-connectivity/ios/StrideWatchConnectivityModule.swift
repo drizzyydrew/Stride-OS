@@ -3,6 +3,7 @@ import Foundation
 import CoreMotion
 import HealthKit
 import WatchConnectivity
+import StrideLiveActivityCore
 
 private enum StrideWatchMessageType {
   static let startWorkout = "startWorkout"
@@ -815,6 +816,39 @@ private final class StrideWatchConnectivityCoordinator: NSObject, WCSessionDeleg
 
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
     handleIncoming(message)
+  }
+
+  func session(_ session: WCSession, didReceiveMessage message: [String: Any],
+    replyHandler: @escaping ([String: Any]) -> Void
+  ) {
+    guard message["type"] as? String == "strengthStep",
+      let instance = message["workoutInstanceId"] as? String, !instance.isEmpty,
+      let action = message["action"] as? String, ["status", "next", "skip_rest"].contains(action)
+    else {
+      replyHandler(["accepted": false, "reason": "Workout control unavailable."])
+      return
+    }
+    // A reachable watch must prove it owns the exact recording; old queued
+    // messages and another owner's/watch's workouts cannot act on these sets.
+    let nonce = message["startNonce"] as? String
+    let epoch = message["ownerEpoch"] as? String
+    let exercise = message["exerciseId"] as? String ?? ""
+    let set = message["setId"] as? String ?? ""
+    Task { @MainActor in
+      let valid = self.locked {
+        guard let owned = self.confirmedStarts[instance], owned.peer == self.peerGeneration,
+          owned.acknowledged, !owned.terminal else { return false }
+        return owned.nonce == nonce && owned.epoch == epoch
+      }
+      guard valid else {
+        replyHandler(["accepted": false, "reason": "Reconnect to the active strength workout on iPhone."])
+        return
+      }
+      let result = await StrideStrengthControl.perform(
+        workoutInstanceId: instance, exerciseId: exercise, setId: set, action: action
+      )
+      replyHandler(result)
+    }
   }
 
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {

@@ -156,10 +156,10 @@ test('AQI ranges match official U.S. categories and expose non-color VoiceOver l
   assert.match(aqiVoiceOverLabel(175), /AQI 175, Unhealthy, range 151 to 200/);
 });
 
-test('Today plan renders one centered primary action and no redundant adjacent Strength button', () => {
+test('Today gives the next workout one primary action and lists other sessions separately', () => {
   const today = read('app/(tabs)/dashboard/index.tsx');
-  assert.match(today, /actionLabelForScheduledSession\(primarySession\)/);
-  assert.match(today, /styles\.startButton/);
+  assert.match(today, /<TrainingBriefAction label="Review workout" onPress=\{\(\) => openTrainingEntry\(primarySession\)\}/);
+  assert.match(today, /dayEntries\.map\(session => \(\s*<TodaySessionRow/);
   assert.doesNotMatch(today, /hasStrengthToday/);
   assert.doesNotMatch(today, />Strength<\/Text>/);
 });

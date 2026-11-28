@@ -1,10 +1,9 @@
 import { strengthGuidance } from '../../../src/utils/strengthGuidance';
 import StrengthCalculatorLink from '../../../src/components/strength/strength-calculator-link';
 import ExerciseGuidance from '../../../src/components/strength/exercise-guidance';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
 import SafeAreaView from '../../../src/components/layout/PageSafeAreaView';
 
@@ -12,7 +11,8 @@ import {
   activeStrengthElapsedSeconds,
   useActiveStrengthSessionStore,
 } from '../../../src/store/activeStrengthSessionStore';
-import { useStrengthStore } from '../../../src/store/strengthStore';
+import { confirmStrengthCompletionSaved, useStrengthStore } from '../../../src/store/strengthStore';
+import { captureOwnerLease, ownerLeaseIsCurrent } from '../../../src/lib/localDataOwner';
 import { useAthleteStore } from '../../../src/store/athleteStore';
 import {
   endStrengthLiveActivity,
@@ -26,32 +26,35 @@ import { LAYOUT } from '../../../src/constants/layout';
 import { displayLabels } from '../../../src/utils/displayLabels';
 import { getStrengthPresetWorkout } from '../../../src/constants/strengthBank';
 import { warmupForSession, warmupKindForCategory } from '../../../src/utils/warmupProtocols';
-import { summarizeStrengthSession } from '../../../src/utils/strengthSummary';
-import { completedExercisesFromActiveSession } from '../../../src/utils/strengthPersistence';
+import { completedExercisesFromActiveSession, strengthHeartRateRecording } from '../../../src/utils/strengthPersistence';
 import { useSettingsStore } from '../../../src/store/settingsStore';
 import StrengthSetEditor from '../../../src/components/strength/StrengthSetEditor';
 import ExerciseAdjustment from '../../../src/components/strength/ExerciseAdjustment';
 import { formatPrescriptionWithSets } from '../../../src/utils/prescriptionFormat';
+import { prepareStrengthFinish, releaseStrengthFinish } from '../../../src/lib/strengthStepBridge';
+import { exerciseEffortTarget } from '../../../src/utils/strengthWorkoutIntent';
+import { summarizeStrengthSession } from '../../../src/utils/strengthSummary';
+import {
+  StrengthActiveHeader, StrengthCarryForward, StrengthExerciseDisclosure, StrengthExerciseTarget,
+  StrengthWorkoutIntention, useStrengthExerciseDisclosure,
+} from '../../../src/components/strength/StrengthWorkoutCards';
 import {
   endStrideWatchWorkout,
   pauseStrideWatchWorkout,
   resumeStrideWatchWorkout,
 } from '../../../modules/stride-watch-connectivity/src';
 
-function formatElapsed(seconds: number): string {
-  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-}
-
 export default function PresetStrengthSessionScreen() {
   const C = useColors();
   const router = useRouter();
+  const finishing = useRef(false);
+  const [savingWorkout, setSavingWorkout] = useState(false);
   const insets = useSafeAreaInsets();
   const session = useActiveStrengthSessionStore(state => state.session);
   const { units } = useSettingsStore();
   const weightUnit: 'lb' | 'kg' = units === 'imperial' ? 'lb' : 'kg';
   const pause = useActiveStrengthSessionStore(state => state.pause);
   const resume = useActiveStrengthSessionStore(state => state.resume);
-  const completeExercise = useActiveStrengthSessionStore(state => state.completeExercise);
   const setExerciseRpe = useActiveStrengthSessionStore(state => state.setExerciseRpe);
   const setExerciseLoad = useActiveStrengthSessionStore(state => state.setExerciseLoad);
   const goToExercise = useActiveStrengthSessionStore(state => state.goToExercise);
@@ -73,6 +76,9 @@ export default function PresetStrengthSessionScreen() {
   const [elapsed, setElapsed] = useState(() => activeStrengthElapsedSeconds(session));
   const [rpePickerExerciseId, setRpePickerExerciseId] = useState<string | null>(null);
   const [exerciseChangeName, setExerciseChangeName] = useState('');
+  const [warmupOpen, setWarmupOpen] = useState(false);
+  const purpose = session?.source === 'preset' ? getStrengthPresetWorkout(session.workoutId)?.trainingPurpose ?? 'strength' : 'strength';
+  const disclosure = useStrengthExerciseDisclosure(session?.workoutInstanceId ?? '');
 
   useEffect(() => {
     const tick = () => setElapsed(activeStrengthElapsedSeconds(useActiveStrengthSessionStore.getState().session));
@@ -83,12 +89,11 @@ export default function PresetStrengthSessionScreen() {
 
   const current = session?.exercises[session.currentExerciseIndex] ?? null;
   const next = session?.exercises[session.currentExerciseIndex + 1] ?? null;
-  const allComplete = Boolean(session && session.completedExerciseIds.length >= session.exercises.length);
-  const overallRpe = useMemo(() => {
-    if (!session) return 7;
-    const values = Object.values(session.rpeByExercise);
-    return values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : 7;
-  }, [session]);
+  const overallRpe = useMemo(() => session ? summarizeStrengthSession({
+    exercises: session.exercises,
+    rpeByExercise: session.rpeByExercise,
+    durationSeconds: elapsed,
+  }).averageRpe ?? undefined : undefined, [elapsed, session]);
 
   // No per-preset warmupProtocol content exists in the static bank yet — this
   // is the "fill the gap" fallback the utility is designed for, keyed off the
@@ -117,6 +122,102 @@ export default function PresetStrengthSessionScreen() {
       progressLabel: `${session.completedExerciseIds.length}/${session.exercises.length} exercises`,
     }).catch(console.warn);
   }, [current, elapsed, next, session]);
+
+  const saveAndFinish = async () => {
+    if (finishing.current || session?.source !== 'preset') return;
+    const lease = captureOwnerLease();
+    if (!lease) {
+      Alert.alert('Workout kept', 'Unlock the original account and retry Finish.');
+      return;
+    }
+    finishing.current = true;
+    setSavingWorkout(true);
+    try {
+      await prepareStrengthFinish(session.workoutInstanceId);
+      const snapshot = useActiveStrengthSessionStore.getState().session;
+      if (!ownerLeaseIsCurrent(lease) || snapshot?.workoutInstanceId !== session.workoutInstanceId) return;
+      if (!snapshot.exercises.some(exercise => !exercise.skipped && exercise.setEntries.some(set => set.completed))) {
+        Alert.alert('Nothing logged yet', 'Complete at least one set before saving.');
+        return;
+      }
+      const endedAt = Date.now();
+      const durationSeconds = activeStrengthElapsedSeconds(snapshot, endedAt);
+      const exercises = completedExercisesFromActiveSession(
+        snapshot.exercises, 'preset', snapshot.completedExerciseIds, snapshot.rpeByExercise, snapshot.loadByExercise,
+      );
+      const summary = summarizeStrengthSession({
+        exercises: snapshot.exercises, rpeByExercise: snapshot.rpeByExercise, durationSeconds,
+      });
+      const completionKey = 'preset_' + snapshot.workoutId + '_' + snapshot.startedAt;
+      manualLog({
+        completionKey,
+        workoutInstanceId: snapshot.workoutInstanceId,
+        sessionType: 'full_body',
+        goal: 'maintenance',
+        week: Math.max(1, currentWeek),
+        plannedDuration: snapshot.plannedDurationMin,
+        actualDuration: Math.max(1, summary.durationMinutes),
+        ...strengthHeartRateRecording(snapshot, endedAt),
+        exercises,
+        overallRpe: summary.averageRpe ?? undefined,
+        notes: `Preset Workout · ${snapshot.workoutName}`,
+        source: 'preset',
+        completionClassification: exercises.some(exercise => exercise.skipped || exercise.sets.some(set => !set.completed && !set.isWarmup))
+          ? 'partial' : snapshot.exercises.some(exercise => exercise.substitutedFromId || exercise.modifiedTargets) ? 'modified' : undefined,
+        presetId: snapshot.workoutId,
+        workoutName: snapshot.workoutName,
+      }, fatigueScore);
+      const activityId = await confirmStrengthCompletionSaved(completionKey, lease);
+      if (!ownerLeaseIsCurrent(lease) || useActiveStrengthSessionStore.getState().session?.workoutInstanceId !== snapshot.workoutInstanceId) return;
+      endStrengthLiveActivity().catch(console.warn);
+      endStrideWatchWorkout().catch(() => undefined);
+      clearSession();
+      router.replace({ pathname: '/(tabs)/activity/[activityId]', params: { activityId, justSaved: 'new' } });
+    } catch (error) {
+      if (ownerLeaseIsCurrent(lease)) Alert.alert('Workout kept', error instanceof Error ? error.message : 'Retry Finish to confirm the save.');
+    } finally {
+      void releaseStrengthFinish(session.workoutInstanceId).catch(console.warn);
+      finishing.current = false;
+      setSavingWorkout(false);
+    }
+  };
+
+  const cancel = () => Alert.alert(
+    'End preset workout?',
+    'Ending now discards the active session. It does not modify the preset or any Training Block Workout.',
+    [
+      { text: 'Keep Workout', style: 'cancel' },
+      {
+        text: 'End Without Saving',
+        style: 'destructive',
+        onPress: () => {
+          endStrengthLiveActivity().catch(console.warn);
+          endStrideWatchWorkout().catch(() => undefined);
+          clearSession();
+          router.replace('/(tabs)/strength' as never);
+        },
+      },
+    ],
+  );
+
+  useEffect(() => {
+    if (!completionRequestedAt || !session || session.source !== 'preset') return;
+    clearCompletionRequest();
+    saveAndFinish();
+    // The native App Intent sets a one-shot store request. The save action uses
+    // the current hydrated session snapshot and then clears the active session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [completionRequestedAt, session?.source]);
+
+  const pauseSession = () => {
+    pause();
+    pauseStrideWatchWorkout().catch(() => undefined);
+  };
+
+  const resumeSession = () => {
+    resume();
+    resumeStrideWatchWorkout().catch(() => undefined);
+  };
 
   if (!session || session.source !== 'preset') {
     // A session exists, but it's a Training Block Workout, not a preset —
@@ -163,163 +264,51 @@ export default function PresetStrengthSessionScreen() {
     );
   }
 
-  const saveAndFinish = () => {
-    const exercises = completedExercisesFromActiveSession(
-      session.exercises,
-      'preset',
-      session.completedExerciseIds,
-      session.rpeByExercise,
-      session.loadByExercise,
-    );
-
-    // Honest split summary comes from the same per-set source persisted above.
-    const summary = summarizeStrengthSession({
-      exercises: session.exercises,
-      rpeByExercise: session.rpeByExercise,
-      durationSeconds: elapsed,
-    });
-
-    manualLog({
-      completionKey: `preset_${session.workoutId}_${session.startedAt}`,
-      workoutInstanceId: session.workoutInstanceId,
-      sessionType: 'full_body',
-      goal: 'maintenance',
-      week: Math.max(1, currentWeek),
-      plannedDuration: session.plannedDurationMin,
-      actualDuration: Math.max(1, Math.round(elapsed / 60)),
-      exercises,
-      overallRpe,
-      notes: `Preset Workout · ${session.workoutName}`,
-      source: 'preset',
-      completionClassification: session.exercises.some(exercise => exercise.substitutedFromId || exercise.modifiedTargets) ? 'modified' : undefined,
-      presetId: session.workoutId,
-      workoutName: session.workoutName,
-    }, fatigueScore);
-    endStrengthLiveActivity().catch(console.warn);
-    endStrideWatchWorkout().catch(() => undefined);
-    clearSession();
-    router.replace({
-      pathname: '/(tabs)/strength/preset-complete',
-      params: {
-        name: session.workoutName,
-        duration: Math.max(1, Math.round(elapsed / 60)),
-        rpe: overallRpe,
-        logId: `preset_${session.workoutId}_${session.startedAt}`,
-        completedSets: String(summary.completedSets),
-        totalReps: String(summary.totalReps),
-        externalLoadVolumeLb: summary.hasExternalLoadVolume ? String(summary.externalLoadVolumeLb) : '',
-        bandSetsCount: String(summary.bandSetsCount),
-        bodyweightSetsCount: String(summary.bodyweightSetsCount),
-        totalHoldSeconds: String(summary.totalHoldSeconds),
-        warmupSetsCount: String(summary.warmupSetsCount),
-      },
-    } as never);
-  };
-
-  const cancel = () => Alert.alert(
-    'End preset workout?',
-    'Ending now discards the active session. It does not modify the preset or any Training Block Workout.',
-    [
-      { text: 'Keep Workout', style: 'cancel' },
-      {
-        text: 'End Without Saving',
-        style: 'destructive',
-        onPress: () => {
-          endStrengthLiveActivity().catch(console.warn);
-          endStrideWatchWorkout().catch(() => undefined);
-          clearSession();
-          router.replace('/(tabs)/strength' as never);
-        },
-      },
-    ],
-  );
-
-  useEffect(() => {
-    if (!completionRequestedAt || !session || session.source !== 'preset') return;
-    clearCompletionRequest();
-    saveAndFinish();
-    // The native App Intent sets a one-shot store request. The save action uses
-    // the current hydrated session snapshot and then clears the active session.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [completionRequestedAt, session?.source]);
-
-  const pauseSession = () => {
-    pause();
-    pauseStrideWatchWorkout().catch(() => undefined);
-  };
-
-  const resumeSession = () => {
-    resume();
-    resumeStrideWatchWorkout().catch(() => undefined);
-  };
-
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: C.bg }]} edges={['top']}>
       <ScreenHeader
         eyebrow="ACTIVE PRESET WORKOUT"
         title={session.workoutName}
         onBack={() => router.back()}
-        titleNumberOfLines={1}
-        right={<Text style={[styles.timer, { color: C.primary }]}>{formatElapsed(elapsed)}</Text>}
+        titleNumberOfLines={2}
       />
       <ScrollView
         contentContainerStyle={[
           styles.content,
           { paddingBottom: LAYOUT.tabBarHeight + Math.max(insets.bottom, 16) + 28 },
         ]}
+        keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
       >
-        <View style={[styles.progressCard, { backgroundColor: C.primaryDim, borderColor: C.primary }]}>
-          <Text style={[styles.progress, { color: C.text }]}>{session.completedExerciseIds.length} of {session.exercises.length} exercises complete</Text>
-          <View style={[styles.progressTrack, { backgroundColor: C.cardAlt }]}>
-            <View style={[styles.progressFill, { backgroundColor: C.primary, width: `${session.exercises.length ? session.completedExerciseIds.length / session.exercises.length * 100 : 0}%` }]} />
-          </View>
-          <View style={styles.actions}>
-            <TouchableOpacity style={[styles.secondaryButton, { borderColor: C.border }]} onPress={session.status === 'active' ? pauseSession : resumeSession}>
-              <Ionicons name={session.status === 'active' ? 'pause' : 'play'} size={16} color={C.text} />
-              <Text style={[styles.secondaryText, { color: C.text }]}>{session.status === 'active' ? 'Pause' : 'Resume'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.secondaryButton, { borderColor: C.critical }]} onPress={cancel}>
-              <Text style={[styles.secondaryText, { color: C.critical }]}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        <StrengthActiveHeader session={session} elapsed={elapsed} busy={savingWorkout}
+          onPauseResume={session.status === 'active' ? pauseSession : resumeSession} onFinish={saveAndFinish} />
+        <StrengthWorkoutIntention purpose={purpose} exercises={session.exercises} />
         {warmup.items.length > 0 ? (
-          <View style={[styles.summaryCard, styles.warmupCard, { backgroundColor: C.card, borderColor: C.border }]}>
-            {/* Warm-Up — session-specific protocol from warmupForSession(), not a generic hardcoded card */}
-            <Text style={[styles.exerciseName, { color: C.text }]}>{warmup.title}</Text>
-            <Text style={[styles.meta, { color: C.textMuted }]}>{warmup.durationMinutes} min</Text>
-            {warmup.items.map(item => (
-              <Text key={item} style={[styles.instructions, { color: C.textMuted }]}>• {item}</Text>
-            ))}
-          </View>
+          <StrengthExerciseDisclosure title={warmup.title} summary={warmup.durationMinutes + ' min'}
+            open={warmupOpen} onToggle={() => setWarmupOpen(value => !value)}>
+            {warmup.items.map(item => <Text key={item} style={[styles.instructions, { color: C.textMuted }]}>• {item}</Text>)}
+          </StrengthExerciseDisclosure>
         ) : null}
         <Text style={[styles.eyebrow, styles.flowLabel, { color: C.textDim }]}>EXERCISE-BY-EXERCISE FLOW</Text>
         <StrengthCalculatorLink />
         {session.exercises.map((exercise, index) => {
-          const done = session.completedExerciseIds.includes(exercise.id);
-          const selected = index === session.currentExerciseIndex;
+          const done = session.completedExerciseIds.includes(exercise.id)
+            || (exercise.setEntries.length > 0 && exercise.setEntries.every(set => set.completed));
+          const selected = index === session.currentExerciseIndex && !done;
+          const isOpen = disclosure.isOpen(exercise.id, done || !!exercise.skipped);
+          const effort = exerciseEffortTarget(exercise, purpose);
           return (
-            <TouchableOpacity
-              key={exercise.id}
-              style={[styles.exerciseCard, {
-                backgroundColor: done ? C.primaryDim : C.card,
-                borderColor: selected ? C.primary : C.border,
-                borderWidth: selected ? 2 : 1,
-              }]}
-              onPress={() => goToExercise(index)}
-              activeOpacity={0.85}
-            >
-              <View style={styles.exerciseHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.exerciseName, { color: C.text }]}>{exercise.name}</Text>
-                  <Text style={[styles.meta, { color: C.textMuted }]}>{formatPrescriptionWithSets(exercise.sets, exercise.repScheme, exercise.reps)} · {displayLabels(exercise.equipment)}</Text>
-                  {exercise.plannedRpe !== undefined ? <Text style={[styles.meta, { color: C.textMuted }]}>Target RPE {exercise.plannedRpe} · rest {exercise.plannedRestSeconds ?? 90}s</Text> : null}
-                </View>
-                {done ? <Ionicons name="checkmark-circle" size={23} color={C.primary} /> : null}
-              </View>
-              {selected && !done ? (
-                <View style={{ marginTop: 12 }}>
+            <StrengthExerciseDisclosure key={exercise.id} title={exercise.name}
+              summary={formatPrescriptionWithSets(exercise.sets, exercise.repScheme, exercise.reps) + ' · ' + displayLabels(exercise.equipment)}
+              status={exercise.skipped ? 'Skipped' : done ? 'Completed' : selected ? 'Current' : undefined}
+              open={isOpen} onToggle={() => {
+                disclosure.toggle(exercise.id, done || !!exercise.skipped);
+                if (!isOpen && !done && !exercise.skipped) goToExercise(index);
+              }}>
+              {exercise.skipped ? <TouchableOpacity style={[styles.rpeButton, { backgroundColor: C.cardAlt }]}
+                onPress={() => skipExercise(exercise.id, false)}><Text style={[styles.secondaryText, { color: C.text }]}>Undo skip</Text></TouchableOpacity> : <>
+                  <StrengthExerciseTarget exercise={exercise} purpose={purpose} />
+                  <StrengthCarryForward exercise={exercise} workoutId={session.workoutInstanceId} weightUnit={weightUnit} />
                   <ExerciseGuidance key={`${exercise.id}:${exercise.name}`} content={strengthGuidance({ name: exercise.name, equipment: exercise.equipment }, exercise.notes)} />
                   <TextInput
                     value={session.loadByExercise[exercise.id] ?? ''}
@@ -335,6 +324,7 @@ export default function PresetStrengthSessionScreen() {
                   <ExerciseAdjustment exercise={exercise} workoutInstanceId={session.workoutInstanceId} />
                   <StrengthSetEditor
                     sets={exercise.setEntries}
+                    workoutId={session.workoutInstanceId} exerciseId={exercise.id} targetRpe={effort?.rpe}
                     equipmentType={exercise.equipmentType}
                     weightUnit={weightUnit}
                     onAdd={() => addSet(exercise.id)}
@@ -381,34 +371,21 @@ export default function PresetStrengthSessionScreen() {
                       <Text style={[styles.secondaryText, { color: C.text }]}>Substitute This</Text>
                     </TouchableOpacity>
                   </View>
-                  <TouchableOpacity
-                    style={[styles.completeButton, { backgroundColor: C.primary }]}
-                    onPress={() => {
-                      exercise.setEntries.forEach(entry => toggleSetCompleted(exercise.id, entry.id, true));
-                      completeExercise(exercise.id);
-                    }}
-                  >
-                    <Text style={[styles.completeText, { color: C.onPrimary }]}>Complete Exercise</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
-            </TouchableOpacity>
+              </>}
+            </StrengthExerciseDisclosure>
           );
         })}
         <View style={[styles.summaryCard, { backgroundColor: C.card, borderColor: C.border }]}>
           <Text style={[styles.exerciseName, { color: C.text }]}>Volume Summary</Text>
           <Text style={[styles.meta, { color: C.textMuted }]}>
-            {session.exercises.reduce((total, exercise) => total + exercise.sets, 0)} prescribed sets · Overall RPE {overallRpe}
+            {session.exercises.reduce((total, exercise) => total + exercise.sets, 0)} prescribed sets · Overall RPE {overallRpe ?? 'not recorded'}
           </Text>
           <Text style={[styles.instructions, { color: C.textMuted }]}>
             Cool down with easy movement and save when the session reflects what you completed.
           </Text>
         </View>
-        <TouchableOpacity
-          style={[styles.finishButton, { backgroundColor: allComplete ? C.primary : C.cardAlt }]}
-          onPress={saveAndFinish}
-        >
-          <Text style={[styles.completeText, { color: allComplete ? C.onPrimary : C.text }]}>Save and Finish</Text>
+        <TouchableOpacity style={[styles.secondaryButton, { borderColor: C.critical, marginTop: 12 }]} onPress={cancel}>
+          <Text style={[styles.secondaryText, { color: C.critical }]}>Discard workout</Text>
         </TouchableOpacity>
       </ScrollView>
       <PickerWheel
