@@ -218,9 +218,12 @@ test('actual measurement Save preserves untouched defaults and stores precise ac
     await profiles.persist.rehydrate();
     assert.equal(weights.profilePowerMass(profiles.getState().getActiveProfile())?.bodyMassKg, kg);
   }
-  const settings = readFileSync('app/(tabs)/settings/index.tsx', 'utf8');
-  assert.match(settings, /profile/);
-  assert.doesNotMatch(settings, /function commitWeight|setUserWeight|weightEditedRef/);
+  const directory = readFileSync('src/components/settings/settingsDirectory.ts', 'utf8');
+  assert.match(directory, /settings\/profile/);
+  for (const screen of ['index', 'details', 'appearance']) {
+    const settings = readFileSync(`app/(tabs)/settings/${screen}.tsx`, 'utf8');
+    assert.doesNotMatch(settings, /function commitWeight|setUserWeight|weightEditedRef/);
+  }
 });
 
 test('measurement Save and restart isolate secondary profile weight from global defaults in both hydration orders', async () => {

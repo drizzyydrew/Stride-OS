@@ -288,7 +288,7 @@ test('indoor ride prefers live Apple Watch / sensor heart rate and real sensor p
 test('watch sync details are opt-in on the phone and folded on the watch', () => {
   const settings = read('src/store/settingsStore.ts');
   assert.match(settings, /showWatchSyncDetails: false,/);
-  assert.match(read('app/(tabs)/settings/index.tsx'), /Show Watch Sync Details/);
+  assert.match(read('app/(tabs)/settings/details.tsx'), /Show Watch Sync Details/);
   const diagnostics = read('src/components/watch/WatchStatusDiagnostics.tsx');
   assert.match(diagnostics, /if \(!detailed\) \{/);
   assert.match(diagnostics, /already ended/);

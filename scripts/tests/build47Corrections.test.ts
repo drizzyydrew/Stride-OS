@@ -113,7 +113,7 @@ test('Build 47 shared picker architecture keeps viewport and footer separate and
 test('Build 47 shared date component is used for editable calendar dates and manual Activity is date-only', () => {
   const dateField = read('src/components/ui/StrideDateField.tsx');
   const manual = read('app/(tabs)/activity/manual.tsx');
-  const settings = read('app/(tabs)/settings/index.tsx');
+  const settings = read('app/(tabs)/settings/details.tsx');
   const plans = read('app/(tabs)/activity/plans.tsx');
   const onboarding = read('app/onboarding/goal.tsx');
   const calibration = read('app/(tabs)/profile/calibration.tsx');

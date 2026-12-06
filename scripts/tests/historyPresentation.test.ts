@@ -17,7 +17,7 @@ test('history numbers show at most two decimals and missing values stay unavaila
 });
 
 test('actual Settings history callback rounds run and strength previews without mutating saved measurements', () => {
-  const ast = source('app/(tabs)/settings/index.tsx');
+  const ast = source('app/(tabs)/settings/details.tsx');
   let callback = '';
   const visit = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && node.name.getText(ast) === 'recentTrainingHistory' && node.initializer && ts.isCallExpression(node.initializer)) {
@@ -40,21 +40,7 @@ test('actual Settings history callback rounds run and strength previews without 
   }
 });
 
-test('Settings Profile card opens the existing page and More has one Settings entry without a duplicate Profile item', () => {
-  const ast = source('app/(tabs)/settings/index.tsx');
-  let handler = '';
-  const visit = (node: ts.Node) => {
-    if (ts.isJsxOpeningElement(node) && node.attributes.properties.some(prop => ts.isJsxAttribute(prop) && prop.name.getText(ast) === 'accessibilityLabel' && prop.initializer?.getText(ast) === '"Profile"')) {
-      const press = node.attributes.properties.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(ast) === 'onPress') as ts.JsxAttribute | undefined;
-      if (press?.initializer && ts.isJsxExpression(press.initializer)) handler = press.initializer.expression!.getText(ast);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
-  assert.ok(handler);
-  const routes: string[] = [];
-  runInNewContext(`(${handler})`, { router: { push: (route: string) => routes.push(route) } })();
-  assert.deepEqual(routes, ['/(tabs)/settings/profile']);
+test('More has one Settings entry without a duplicate Profile item', () => {
   const more = source('app/(tabs)/more/index.tsx');
   let itemsSource = '';
   const findItems = (node: ts.Node) => {

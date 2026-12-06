@@ -29,7 +29,7 @@ const input=(patch:Partial<StrengthEngineInput>={}):StrengthEngineInput=>({progr
 const own=(days:number,reps:number,patch:Partial<CompletedExercise>={}):StrengthLogRecord=>record(days,{exercises:[{...completedExercise(INTRO_PLYOMETRIC.id),sets:[set(reps),set(reps)],...patch}]});
 
 test('Get faster is selectable without a race, survives setup draft and has speed-focused macro blocks',()=>{
- for(const f of ['app/onboarding/goal.tsx','app/(tabs)/settings/next-goal.tsx','app/(tabs)/settings/index.tsx']) assert.match(readFileSync(f,'utf8'),/'get_faster'/);
+ for(const f of ['app/onboarding/goal.tsx','app/(tabs)/settings/next-goal.tsx','app/(tabs)/settings/details.tsx']) assert.match(readFileSync(f,'utf8'),/'get_faster'/);
  const draft=onboardingGoalDraft({source:'onboarding',openTraining:true,hasProgrammedBefore:false,today:'2026-08-16',data:{goalType:'get_faster'}});
  assert.equal(draft?.goalType,'get_faster');assert.equal(draft?.raceDate,undefined);
  const p=buildMacroPlan({goalType:'get_faster',programmingVersion:2,startDate:'2026-01-04',races:[],progressionLevel:'intermediate',yearsRunning:2,weeklyMileage:20});

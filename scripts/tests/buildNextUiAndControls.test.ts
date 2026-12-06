@@ -32,7 +32,7 @@ test('onboarding date and PR inputs use picker sheets instead of free-text ISO o
 });
 
 test('settings, calibration, and manual logging expose shared MM/DD/YYYY date entry', () => {
-  const settings = readFileSync('app/(tabs)/settings/index.tsx', 'utf8');
+  const settings = readFileSync('app/(tabs)/settings/details.tsx', 'utf8');
   const calibration = readFileSync('app/(tabs)/profile/calibration.tsx', 'utf8');
   const logModal = readFileSync('src/components/shared/LogWorkoutModal.tsx', 'utf8');
 

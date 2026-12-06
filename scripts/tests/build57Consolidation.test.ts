@@ -392,7 +392,7 @@ test('Achievement and activity sharing use StrideOS PNG card components with mul
 
 test('Health Sync UI is removed while Apple Health connection can remain for workout heart-rate plumbing', () => {
   const more = read('app/(tabs)/more/index.tsx');
-  const settings = read('app/(tabs)/settings/index.tsx');
+  const settings = read('app/(tabs)/settings/details.tsx');
   const tabs = read('app/(tabs)/_layout.tsx');
 
   assert.doesNotMatch(more, /Health Sync/);
