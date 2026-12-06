@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { getSettingsGroups } from '../../src/components/settings/settingsDirectory';
 
 const require = createRequire(import.meta.url);
 const { StackRouter, StackActions } = require(resolve('node_modules/expo-router/build/react-navigation/routers/StackRouter.js'));
@@ -30,12 +31,12 @@ function handler(node: ts.Node, name: string, tree: ts.SourceFile): string {
 const profile = source(profileFile);
 const context = find(profile, node => ts.isVariableDeclaration(node) && node.name.getText(profile) === 'withinSettings') as ts.VariableDeclaration;
 assert.ok(context?.initializer);
-function invoke(code: string, pathname: string, canGoBack = true) {
+function invoke(code: string, pathname: string, canGoBack = true, entry?: { href: string }) {
   const calls: { kind: string; href?: string }[] = [];
   const compiled = ts.transpileModule(`const withinSettings = ${context.initializer!.getText(profile)}; (${code})();`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(compiled, { usePathname: () => pathname, router: {
+  vm.runInNewContext(compiled, { usePathname: () => pathname, entry, Keyboard: { dismiss: () => undefined }, router: {
     push: (href: string) => calls.push({ kind: 'push', href }),
     dismissTo: (href: string) => calls.push({ kind: 'dismissTo', href }),
     replace: (href: string) => calls.push({ kind: 'replace', href }),
@@ -45,7 +46,11 @@ function invoke(code: string, pathname: string, canGoBack = true) {
 }
 function config(routeNames: string[]) { return { routeNames, routeParamList: Object.fromEntries(routeNames.map(name => [name, undefined])), routeGetIdList: {} }; }
 const settings = source(settingsFile);
-const card = find(settings, node => attr(node, 'accessibilityLabel')?.initializer?.getText(settings) === '"Profile"')!;
+const directoryRow = find(settings, node => ts.isJsxSelfClosingElement(node) && node.tagName.getText(settings) === 'ListRow')!;
+const profileEntry = getSettingsGroups('', { includeDeveloper: false, billingConfigured: false })
+  .flatMap(group => group.entries).find(entry => entry.title === 'Profile');
+assert.ok(profileEntry && typeof profileEntry.href === 'string');
+const profileLink = { href: profileEntry.href };
 const childNames = ['profile-identity', 'profile-calibration', 'profile-availability'];
 const childHandlers = childNames.map(name => {
   const node = find(profile, item => attr(item, 'onPress')?.getText(profile).includes(`settings/${name}`) === true)!;
@@ -66,7 +71,7 @@ test('installed default TabRouter reproduces why a cross-tab Profile link return
 for (const [index, child] of childNames.entries()) test(`actual Settings/Profile/${child} actions stay in installed StackRouter and Back returns Profile then Settings`, () => {
   const aliases: Record<string, string> = { profile: 'index', 'profile-identity': 'edit-identity', 'profile-calibration': 'calibration', 'profile-availability': 'availability' };
   for (const [name, target] of Object.entries(aliases)) assert.match(readFileSync(`app/(tabs)/settings/${name}.tsx`, 'utf8'), new RegExp(`export \\{ default \\} from '../profile/${target}';`));
-  const cardAction = invoke(handler(card, 'onPress', settings), '/settings');
+  const cardAction = invoke(handler(directoryRow, 'onPress', settings), '/settings', true, profileLink);
   assert.equal(cardAction.href, '/(tabs)/settings/profile');
   const childAction = invoke(childHandlers[index], '/settings/profile');
   assert.equal(childAction.href, `/(tabs)/settings/${child}`);
