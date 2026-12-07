@@ -6,7 +6,7 @@ export type StrengthExerciseGroup={id:string;kind:'superset'|'circuit'};
 export type PreviousSetPerformance=Pick<CompletedSet,'reps'|'weight'|'weightUnit'|'rpe'|'holdSeconds'|'distanceMeters'>;
 export type SavedStrengthTemplate={id:string;ownerUserId:string;name:string;createdAt:number;updatedAt:number;
   exercises:ActiveStrengthExercise[];plannedDurationMin:number};
-export function makeStrengthTemplate(session:ActiveStrengthSession,name:string,ownerUserId:string,now=Date.now()):SavedStrengthTemplate {
+export function makeStrengthTemplate(session:Pick<ActiveStrengthSession,'exercises'|'plannedDurationMin'>,name:string,ownerUserId:string,now=Date.now()):SavedStrengthTemplate {
   const title=name.trim();if(!title||title.length>80)throw Error('Use a workout name between 1 and 80 characters.');
   if(!session.exercises.some(ex=>!ex.skipped))throw Error('Add an exercise before saving a workout.');
   const exercises=session.exercises.filter(ex=>!ex.skipped).map(ex=>({...ex,skipped:false,setEntries:ex.setEntries.map(set=>({...set}))}));

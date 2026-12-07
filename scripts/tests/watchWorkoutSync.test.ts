@@ -330,7 +330,9 @@ test('watch and phone completion handling is idempotent for duplicate stop event
   assert.match(bridge, /\.then\(saved => \{\s+if \(saved.status === 'saved' && rememberCompletedWatchWorkout\(instance, event.timestamp\)\)/);
   assert.doesNotMatch(bridge, /useActiveRunStore.getState\(\).requestCompletion\(\)/);
   assert.doesNotMatch(bridge, /useActiveActivityStore.getState\(\).requestCompletion\(\)/);
-  assert.match(bridge, /if \(!useActiveStrengthSessionStore\.getState\(\)\.completionRequestedAt\) \{/);
+  assert.match(bridge, /session\.workoutInstanceId !== id\) return;/);
+  assert.match(bridge, /prepareStrengthFinish\(id\)\.then\(\(\) => \{\s+if \(!ownerLeaseIsCurrent\(owner\)\) return;/);
+  assert.match(bridge, /current\.session\?\.workoutInstanceId !== id \|\| !rememberCompletedWatchWorkout\(id, event\.timestamp\)\) return;\s+if \(!current\.completionRequestedAt\) current\.requestCompletion\(\);/);
   assert.match(activityStore, /sameRecording\(item, activity\)/);
   assert.doesNotMatch(activityStore, /function nearDuplicateTrackedIndex/);
   assert.doesNotMatch(activityStore, /Math\.abs\(item\.startTime - activity\.startTime\) <= 180_000/);

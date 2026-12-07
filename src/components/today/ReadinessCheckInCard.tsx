@@ -1,54 +1,33 @@
-import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type DimensionValue } from 'react-native';
+import { BottomSheet, RNHostView } from '@expo/ui';
+import { Ionicons } from '@expo/vector-icons';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, {
+  Easing, FadeInDown, FadeInLeft, FadeInRight, ReduceMotion, interpolate, useAnimatedStyle,
+  useReducedMotion, useSharedValue, withTiming, type SharedValue,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SvgXml } from 'react-native-svg';
 
 import Button from '../ui/Button';
-import { ChoicePickerWheel, TwoColumnPickerWheel } from '../ui/PickerWheel';
+import Modal from '../ui/RecoverableModal';
+import { ChoicePickerWheel } from '../ui/PickerWheel';
+import { FINISH_RUNNER } from '../onboarding/onboardingIllustrations';
 import { useColors } from '../../theme/useColors';
-import { spacing } from '../../theme/spacing';
-import { typographyTokens } from '../../theme/tokens';
 import { useReadinessStore } from '../../store/readinessStore';
 import { useActivityStore } from '../../store/activityStore';
+import { readinessFeedback } from '../../lib/readinessFeedback';
+import {
+  formatReadinessAnswer, readinessDraftFromInputs, readinessInputsFromDraft, READINESS_SCALES, READINESS_STEPS,
+  type ReadinessDraft, type ReadinessScale,
+} from '../../utils/readinessCheckInAnswers';
 import type { ReadinessInputs } from '../../types/readiness';
+import ReadinessAnswerScale from './ReadinessAnswerScale';
 
-type Colors = ReturnType<typeof useColors>;
-type DraftInputs = Partial<ReadinessInputs>;
-
-const HOUR_OPTIONS = Array.from({ length: 15 }, (_, index) => index);
-const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, index) => index);
-
-const SLEEP_QUALITY_CHOICES = [
-  { label: 'Very poor', value: 1, desc: 'Woke frequently or barely felt rested' },
-  { label: 'Poor', value: 2, desc: 'Restless and noticeably unrefreshing' },
-  { label: 'Fair', value: 3, desc: 'Some interruptions, but reasonably functional' },
-  { label: 'Good', value: 4, desc: 'Mostly restful and refreshed' },
-  { label: 'Excellent', value: 5, desc: 'Deep, restful, and highly refreshed' },
-] as const;
-
-const BODY_CHOICES = [
-  { label: 'Very fatigued', value: 1 },
-  { label: 'Heavy or sore', value: 2 },
-  { label: 'A little stiff', value: 3 },
-  { label: 'Good', value: 4 },
-  { label: 'Fresh', value: 5 },
-] as const;
-
-const ENERGY_CHOICES = [
-  { label: 'Very low', value: 1 },
-  { label: 'Low', value: 2 },
-  { label: 'Normal', value: 3 },
-  { label: 'Good', value: 4 },
-  { label: 'High', value: 5 },
-] as const;
-
-const STRESS_CHOICES = [
-  { label: 'Very high', value: 1 },
-  { label: 'High', value: 2 },
-  { label: 'Moderate', value: 3 },
-  { label: 'Low', value: 4 },
-  { label: 'Very low', value: 5 },
-] as const;
-
-const FACTOR_CHOICES = [
+const TITLES = ['About last night…', 'How are you feeling today?'];
+const ALL_FIELDS = READINESS_STEPS.flat();
+const FACTORS = [
   { label: 'Nothing notable', value: '' },
   { label: 'Limited time', value: 'limited_time' },
   { label: 'Poor sleep', value: 'poor_sleep' },
@@ -59,469 +38,243 @@ const FACTOR_CHOICES = [
   { label: 'Travel', value: 'travel' },
   { label: 'Weather', value: 'weather' },
   { label: 'Other', value: 'other' },
-] as const;
+];
+type Screen = 'sleep' | 'feeling' | 'complete' | 'answers';
 
-function validChoice(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 5;
+function completedWorkoutContext() {
+  const activities = useActivityStore.getState().activities;
+  const now = Date.now();
+  const sevenDayLoad = activities
+    .filter(activity => activity.status !== 'skipped' && activity.startTime >= now - 7 * 86_400_000)
+    .reduce((sum, activity) => sum + Math.max(0, activity.trainingLoad.wholeBody), 0);
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const priorDayHighIntensity = activities.some(activity => activity.status !== 'skipped'
+    && activity.startTime >= yesterday.getTime() && activity.startTime < today.getTime()
+    && ((activity.rpe ?? 0) >= 7 || activity.trainingLoad.wholeBody >= 60));
+  return { recentTrainingLoad: Math.min(100, sevenDayLoad), priorDayHighIntensity };
 }
 
-function validSleepPart(value: unknown, min: number, max: number): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
-}
-
-export function formatSleepDuration(hours: unknown, minutes: unknown): string {
-  if (!validSleepPart(hours, 0, 14) || !validSleepPart(minutes, 0, 59)) return 'Select sleep duration';
-  if (hours === 0 && minutes === 0) return 'Select sleep duration';
-  if (hours === 0) return `${minutes} min`;
-  if (minutes === 0) return `${hours} hr`;
-  return `${hours} hr ${minutes} min`;
-}
-
-export function sleepDraftIsValid(inputs: DraftInputs): inputs is ReadinessInputs {
-  return validSleepPart(inputs.sleepHours, 0, 14)
-    && validSleepPart(inputs.sleepMinutes, 0, 59)
-    && (inputs.sleepHours > 0 || inputs.sleepMinutes > 0)
-    && validChoice(inputs.sleepQuality)
-    && validChoice(inputs.bodyStatus)
-    && validChoice(inputs.energy)
-    && validChoice(inputs.stress);
-}
-
-function hydrateInitialValues(initialValues?: ReadinessInputs): DraftInputs {
-  if (!initialValues) return { optionalFactor: '' };
-  return {
-    sleepHours: validSleepPart(initialValues.sleepHours, 0, 14) ? initialValues.sleepHours : undefined,
-    sleepMinutes: validSleepPart(initialValues.sleepMinutes, 0, 59) ? initialValues.sleepMinutes : undefined,
-    sleepQuality: validChoice(initialValues.sleepQuality) ? initialValues.sleepQuality : undefined,
-    bodyStatus: validChoice(initialValues.bodyStatus) ? initialValues.bodyStatus : undefined,
-    energy: validChoice(initialValues.energy) ? initialValues.energy : undefined,
-    stress: validChoice(initialValues.stress) ? initialValues.stress : undefined,
-    optionalFactor: initialValues.optionalFactor ?? '',
-  };
-}
-
-function ChoiceRow({
-  label,
-  value,
-  choices,
-  onChange,
-  C,
-  required,
-}: {
-  label: string;
-  value: number | undefined;
-  choices: readonly { label: string; value: number; desc?: string }[];
-  onChange: (v: number) => void;
-  C: Colors;
-  required?: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const selectedChoice = choices.find(choice => choice.value === value);
-  return (
-    <View style={styles.row}>
-      <View style={styles.labelLine}>
-        <Text style={[styles.rowLabel, { color: C.textDim }]}>{label}</Text>
-        {required && value === undefined ? <Text style={[styles.requiredText, { color: C.warning }]}>Required</Text> : null}
-      </View>
-      <Pressable
-        onPress={() => setOpen(true)}
-        accessibilityRole="button"
-        accessibilityLabel={`${label}, ${selectedChoice?.label ?? 'not selected'}`}
-        accessibilityHint="Opens a picker wheel"
-        style={({ pressed }) => [
-          styles.sleepPickerButton,
-          {
-            borderColor: value === undefined ? C.warning : C.border,
-            backgroundColor: C.cardAlt,
-            opacity: pressed ? 0.82 : 1,
-          },
-        ]}
-      >
-        <Text style={[styles.sleepPickerValue, { color: selectedChoice ? C.text : C.textMuted }]}>
-          {selectedChoice?.label ?? 'Choose one'}
-        </Text>
-        <Text style={[styles.sleepPickerAction, { color: C.primary }]}>Change</Text>
-      </Pressable>
-      <ChoicePickerWheel
-        visible={open}
-        title={label}
-        values={choices.map(choice => ({ value: String(choice.value), label: choice.label }))}
-        selectedValue={String(value ?? choices[Math.floor(choices.length / 2)]?.value ?? '')}
-        confirmLabel="Set"
-        onConfirm={next => {
-          onChange(Number(next));
-          setOpen(false);
-        }}
-        onClose={() => setOpen(false)}
-      />
-      {selectedChoice?.desc ? (
-        <Text style={[styles.choiceDescription, { color: C.textMuted }]}>
-          {selectedChoice.desc}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-function factorLabel(value: string | undefined): string {
-  if (!value) return 'Nothing notable';
-  if (value.startsWith('other:')) return value.slice('other:'.length).trim() || 'Other';
-  return FACTOR_CHOICES.find(choice => choice.value === value)?.label ?? 'Other';
-}
-
-function TrainingFactorPicker({
-  value,
-  onChange,
-  C,
-}: {
-  value: string | undefined;
-  onChange: (value: string) => void;
-  C: Colors;
-}) {
-  const [open, setOpen] = useState(false);
-  const [otherText, setOtherText] = useState(value?.startsWith('other:') ? value.slice('other:'.length).trim() : '');
-  const selectedValue = value?.startsWith('other:') ? 'other' : value ?? '';
-  const [pendingValue, setPendingValue] = useState(selectedValue);
-  const [pendingOtherText, setPendingOtherText] = useState(otherText);
-  function openPicker() {
-    setPendingValue(selectedValue);
-    setPendingOtherText(value?.startsWith('other:') ? value.slice('other:'.length).trim() : otherText);
-    setOpen(true);
-  }
-
-  return (
-    <View style={styles.row}>
-      <Text style={[styles.rowLabel, { color: C.textDim }]}>Anything affecting today's training?</Text>
-      <Pressable
-        onPress={openPicker}
-        accessibilityRole="button"
-        accessibilityLabel={`Training factor, ${factorLabel(value)}`}
-        accessibilityHint="Opens a picker wheel"
-        style={({ pressed }) => [
-          styles.sleepPickerButton,
-          { borderColor: C.border, backgroundColor: C.cardAlt, opacity: pressed ? 0.82 : 1 },
-        ]}
-      >
-        <Text style={[styles.sleepPickerValue, { color: C.text }]}>{factorLabel(value)}</Text>
-        <Text style={[styles.sleepPickerAction, { color: C.primary }]}>Change</Text>
-      </Pressable>
-      <ChoicePickerWheel
-        visible={open}
-        title="Anything affecting training?"
-        values={FACTOR_CHOICES.map(choice => ({ value: choice.value, label: choice.label }))}
-        selectedValue={pendingValue}
-        confirmLabel="Set Factor"
-        onDraftChange={next => setPendingValue(next)}
-        renderExtra={draftValue => draftValue === 'other' ? (
-          <TextInput
-            value={pendingOtherText}
-            onChangeText={setPendingOtherText}
-            placeholder="Add a short note"
-            placeholderTextColor={C.textDim}
-            style={[styles.otherInput, { backgroundColor: C.cardAlt, borderColor: C.border, color: C.text }]}
-            accessibilityLabel="Other training factor note"
-            returnKeyType="done"
-          />
-        ) : null}
-        onConfirm={next => {
-          if (next === 'other') {
-            const trimmed = pendingOtherText.trim();
-            setOtherText(trimmed);
-            onChange(trimmed ? `other:${trimmed}` : 'other:');
-          } else {
-            setOtherText('');
-            onChange(next);
-          }
-          setOpen(false);
-        }}
-        onClose={() => {
-          setPendingValue(selectedValue);
-          setPendingOtherText(otherText);
-          setOpen(false);
-        }}
-      />
-      {selectedValue === 'other' ? (
-        <TextInput
-          value={otherText}
-          onChangeText={text => {
-            setOtherText(text);
-            onChange(`other:${text}`);
-          }}
-          placeholder="Add a short note"
-          placeholderTextColor={C.textDim}
-          style={[styles.otherInput, { backgroundColor: C.cardAlt, borderColor: C.border, color: C.text }]}
-          accessibilityLabel="Other training factor note"
-        />
-      ) : null}
-    </View>
-  );
-}
-
-function SleepDurationPicker({
-  hours,
-  minutes,
-  onChange,
-  C,
-}: {
-  hours: number | undefined;
-  minutes: number | undefined;
-  onChange: (hours: number, minutes: number) => void;
-  C: Colors;
-}) {
-  const [open, setOpen] = useState(false);
-  const label = formatSleepDuration(hours, minutes);
-  const incomplete = !validSleepPart(hours, 0, 14) || !validSleepPart(minutes, 0, 59) || (hours === 0 && minutes === 0);
-
-  function openPicker() {
-    setOpen(true);
-  }
-
-  return (
-    <View style={styles.row}>
-      <View style={styles.labelLine}>
-        <Text style={[styles.rowLabel, { color: C.textDim }]}>Sleep last night</Text>
-        {incomplete ? <Text style={[styles.requiredText, { color: C.warning }]}>Required</Text> : null}
-      </View>
-      <Pressable
-        onPress={openPicker}
-        accessibilityRole="button"
-        accessibilityLabel={`Sleep last night, ${label}`}
-        accessibilityHint="Opens hour and minute picker"
-        style={({ pressed }) => [
-          styles.sleepPickerButton,
-          {
-            borderColor: incomplete ? C.warning : C.border,
-            backgroundColor: C.cardAlt,
-            opacity: pressed ? 0.82 : 1,
-          },
-        ]}
-      >
-        <Text style={[styles.sleepPickerValue, { color: incomplete ? C.textMuted : C.text }]}>{label}</Text>
-        <Text style={[styles.sleepPickerAction, { color: C.primary }]}>Change</Text>
-      </Pressable>
-      <TwoColumnPickerWheel
-        visible={open}
-        title="Sleep last night"
-        subtitle="Choose hours and minutes."
-        confirmLabel="Set Sleep"
-        columns={[
-          {
-            id: 'hours',
-            title: 'Hours',
-            values: HOUR_OPTIONS,
-            selectedValue: validSleepPart(hours, 0, 14) ? hours : 7,
-            formatValue: value => `${value} hr`,
-          },
-          {
-            id: 'minutes',
-            title: 'Minutes',
-            values: MINUTE_OPTIONS,
-            selectedValue: validSleepPart(minutes, 0, 59) ? minutes : 30,
-            formatValue: value => `${value} min`,
-          },
-        ]}
-        confirmDisabled={selection => selection.hours === 0 && selection.minutes === 0}
-        onConfirm={selection => {
-          onChange(selection.hours, selection.minutes);
-          setOpen(false);
-        }}
-        onClose={() => setOpen(false)}
-      />
-    </View>
-  );
-}
-
-type Props = {
-  initialValues?: ReadinessInputs;
-  onSaved?:       () => void;
-  embedded?:      boolean;
-};
-
-export default function ReadinessCheckInCard({ initialValues, onSaved, embedded = false }: Props) {
+function FinishConfetti({ index, time }: { index: number; time: SharedValue<number> }) {
   const C = useColors();
-  const submitReadiness = useReadinessStore(s => s.submitReadiness);
-  const [inputs, setInputs] = useState<DraftInputs>(() => hydrateInitialValues(initialValues));
-  const missingItems = useMemo(() => {
-    const missing: string[] = [];
-    if (!validSleepPart(inputs.sleepHours, 0, 14) || !validSleepPart(inputs.sleepMinutes, 0, 59) || (inputs.sleepHours === 0 && inputs.sleepMinutes === 0)) missing.push('sleep duration');
-    if (!validChoice(inputs.sleepQuality)) missing.push('sleep quality');
-    if (!validChoice(inputs.bodyStatus)) missing.push('body');
-    if (!validChoice(inputs.energy)) missing.push('energy');
-    if (!validChoice(inputs.stress)) missing.push('stress');
-    return missing;
-  }, [inputs]);
-  const canSave = sleepDraftIsValid(inputs);
+  const drift = useAnimatedStyle(() => {
+    const progress = Math.min(1, Math.max(0, (time.value - index * 21) / 810));
+    return {
+      opacity: interpolate(progress, [0, 0.15, 0.68, 1], [0, 0.9, 0.75, 0]),
+      transform: [{ translateY: progress * 200 }, { translateX: progress * ((index * 31) % 55 - 27) },
+        { rotate: (progress * (index % 2 ? 180 : -240)) + 'deg' }],
+    };
+  });
+  return <Animated.View style={[styles.confetti, { left: ((index * 37 % 100) + '%') as DimensionValue,
+    backgroundColor: [C.primary, C.positive, C.warning][index % 3] }, drift]} />;
+}
 
-  function update<K extends keyof ReadinessInputs>(key: K, value: ReadinessInputs[K]) {
-    setInputs(prev => ({ ...prev, [key]: value }));
+function Completion({ onView }: { onView: () => void }) {
+  const C = useColors();
+  const reduced = useReducedMotion();
+  const time = useSharedValue(0);
+  useEffect(() => {
+    if (!reduced) time.value = withTiming(1450, { duration: 1450, easing: Easing.linear, reduceMotion: ReduceMotion.System });
+  }, [reduced, time]);
+  const jump = useAnimatedStyle(() => ({
+    transform: [{ translateY: interpolate(time.value, [0, 220, 490, 730, 970, 1185, 1450], [0, -28, 0, -21, 0, -16, 0], 'clamp') }],
+  }));
+  return (
+    <View style={styles.receipt}>
+      <Text accessibilityLiveRegion="polite" style={[styles.kicker, { color: C.positive }]}>Saved</Text>
+      <Text accessibilityRole="header" style={[styles.title, styles.centered, { color: C.text }]}>Readiness check-in complete</Text>
+      <View style={styles.stage} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {!reduced && Array.from({ length: 17 }, (_, index) => <FinishConfetti key={index} index={index} time={time} />)}
+        <Animated.View style={jump}><SvgXml xml={FINISH_RUNNER} width={176} height={190} /></Animated.View>
+      </View>
+      <Text style={[styles.centered, styles.hint, { color: C.textMuted }]}>Today’s answers are saved.</Text>
+      <Button label="View answers" onPress={onView} />
+    </View>
+  );
+}
+
+function AnswerRow({ field, value, onPress }: { field: ReadinessScale; value: number | undefined; onPress?: () => void }) {
+  const C = useColors();
+  const label = READINESS_SCALES[field].label;
+  const answer = value == null ? 'Select' : formatReadinessAnswer(field, value);
+  const contents = <>
+    <Text style={[styles.rowLabel, { color: C.text }]}>{label}</Text>
+    <Text style={[styles.answer, { color: C.textSecondary }]}>{answer}</Text>
+    {onPress && <Ionicons name="chevron-forward" size={17} color={C.textMuted} accessible={false} />}
+  </>;
+  return onPress
+    ? <Pressable accessibilityRole="button" accessibilityLabel={label + ', ' + answer} onPress={onPress}
+        style={({ pressed }) => [styles.row, { borderBottomColor: C.separator, backgroundColor: pressed ? C.card : C.bg }]}>{contents}</Pressable>
+    : <View style={[styles.row, { borderBottomColor: C.separator }]}>{contents}</View>;
+}
+
+export default function ReadinessCheckInCard({ initialValues, onSaved, onClose }: {
+  initialValues?: ReadinessInputs;
+  onSaved: () => void;
+  onClose: () => void;
+}) {
+  const C = useColors();
+  const insets = useSafeAreaInsets();
+  const submitReadiness = useReadinessStore(state => state.submitReadiness);
+  const [screen, setScreen] = useState<Screen>('sleep');
+  const [answers, setAnswers] = useState<ReadinessDraft>(() => readinessDraftFromInputs(initialValues));
+  const [factor, setFactor] = useState(initialValues?.optionalFactor ?? '');
+  const [factorOpen, setFactorOpen] = useState(false);
+  const [pendingOther, setPendingOther] = useState('');
+  const [editing, setEditing] = useState<ReadinessScale | null>(null);
+  const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
+  const [error, setError] = useState(false);
+  const [direction, setDirection] = useState<'back' | 'forward'>('forward');
+  const { height, fontScale } = useWindowDimensions();
+
+  const first = screen === 'sleep';
+  const keys = READINESS_STEPS[first ? 0 : 1] ?? [];
+  const inputs = readinessInputsFromDraft(answers, factor);
+  const factorValue = factor.startsWith('other:') ? 'other' : factor;
+  const rowTransition = (index: number) => FadeInDown.duration(240).delay(index * 42).reduceMotion(ReduceMotion.System);
+
+  function navigate(target: Screen, nextDirection: 'back' | 'forward' = 'forward') {
+    setDirection(nextDirection);
+    setScreen(target);
+    readinessFeedback();
   }
 
-  function handleSave() {
-    if (!sleepDraftIsValid(inputs)) return;
-    const activities = useActivityStore.getState().activities;
-    const now = Date.now();
-    const dayMs = 24 * 60 * 60 * 1000;
-    const sevenDayLoad = activities
-      .filter(activity => activity.status !== 'skipped' && activity.startTime >= now - 7 * dayMs)
-      .reduce((sum, activity) => sum + Math.max(0, activity.trainingLoad.wholeBody), 0);
-    const yesterdayStart = new Date();
-    yesterdayStart.setHours(0, 0, 0, 0);
-    yesterdayStart.setDate(yesterdayStart.getDate() - 1);
-    const yesterdayEnd = yesterdayStart.getTime() + dayMs;
-    const priorDayHighIntensity = activities.some(activity =>
-      activity.status !== 'skipped'
-      && activity.startTime >= yesterdayStart.getTime()
-      && activity.startTime < yesterdayEnd
-      && ((activity.rpe ?? 0) >= 7 || activity.trainingLoad.wholeBody >= 60));
-    submitReadiness(inputs, {
-      recentTrainingLoad: Math.min(100, sevenDayLoad),
-      priorDayHighIntensity,
-    });
-    onSaved?.();
+  async function save() {
+    if (saveLock.current || !inputs) return;
+    saveLock.current = true;
+    setSaving(true);
+    setError(false);
+    try {
+      await Promise.all([
+        submitReadiness(inputs, completedWorkoutContext()),
+        new Promise(resolve => setTimeout(resolve, 300)),
+      ]);
+      readinessFeedback();
+      setScreen('complete');
+      onSaved();
+    } catch {
+      setError(true);
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
   }
 
   return (
-    <View
-      style={[
-        embedded ? styles.embeddedCard : styles.card,
-        { backgroundColor: embedded ? 'transparent' : C.card, borderColor: embedded ? 'transparent' : C.border, borderTopColor: C.border },
-      ]}
-    >
-      <Text style={[styles.title, { color: C.text }]}>Daily Check-In</Text>
-      <Text style={[styles.subtitle, { color: C.textMuted }]}>A quick, plain-language check before you train.</Text>
+    <Modal visible presentationStyle="fullScreen" onRequestClose={() => {
+      if (saveLock.current) return;
+      if (editing) setEditing(null);
+      else if (factorOpen) setFactorOpen(false);
+      else onClose();
+    }}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+          contentContainerStyle={[styles.page, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
+          {screen === 'complete' ? <Completion onView={() => setScreen('answers')} />
+          : screen === 'answers' ? <>
+            <Text style={[styles.kicker, { color: C.textMuted }]}>Daily Check-In</Text>
+            <Text accessibilityRole="header" style={[styles.title, { color: C.text }]}>Your answers</Text>
+            <View style={[styles.answers, { borderTopColor: C.separator }]}>
+              {ALL_FIELDS.map(field => <AnswerRow key={field} field={field} value={answers[field]} />)}
+            </View>
+            <Button label="Done" onPress={onClose} />
+          </> :
+            <Animated.View key={screen} style={styles.step}
+              entering={(direction === 'forward' ? FadeInRight : FadeInLeft).duration(210).reduceMotion(ReduceMotion.System)}>
+              <Animated.View entering={rowTransition(0)}>
+                <Text style={[styles.kicker, { color: C.textMuted }]}>
+                  Daily Check-In <Text style={{ color: C.textSecondary }}>· {first ? 1 : 2} of 2</Text>
+                </Text>
+                <Text accessibilityRole="header" style={[styles.title, { color: C.text }]}>{TITLES[first ? 0 : 1]}</Text>
+              </Animated.View>
+              <View style={[styles.answers, { borderTopColor: C.separator }]}>
+                {keys.map((field, i) => (
+                  <Animated.View key={field} entering={rowTransition(i + 1)}>
+                    <AnswerRow field={field} value={answers[field]} onPress={saving ? undefined : () => setEditing(field)} />
+                  </Animated.View>
+                ))}
+              </View>
+              <Animated.View entering={rowTransition(keys.length + 1)} style={styles.actions}>
+                {!first && <Pressable accessibilityRole="button" disabled={saving} style={styles.secondary}
+                  onPress={() => {
+                    setPendingOther(factor.startsWith('other:') ? factor.slice(6) : '');
+                    setFactorOpen(true);
+                  }}>
+                  <Text style={[styles.secondaryText, { color: C.primary }]}>{factor ? 'Edit context' : 'Add context'}</Text>
+                </Pressable>}
+                {error && <Text accessibilityRole="alert" style={[styles.hint, { color: C.danger }]}>
+                  Couldn’t confirm the save. Your answers are still here. Try again.
+                </Text>}
+                {first ? <Button label="Continue" disabled={!keys.every(field => answers[field] != null)}
+                  onPress={() => navigate('feeling')} /> :
+                  <>
+                    <Button label="Submit check-in" disabled={!inputs} busyLabel={saving ? 'Saving…' : undefined} onPress={save} />
+                    <Button label="Back" disabled={saving} variant="secondary" onPress={() => navigate('sleep', 'back')} />
+                  </>}
+              </Animated.View>
+            </Animated.View>}
+        </ScrollView>
 
-      <View style={styles.rows}>
-        <SleepDurationPicker
-          hours={inputs.sleepHours}
-          minutes={inputs.sleepMinutes}
-          onChange={(hours, minutes) => setInputs(previous => ({ ...previous, sleepHours: hours, sleepMinutes: minutes }))}
-          C={C}
-        />
-        <ChoiceRow label="How was the quality of your sleep?" C={C}
-          value={inputs.sleepQuality} choices={SLEEP_QUALITY_CHOICES} onChange={v => update('sleepQuality', v)} required />
-        <ChoiceRow label="How does your body feel today?" C={C}
-          value={inputs.bodyStatus} choices={BODY_CHOICES} onChange={v => update('bodyStatus', v)} required />
-        <ChoiceRow label="How is your energy today?" C={C}
-          value={inputs.energy} choices={ENERGY_CHOICES} onChange={v => update('energy', v)} required />
-        <ChoiceRow label="What are your stress levels like today?" C={C}
-          value={inputs.stress} choices={STRESS_CHOICES} onChange={v => update('stress', v)} required />
-        <TrainingFactorPicker value={inputs.optionalFactor} onChange={value => update('optionalFactor', value)} C={C} />
-      </View>
+        <BottomSheet isPresented={editing != null} onDismiss={() => setEditing(null)}
+          containerColor={C.card} snapPoints={[{ height: Math.min(height * 0.87, 340 + Math.max(0, fontScale - 1) * 150) }]}
+          contentPadding={{ top: 18, left: 22, right: 22 }}>
+          <RNHostView>
+            <GestureHandlerRootView style={{ flex: 1 }}>
+              {editing && (
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.sheet}>
+                <View style={styles.sheetHeader}>
+                  <Text accessibilityRole="header" style={[styles.sheetTitle, { color: C.text }]}>{READINESS_SCALES[editing].label}</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Close without changing"
+                    style={[styles.close, { borderColor: C.border }]} onPress={() => setEditing(null)}>
+                    <Ionicons name="close" color={C.text} size={22} />
+                  </Pressable>
+                </View>
+                <ReadinessAnswerScale key={editing} field={editing} initial={answers[editing]}
+                  onSubmit={value => { setAnswers(previous => ({ ...previous, [editing]: value })); setEditing(null); }} />
+              </ScrollView>
+              )}
+            </GestureHandlerRootView>
+          </RNHostView>
+        </BottomSheet>
 
-      {!canSave ? (
-        <Text style={[styles.incompleteText, { color: C.warning }]}>Complete: {missingItems.join(', ')}.</Text>
-      ) : null}
-      <Button label="Save Check-In" onPress={handleSave} disabled={!canSave} style={{ marginTop: spacing.md }} />
-    </View>
+        <ChoicePickerWheel visible={factorOpen} title="Anything affecting training?" values={FACTORS}
+          selectedValue={factorValue} confirmLabel="Keep context"
+          renderExtra={value => value === 'other' ? <TextInput
+            value={pendingOther} onChangeText={setPendingOther} placeholder="Add a short note"
+            placeholderTextColor={C.textDim} accessibilityLabel="Other training factor note"
+            style={[styles.note, { color: C.text, borderColor: C.border }]} returnKeyType="done" maxLength={200}
+          /> : null}
+          onConfirm={value => { setFactor(value === 'other' ? 'other:' + pendingOther.trim() : value); setFactorOpen(false); }}
+          onClose={() => setFactorOpen(false)} />
+      </GestureHandlerRootView>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: 12,
-    borderWidth:  1,
-    padding:      16,
-    marginBottom: 16,
-  },
-  embeddedCard: {
-    borderTopWidth: 1,
-    paddingTop: 14,
-    marginBottom: 0,
-  },
-  title: {
-    fontSize:     typographyTokens.sizes.cardTitle,
-    fontWeight:   typographyTokens.weights.bold,
-    marginBottom: 2,
-  },
-  subtitle: {
-    fontSize:     typographyTokens.sizes.helper,
-    marginBottom: spacing.lg,
-  },
-  rows: {
-    gap: spacing.md,
-  },
-  row: {
-    gap: spacing.xs,
-  },
-  labelLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  requiredText: {
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  choiceWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  choice: {
-    minHeight: 44,
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexGrow: 1,
-    flexBasis: '30%',
-    gap: 2,
-  },
-  choiceText: {
-    fontSize: 12,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  selectedText: {
-    fontSize: 10,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  choiceDescription: {
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  otherInput: {
-    minHeight: 44,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  rowLabel: {
-    fontSize:      11,
-    fontWeight:    '700',
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-    flexShrink: 1,
-  },
-  sleepPickerButton: {
-    minHeight: 48,
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  sleepPickerValue: {
-    fontSize: 16,
-    fontWeight: '800',
-    flexShrink: 1,
-  },
-  sleepPickerAction: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  incompleteText: {
-    marginTop: spacing.md,
-    fontSize: 12,
-    fontWeight: '700',
-  },
+  page: { flexGrow: 1, paddingHorizontal: 23, paddingTop: 16 },
+  step: { gap: 22 },
+  kicker: { fontSize: 12, fontWeight: '800', letterSpacing: 1.4, textTransform: 'uppercase' },
+  title: { fontFamily: 'CormorantGaramond_700Bold', fontSize: 40, lineHeight: 43, marginTop: 8 },
+  centered: { textAlign: 'center' },
+  answers: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 5 },
+  row: { borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center',
+    minHeight: 62, paddingVertical: 13, gap: 10 },
+  rowLabel: { fontSize: 17, fontWeight: '700', flex: 1 },
+  answer: { fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 1, textAlign: 'right' },
+  actions: { gap: 9 },
+  secondary: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  secondaryText: { fontSize: 15, fontWeight: '700' },
+  sheet: { gap: 12 },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  sheetTitle: { fontFamily: 'CormorantGaramond_700Bold', fontSize: 34, flex: 1 },
+  close: { width: 44, height: 44, borderWidth: 1, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
+  note: { borderWidth: 1, borderRadius: 10, padding: 12 },
+  hint: { fontSize: 15, lineHeight: 21 },
+  receipt: { flex: 1, justifyContent: 'center', gap: 16, paddingBottom: 12, paddingTop: 18 },
+  stage: { alignSelf: 'center', width: 255, maxWidth: '100%', height: 233, justifyContent: 'center', alignItems: 'center' },
+  confetti: { position: 'absolute', top: 0, width: 5, height: 9, borderRadius: 2 },
 });

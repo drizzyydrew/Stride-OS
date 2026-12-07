@@ -375,7 +375,7 @@ function VideoDetailScreenContent() {
   // Try local URI first (verify file exists); fall back to Supabase signed URL
   useEffect(() => {
     if (!video) return;
-    const uri = resolveDocumentUri(video.uri) ?? video.uri;
+    const uri = resolveDocumentUri(video.uri);
 
     const fetchSignedUrl = () => {
       if (!video.storagePath) { setVideoUnavailable(true); return; }

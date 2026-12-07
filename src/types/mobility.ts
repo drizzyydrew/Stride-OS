@@ -76,7 +76,7 @@ export type MobilityWorkout = {
 
 // ─── Completion log entry (persisted) ─────────────────────────────────────────
 
-export type MobilityCompletion = {
+export type MobilityCompletion = Partial<import('./activity').RecordedWorkoutHeartRate> & {
   id:            string;    // "mob_{workoutId}_{timestamp}"
   workoutId:     string;
   completedAt:   number;    // Date.now()

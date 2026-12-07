@@ -50,7 +50,7 @@ export default function ForgotPasswordScreen() {
           <Text style={s.successDesc}>
             If a password reset email is available for {email}, use its link to set a new password, then sign in. Check your inbox and spam folder. Email delivery may be delayed.
           </Text>
-          <Pressable style={s.btn} onPress={() => router.replace('/auth/sign-in' as never)}>
+          <Pressable style={s.btn} onPress={() => router.replace({ pathname: '/auth/sign-in', params: { form: '1' } })}>
             <Text style={s.btnTxt}>Back to Sign In</Text>
           </Pressable>
         </View>

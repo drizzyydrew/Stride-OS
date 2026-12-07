@@ -1,4 +1,5 @@
 import { LegacyBackControl } from '../../../src/components/layout/NavigationEscape';
+import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -9,6 +10,7 @@ import { LAYOUT } from '../../../src/constants/layout';
 import { getMobilityWorkout, getMobilityExercise } from '../../../src/constants/mobilityBank';
 import { useMobilityStore, lastCompletedAt } from '../../../src/store/mobilityStore';
 import InfoButton from '../../../src/components/shared/InfoButton';
+import DisclosureBody from '../../../src/components/ui/DisclosureBody';
 
 function formatDose(dose: { sets?: number; reps?: number; holdSec?: number; timeSec?: number; perSide?: boolean }): string {
   const parts: string[] = [];
@@ -27,6 +29,7 @@ export default function MobilityWorkoutScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const completions = useMobilityStore(s => s.completions);
+  const [expandedExercise, setExpandedExercise] = useState<number | null>(null);
 
   const workout = id ? getMobilityWorkout(id) : undefined;
   const lastDone = workout ? lastCompletedAt(completions, workout.id) : null;
@@ -104,22 +107,21 @@ export default function MobilityWorkoutScreen() {
           const exercise = getMobilityExercise(planned.exerciseId);
           if (!exercise) return null;
           const dose = { ...exercise.dose, ...planned.dose };
+          const open = expandedExercise === i;
           return (
             <View key={planned.exerciseId} style={[styles.exCard, { backgroundColor: C.card, borderColor: C.border }]}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <View style={{ flex: 1, paddingRight: 10 }}>
-                  <Text style={[{ fontSize: 10, fontWeight: '700', color: C.accent, letterSpacing: 0.4 }]}>{i + 1}. {exercise.targetArea.toUpperCase()}</Text>
-                  <Text style={[styles.subTitle, { color: C.text, marginTop: 2 }]}>{exercise.name}</Text>
-                </View>
-                <Text style={[{ fontSize: 12, fontWeight: '700', color: C.primary }]}>{formatDose(dose)}</Text>
-              </View>
-              {planned.cues.length > 0 && (
-                <View style={{ marginTop: 8 }}>
-                  {planned.cues.map(c => (
-                    <Text key={c} style={[{ fontSize: 12, color: C.textMuted, lineHeight: 17 }]}>· {c}</Text>
-                  ))}
-                </View>
-              )}
+              <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: open }}
+                onPress={() => setExpandedExercise(previous => previous === i ? null : i)}
+                style={styles.exerciseToggle}>
+                <Text style={[styles.subTitle, { flex: 1, color: C.text }]}>{exercise.name}</Text>
+                <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={C.textMuted} accessible={false} />
+              </TouchableOpacity>
+              <DisclosureBody open={open} style={{ gap: 5 }}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: C.primary }}>{formatDose(dose)}</Text>
+                {planned.cues.map(c => (
+                  <Text key={c} style={{ fontSize: 12, color: C.textMuted, lineHeight: 17 }}>· {c}</Text>
+                ))}
+              </DisclosureBody>
             </View>
           );
         })}
@@ -204,6 +206,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
   },
+  exerciseToggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 },
   exCard: {
     borderRadius: 14,
     borderWidth: 1,

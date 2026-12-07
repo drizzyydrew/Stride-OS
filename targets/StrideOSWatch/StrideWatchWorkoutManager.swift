@@ -135,6 +135,39 @@ enum StrideWatchMetricPage: Int, CaseIterable, Identifiable {
   }
 }
 
+struct StrideWatchStrengthStep: Equatable {
+  let workoutInstanceId: String
+  let exerciseName: String
+  let exerciseId: String
+  let setId: String
+  let exerciseNumber: Int
+  let exerciseCount: Int
+  let setNumber: Int
+  let setCount: Int
+  let restEndsAt: Date?
+  let restExerciseId: String
+  let restSetId: String
+  let hapticsEnabled: Bool
+  let isPaused: Bool
+
+  init?(_ message: [String: Any]) {
+    guard let id = message["workoutInstanceId"] as? String else { return nil }
+    workoutInstanceId = id
+    exerciseName = message["exerciseName"] as? String ?? "Strength"
+    exerciseId = message["exerciseId"] as? String ?? ""
+    setId = message["setId"] as? String ?? ""
+    exerciseNumber = message["exerciseNumber"] as? Int ?? 0
+    exerciseCount = message["exerciseCount"] as? Int ?? 0
+    setNumber = message["setNumber"] as? Int ?? 0
+    setCount = message["setCount"] as? Int ?? 0
+    restEndsAt = (message["restEndsAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
+    restExerciseId = message["restExerciseId"] as? String ?? ""
+    restSetId = message["restSetId"] as? String ?? ""
+    hapticsEnabled = message["hapticsEnabled"] as? Bool ?? false
+    isPaused = message["isPaused"] as? Bool ?? false
+  }
+}
+
 final class StrideWatchWorkoutManager: NSObject, ObservableObject {
   static let shared = StrideWatchWorkoutManager()
 
@@ -157,6 +190,111 @@ final class StrideWatchWorkoutManager: NSObject, ObservableObject {
   @Published private(set) var metricPage: StrideWatchMetricPage = .heartRate
   @Published private(set) var isStartingWorkout: Bool = false
   @Published private(set) var healthSetupMessage: String?
+  @Published private(set) var strengthStep: StrideWatchStrengthStep?
+  @Published private(set) var strengthStepPending = false
+  @Published private(set) var strengthStepMessage: String?
+  private var strengthRestWork: DispatchWorkItem?
+  private var strengthStatusRequestedAt = Date.distantPast
+  private var strengthRequest: UUID?
+  private var strengthTrackedInstance: String?
+  private var alertedStrengthRest: String?
+
+  private func sendStrengthStep(_ action: String, exerciseId: String = "", setId: String = "") {
+    guard isActive, selectedWorkoutKind == .strength, let attempt = phoneStartIdentity,
+      workoutInstanceId == attempt.workoutInstanceId else { return }
+    let connection = WCSession.default
+    guard connection.activationState == .activated, connection.isReachable else {
+      strengthStepMessage = "Reconnect to iPhone to log sets."
+      return
+    }
+    guard !strengthStepPending else { return }
+    if action != "status" && !isRunning { return }
+    let request = UUID()
+    strengthRequest = request
+    strengthStatusRequestedAt = .now
+    strengthStepPending = action != "status"
+    let message: [String: Any] = [
+      "type": "strengthStep", "action": action,
+      "exerciseId": exerciseId, "setId": setId, "workoutInstanceId": attempt.workoutInstanceId,
+      "startNonce": attempt.startNonce, "ownerEpoch": attempt.ownerEpoch,
+    ]
+    connection.sendMessage(message, replyHandler: { [weak self] reply in
+      DispatchQueue.main.async {
+        guard let self, self.strengthRequest == request, self.workoutInstanceId == attempt.workoutInstanceId,
+          self.phoneStartIdentity == attempt, self.isActive else { return }
+        self.strengthStepPending = false
+        let accepted = reply["accepted"] as? Bool ?? false
+        if let update = StrideWatchStrengthStep(reply), update.workoutInstanceId == attempt.workoutInstanceId {
+          self.applyStrengthStep(update)
+          if accepted, action != "status", update.hapticsEnabled { WKInterfaceDevice.current().play(.click) }
+        }
+        self.strengthStepMessage = accepted ? nil : reply["reason"] as? String
+      }
+    }, errorHandler: { [weak self] _ in
+      DispatchQueue.main.async {
+        guard let self, self.strengthRequest == request, self.workoutInstanceId == attempt.workoutInstanceId,
+          self.phoneStartIdentity == attempt else { return }
+        self.strengthStepPending = false
+        self.strengthStepMessage = "Check the next set when iPhone reconnects."
+      }
+    })
+  }
+
+  private func applyStrengthStep(_ value: StrideWatchStrengthStep) {
+    if value == strengthStep { return }
+    let previous = strengthStep
+    strengthStep = value
+    guard previous?.restEndsAt != value.restEndsAt || previous?.restSetId != value.restSetId else { return }
+    strengthRestWork?.cancel()
+    if let previous, let oldDeadline = previous.restEndsAt, oldDeadline <= .now { playStrengthRestHaptic(previous) }
+    guard let deadline = value.restEndsAt, deadline > .now else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, self.isActive, self.workoutInstanceId == value.workoutInstanceId,
+        self.strengthStep?.restSetId == value.restSetId, self.strengthStep?.restEndsAt == deadline else { return }
+      self.playStrengthRestHaptic(value)
+      self.refreshStrengthStep(force: true)
+    }
+    strengthRestWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + max(0.1, deadline.timeIntervalSinceNow), execute: work)
+  }
+
+  private func playStrengthRestHaptic(_ step: StrideWatchStrengthStep) {
+    guard isActive, workoutInstanceId == step.workoutInstanceId, step.hapticsEnabled,
+      let deadline = step.restEndsAt else { return }
+    let token = "\(step.restSetId)@\(deadline.timeIntervalSince1970)"
+    guard token != alertedStrengthRest else { return }
+    alertedStrengthRest = token
+    WKInterfaceDevice.current().play(.notification)
+  }
+
+  func refreshStrengthStep(force: Bool = false) {
+    let instance = isActive && selectedWorkoutKind == .strength ? workoutInstanceId : nil
+    if strengthTrackedInstance != instance {
+      strengthTrackedInstance = instance
+      strengthStep = nil
+      alertedStrengthRest = nil
+      strengthStepPending = false
+      strengthStepMessage = nil
+      strengthRequest = nil
+      strengthRestWork?.cancel()
+      strengthStatusRequestedAt = .distantPast
+    }
+    guard force || Date().timeIntervalSince(strengthStatusRequestedAt) >= 3 else { return }
+    guard isActive, selectedWorkoutKind == .strength else { return }
+    strengthStatusRequestedAt = .now
+    sendStrengthStep("status")
+  }
+
+  func advanceStrengthSet() {
+    guard let step = strengthStep, let id = workoutInstanceId, step.workoutInstanceId == id,
+      !step.isPaused, !strengthStepPending else { return }
+    if let rest = step.restEndsAt, rest > .now {
+      sendStrengthStep("skip_rest", exerciseId: step.restExerciseId, setId: step.restSetId)
+    } else if !step.setId.isEmpty {
+      sendStrengthStep("next", exerciseId: step.exerciseId, setId: step.setId)
+    }
+  }
+
   // Runtime diagnostics shown on the watch screen (main thread only).
   @Published private(set) var connectivityLabel: String = "WC: not activated"
   @Published private(set) var lastCommandLabel: String = "Cmd: none"
@@ -1744,6 +1882,7 @@ extension StrideWatchWorkoutManager: WCSessionDelegate {
     DispatchQueue.main.async {
       self.refreshConnectivityLabel()
       self.flushQueuedOutboundPayloads()
+      self.refreshStrengthStep(force: true)
     }
   }
 

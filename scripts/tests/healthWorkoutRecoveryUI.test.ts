@@ -253,6 +253,8 @@ test('bulk restore enters the Apple Health request directly and deduplicates a d
       ActivityIndicator: 'progress', Text: 'text', TouchableOpacity: 'restore-button', View: 'view' },
     '@expo/vector-icons': { Ionicons: 'icon' },
     '../../theme/useColors': { useColors: () => ({}) },
+    '../../lib/localDataOwner': { captureOwnerLease: () => ({}), ownerLeaseIsCurrent: () => true },
+    '../../store/onboardingStore': { useOnboardingStore: { getState: () => ({ updateData() {} }) } },
     '../../lib/healthActivityRestore': { restoreHealthActivityHistory: () => { requests += 1; return pending; } },
   };
   runInNewContext(source, { module, exports: module.exports, require: (id: string) => mocks[id],

@@ -7,11 +7,7 @@
 
 import type { HeartRateSample, HeartRateSummary, HeartRateZoneSeconds } from '../types/activity';
 
-export type IndoorHeartRateSample = {
-  timestamp: number;
-  bpm: number;
-  source: 'healthkit';
-};
+export type IndoorHeartRateSample = HeartRateSample;
 
 export const MAX_INDOOR_HR_SAMPLES = 720;
 export const MAX_HR_SAMPLE_GAP_SECONDS = 30;
@@ -37,7 +33,7 @@ export function appendIndoorHeartRateSample(
   if (!sample || !validSample(sample)) return samples;
   const prior = samples[samples.length - 1];
   // The poll can return the same latest HealthKit observation more than once.
-  if (prior && prior.timestamp === sample.timestamp && prior.bpm === sample.bpm) return samples;
+  if (prior && prior.timestamp === sample.timestamp && prior.bpm === sample.bpm && prior.source === sample.source) return samples;
   const next = [...samples, sample].sort((a, b) => a.timestamp - b.timestamp);
   return next.slice(Math.max(0, next.length - Math.max(1, maxSamples)));
 }

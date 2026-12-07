@@ -217,7 +217,7 @@ export type ExerciseSessionDetail = {
 // All fields are required. The `migrateStrengthRecord` function in strengthStore
 // backfills defaults for records written before a field was added.
 
-export type StrengthLogRecord = {
+export type StrengthLogRecord = Partial<import('./activity').RecordedWorkoutHeartRate> & {
   workoutInstanceId?: string;
   templateId?: string;
   id:              string;    // "sw${week}_${sessionId}_${index}"

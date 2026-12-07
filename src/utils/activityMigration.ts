@@ -1,4 +1,5 @@
-import type { Activity, ActivityType } from '../types/activity';
+import { summarizeHeartRate } from './indoorHeartRate';
+import type { Activity, ActivityType, RecordedWorkoutHeartRate } from '../types/activity';
 import { isValidRaceActivityLink, raceResultFromRecordedLink } from './raceLink';
 import type { CompletedWorkoutRecord, WorkoutType } from '../types/training';
 import type { StrengthLogRecord } from '../types/strength';
@@ -150,11 +151,27 @@ export function migrateLegacyWorkoutHistory(
   return [...byId.values()];
 }
 
+function recordedHeartRateMetrics(recording: Partial<RecordedWorkoutHeartRate>) {
+  const { rawHeartRateSamples, recordedStartTime, recordedEndTime, recordingPauses } = recording;
+  if (!rawHeartRateSamples?.length || recordedStartTime == null || recordedEndTime == null) return {};
+  const samples = rawHeartRateSamples.filter(sample => sample.timestamp >= recordedStartTime
+    && sample.timestamp <= recordedEndTime
+    && !recordingPauses?.some(pause => sample.timestamp >= pause.startTime && sample.timestamp < pause.endTime));
+  const summary = summarizeHeartRate({
+    samples, startedAtMs: recordedStartTime, endedAtMs: recordedEndTime, pausedIntervals: recordingPauses,
+  });
+  return summary ? {
+    averageHeartRateBpm: summary.averageHeartRateBpm, maximumHeartRateBpm: summary.maximumHeartRateBpm,
+    rawHeartRateSamples: samples, heartRateSummary: summary,
+  } : {};
+}
+
 export function activityFromStrengthRecord(
   record: StrengthLogRecord,
   legacyImport = true,
 ): Activity {
-  const durationMinutes = record.actualDuration ?? record.plannedDuration;
+  const durationMinutes = record.activeDurationSeconds != null ? record.activeDurationSeconds / 60
+    : record.actualDuration ?? record.plannedDuration;
   const completedSets = record.exercises.flatMap(exercise => exercise.sets)
     .filter(set => set.completed);
   const reps = completedSets.reduce((sum, set) => sum + (set.reps ?? 0), 0);
@@ -188,14 +205,17 @@ export function activityFromStrengthRecord(
       : record.completionClassification ?? 'completed_as_prescribed',
     scheduled: record.source === 'generated',
     scheduledSessionId: canonicalStrengthScheduledSessionId(record) ?? record.sessionId,
-    startTime: record.timestamp,
-    endTime: record.timestamp + durationMinutes * 60_000,
+    startTime: record.recordedStartTime ?? record.timestamp,
+    endTime: record.recordedEndTime ?? record.timestamp + durationMinutes * 60_000,
     rpe: record.overallRpe,
     notes: record.notes,
     symptoms: [],
     indoor: true,
     metrics: sanitizeActivityMetrics('strength', {
       durationSeconds: durationMinutes * 60,
+      activeTimeSeconds: record.activeDurationSeconds,
+      recordingPauses: record.recordingPauses,
+      ...recordedHeartRateMetrics(record),
       strength: {
         exerciseCount: executionSummary?.exerciseCount ?? record.exercises.length,
         sets: executionSummary?.completedSets ?? completedSets.length,
@@ -238,7 +258,8 @@ export function activityFromMobilityCompletion(
   completion: MobilityCompletion,
   legacyImport = true,
 ): Activity {
-  const durationMinutes = completion.durationMin ?? 0;
+  const durationMinutes = completion.activeDurationSeconds != null ? completion.activeDurationSeconds / 60
+    : completion.durationMin ?? 0;
   return {
     id: `activity_mobility_${completion.id}`,
     activityType: 'mobility',
@@ -247,13 +268,15 @@ export function activityFromMobilityCompletion(
     status: 'completed',
     scheduled: false,
     scheduledSessionId: completion.workoutId,
-    startTime: completion.completedAt,
-    endTime: completion.completedAt + durationMinutes * 60_000,
+    startTime: completion.recordedStartTime ?? completion.completedAt,
+    endTime: completion.recordedEndTime ?? completion.completedAt + durationMinutes * 60_000,
     notes: completion.notes,
     symptoms: [],
     indoor: true,
     metrics: sanitizeActivityMetrics('mobility', {
       durationSeconds: durationMinutes * 60,
+      activeTimeSeconds: completion.activeDurationSeconds,
+      ...recordedHeartRateMetrics(completion),
     }),
     trainingLoad: calculateActivityLoad({
       activityType: 'mobility',

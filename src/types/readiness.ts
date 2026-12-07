@@ -1,3 +1,11 @@
+export type ReadinessRatings = {
+  sleepQuality: number;
+  body: number;
+  energy: number;
+  /** 0 is low stress and 10 is high stress. */
+  stress: number;
+};
+
 /** The short, daily check-in used to guide (not prescribe) today's training. */
 export type ReadinessInputs = {
   sleepHours: number;
@@ -11,6 +19,8 @@ export type ReadinessInputs = {
   /** 1 = very high stress, 5 = very low stress. */
   stress: number;
   optionalFactor?: string;
+  /** Exact 0–10 answers. Older check-ins retain their original 1–5 inputs. */
+  ratings?: ReadinessRatings;
 };
 
 /** Values retained from the original six-question check-in. Never backfilled. */

@@ -41,3 +41,16 @@ test('saved custom runs can be deleted and selected custom workouts drive Active
   assert.match(training, /const workoutForStart = selectedCustomWorkout \?\? todayPlannedWorkout/);
   assert.match(training, /scheduledSessionId: usingCustomWorkout \? undefined : todayPlannedSession\?\.scheduledSessionId/);
 });
+
+test('builder keeps library saves, today selection, and explicit run setup separate', () => {
+  const creator = readFileSync('app/(tabs)/training/run-creator.tsx', 'utf8');
+  const training = readFileSync('app/(tabs)/training/index.tsx', 'utf8');
+
+  assert.match(creator, /if \(action === 'today'\) store\.selectCustomRunToday\(id, todayDateKey\(\)\)/);
+  assert.match(creator, /savedRunId\.current = id/);
+  assert.match(creator, /params: \{ tab: 'active', customRunId: id \}/);
+  assert.match(training, /const selectedRunId = requestedCustomRunId\s*\?\?/);
+  assert.match(training, /requestedCustomRunId=\{params\.customRunId\}/);
+  assert.match(training, /requestedCustomRunId \? null : requestedSession/);
+  assert.match(training, /\(requestedSessionId \|\| requestedCustomRunId\) && pendingMode === 'workout'/);
+});

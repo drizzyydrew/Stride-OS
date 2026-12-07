@@ -149,11 +149,12 @@ export function overlayCompletionOnScheduledSessions(
   return sessions.map(session => {
     const completed = getCompletedActivityForScheduledSession(activities, session.scheduledSessionId);
     if (!completed) return session;
+    const completionState = classificationForActivity(completed);
     return {
       ...session,
-      status: completed.status === 'skipped' ? 'skipped' : completed.status === 'partial' ? 'partial' : completed.status,
+      status: activityStatusForClassification(completionState),
       completedActivityId: completed.id,
-      completionState: classificationForActivity(completed),
+      completionState,
     };
   });
 }

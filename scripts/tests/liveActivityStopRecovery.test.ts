@@ -67,6 +67,7 @@ function harness(t: TestContext) {
       '../../store/activeActivityStore': { useActiveActivityStore: outdoorStore, activeOutdoorElapsedSeconds: () => 0 },
       '../../store/activeStrengthSessionStore': { useActiveStrengthSessionStore: strengthStore, activeStrengthElapsedSeconds: () => 0 },
       '../../lib/runLiveActivity': { ...api, updateRunLiveActivity: async () => {}, updateOutdoorLiveActivity: async () => {} },
+      '../../lib/strengthStepBridge': { startStrengthRuntime: () => () => {} },
       '../../lib/strengthLiveActivity': { strengthLiveActivitySessionId: () => 'strength', updateStrengthLiveActivity: async () => {} },
       '../../lib/localDataOwner': { captureOwnerLease: () => ownerCurrent ? lease : null,
         ownerLeaseIsCurrent: (value: unknown) => ownerCurrent && value === lease },
@@ -200,7 +201,7 @@ test('unmount during pending acceptance leaves native Stop replayable', async t 
   assert.deepEqual(h.routes, []);
 });
 
-test('pause/resume keep freshness expiry and strength Complete keeps its existing behavior', async t => {
+test('pause/resume keep freshness expiry and an old strength Complete cannot end a workout', async t => {
   const h = harness(t); await drain();
   Object.assign(h.run, { isActive: true, workoutInstanceId: 'run', startTime: 1 });
   for (const action of ['pause', 'resume'] as const) {
@@ -215,8 +216,8 @@ test('pause/resume keep freshness expiry and strength Complete keeps its existin
   h.setPending({ id: 'strength', action: 'strength_complete', createdAt: Date.now() / 1000,
     workoutInstanceId: 'strength', sessionSource: 'preset' }); h.tick();
   assert.equal(h.pending, null);
-  assert.equal(h.controls.at(-1), 'strength-complete');
-  assert.equal(h.routes.at(-1), '/(tabs)/strength/preset-session');
+  assert.deepEqual(h.controls, ['run-pause', 'run-resume']);
+  assert.deepEqual(h.routes, []);
   assert.deepEqual(h.submitted, []);
 });
 

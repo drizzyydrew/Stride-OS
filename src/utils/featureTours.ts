@@ -83,7 +83,7 @@ export const FEATURE_TOURS: FeatureTourDefinition[] = [
         targetId: 'today.workout',
         eyebrow: 'TODAY',
         title: "Today's Workout",
-        description: 'This is the scheduled training StrideOS is using for today. Starting here keeps the workout linked to the plan.',
+        description: 'Review your next planned workout or return to one in progress. Other sessions for the day are listed below.',
         preferredPlacement: 'bottom',
       },
       {
@@ -193,7 +193,7 @@ export const FEATURE_TOURS: FeatureTourDefinition[] = [
     steps: [
       { id: 'achievements-hub', targetId: 'achievements.hub', title: 'Achievements', description: 'Achievements recognize consistency, progression, milestones, and notable performances.', preferredPlacement: 'bottom' },
       { id: 'achievements-levels', targetId: 'achievements.hub', title: 'Run Levels', description: 'Run Levels track lifetime running-distance progression using the current StrideOS thresholds.', preferredPlacement: 'top' },
-      { id: 'achievements-system', targetId: 'achievements.system', title: 'Browse Badge Families', description: 'Choose a family to browse milestones and see progress from recorded activity.', preferredPlacement: 'bottom' },
+      { id: 'achievements-system', targetId: 'achievements.system', title: 'Browse Badge Families', description: 'Open Full collection to browse milestones by family and see what earns each badge.', preferredPlacement: 'bottom' },
       { id: 'achievements-share', targetId: 'achievements.share', title: 'Review An Earned Badge', description: 'Tap the highlighted earned badge to open its details and sharing options. This does not publish anything.', preferredPlacement: 'top', targetAction: true, actionLabel: 'Open Badge', unavailableDescription: 'An earned badge must be available before its sharing options can be shown. Keep recording activities and replay this tour anytime.' },
     ],
   },

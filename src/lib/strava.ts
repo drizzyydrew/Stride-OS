@@ -6,6 +6,7 @@
 
 import * as WebBrowser from 'expo-web-browser';
 import * as SecureStore from 'expo-secure-store';
+import { initializeLocalAccountSlots, localAccountKey } from './localAccountSlots';
 import type { CompletedWorkoutRecord } from '../types/training';
 import { getSupabaseFunctionHeaders, getSupabaseFunctionUrl } from './supabase';
 import { captureOwnerLease, ownerLeaseIsCurrent, type OwnerLease } from './localDataOwner';
@@ -198,9 +199,9 @@ async function storeTokens(tokens: StravaTokens, lease: OwnerLease): Promise<voi
       // Wait for every native write, including siblings of a rejected write,
       // before cleanup can drain this transaction and verify absence.
       const results = await Promise.allSettled([
-        SecureStore.setItemAsync(STORE_ACCESS_TOKEN, tokens.access_token),
-        SecureStore.setItemAsync(STORE_REFRESH_TOKEN, tokens.refresh_token),
-        SecureStore.setItemAsync(STORE_EXPIRY, String(tokens.expires_at)),
+        SecureStore.setItemAsync(localAccountKey(STORE_ACCESS_TOKEN), tokens.access_token),
+        SecureStore.setItemAsync(localAccountKey(STORE_REFRESH_TOKEN), tokens.refresh_token),
+        SecureStore.setItemAsync(localAccountKey(STORE_EXPIRY), String(tokens.expires_at)),
       ]);
       const failed = results.find(result => result.status === 'rejected');
       if (failed?.status === 'rejected') throw failed.reason;
@@ -215,10 +216,11 @@ async function storeTokens(tokens: StravaTokens, lease: OwnerLease): Promise<voi
 }
 
 async function removeTokens(): Promise<void> {
+  await initializeLocalAccountSlots();
   const results = await Promise.allSettled([
-    SecureStore.deleteItemAsync(STORE_ACCESS_TOKEN),
-    SecureStore.deleteItemAsync(STORE_REFRESH_TOKEN),
-    SecureStore.deleteItemAsync(STORE_EXPIRY),
+    SecureStore.deleteItemAsync(localAccountKey(STORE_ACCESS_TOKEN)),
+    SecureStore.deleteItemAsync(localAccountKey(STORE_REFRESH_TOKEN)),
+    SecureStore.deleteItemAsync(localAccountKey(STORE_EXPIRY)),
   ]);
   const failed = results.find(result => result.status === 'rejected');
   if (failed?.status === 'rejected') throw failed.reason;
@@ -229,17 +231,17 @@ export async function hasStoredStravaTokens(): Promise<boolean> {
   const lease = captureOwnerLease();
   if (!lease) return false;
   const [token, refresh] = await Promise.all([
-    SecureStore.getItemAsync(STORE_ACCESS_TOKEN),
-    SecureStore.getItemAsync(STORE_REFRESH_TOKEN),
+    SecureStore.getItemAsync(localAccountKey(STORE_ACCESS_TOKEN)),
+    SecureStore.getItemAsync(localAccountKey(STORE_REFRESH_TOKEN)),
   ]);
   return ownerLeaseIsCurrent(lease) && Boolean(token && refresh);
 }
 
 async function getValidAccessToken(lease: OwnerLease): Promise<string | null> {
   const [token, refresh, expiryStr] = await Promise.all([
-    SecureStore.getItemAsync(STORE_ACCESS_TOKEN),
-    SecureStore.getItemAsync(STORE_REFRESH_TOKEN),
-    SecureStore.getItemAsync(STORE_EXPIRY),
+    SecureStore.getItemAsync(localAccountKey(STORE_ACCESS_TOKEN)),
+    SecureStore.getItemAsync(localAccountKey(STORE_REFRESH_TOKEN)),
+    SecureStore.getItemAsync(localAccountKey(STORE_EXPIRY)),
   ]);
   requireCurrent(lease);
 

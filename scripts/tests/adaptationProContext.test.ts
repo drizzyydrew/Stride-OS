@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { canMoveScheduledWorkout } from '../../src/utils/adaptationWorkflow';
 
 function harness(action = 'rebuild_week') {
   const filename = 'app/(tabs)/training/adapt.tsx';
@@ -16,8 +17,10 @@ function harness(action = 'rebuild_week') {
   let reads = 0, writes = 0, generations = 0, allowed = true;
   const messages: string[] = [];
   const previewContext = { current: 'original' };
+  const session = { scheduledSessionId: 's1', date: '2026-11-16' };
   const context = {
-    action, session: { scheduledSessionId: 's1', date: '2026-11-16' },
+    action, session, canMoveScheduledWorkout, latestSession: { current: session },
+    editWeekMode: false, previewing: { current: false }, setPreviewBusy: () => {},
     captureOwnerLease: () => ({ ownerUserId: owner }), ownerLeaseIsCurrent: (lease: any) => lease.ownerUserId === owner,
     useProfileStore: { getState: () => ({ activeAthleteId: athlete }) },
     useTrainingPlanStore: { getState: () => ({ revision }) },
@@ -31,7 +34,7 @@ function harness(action = 'rebuild_week') {
     toYMD: (date: Date) => date.toISOString().slice(0, 10),
     addCalendarDays: (date: Date, count: number) => new Date(date.getTime() + count * 86_400_000),
     createAdaptationPreview: () => { generations++; return { overlays: [] }; },
-    setPreview: () => { writes++; }, Date, Error,
+    setPreview: () => { writes++; }, setReview: () => {}, Date, Error,
   };
   const run = vm.runInNewContext(`${js}\npreview`, context);
   return { run, release, messages, deny: () => { allowed = false; }, counts: () => ({ reads, writes, generations }),
@@ -51,7 +54,8 @@ for (const kind of ['owner', 'athlete', 'screen', 'plan', 'activity', 'adaptatio
     h.change(kind); h.release(); await pending;
     assert.equal(h.counts().generations, 0);
     assert.equal(h.counts().writes, 0);
-    assert.match(h.messages[0], /changed/);
+    if (kind === 'owner') assert.equal(h.messages.length, 0);
+    else assert.match(h.messages[0], /changed/);
   });
 }
 

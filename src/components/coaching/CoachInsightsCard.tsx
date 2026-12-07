@@ -1,68 +1,96 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
-import CoachInsightCard from './CoachInsightCard';
+import { spacing, useColors } from '../../theme';
+import type { CoachingOutput } from '../../types/coaching';
 import Card from '../ui/Card';
-import { colors } from '../../theme/colors';
-import { spacing } from '../../theme/spacing';
-import { FontSize, FontWeight } from '../../theme/tokens';
-import type { CoachInsight } from '../../types/coaching';
+import CoachInsightCard from './CoachInsightCard';
+import InsightDisclosure from './InsightDisclosure';
+import RaceReadinessCard from './RaceReadinessCard';
+import WeeklyCoachCard from './WeeklyCoachCard';
 
 type Props = {
-  insights:   CoachInsight[];
-  maxVisible?: number;        // default 3
+  coaching: CoachingOutput;
+  targetRaceName: string | null;
+  historyWeekCount: number;
+  historyStatus: 'loading' | 'ready' | 'error';
 };
 
-export default function CoachInsightsCard({ insights, maxVisible = 3 }: Props) {
-  if (insights.length === 0) {
+export default function CoachInsightsCard({ coaching, targetRaceName, historyWeekCount, historyStatus }: Props) {
+  const C = useColors();
+
+  if (historyStatus !== 'ready') {
     return (
-      <Card>
-        <Text style={styles.sectionLabel}>COACH INSIGHTS</Text>
-        <Text style={styles.empty}>All signals look good — no urgent actions needed today.</Text>
+      <Card style={styles.status}>
+        <Text accessibilityRole="header" style={[styles.heading, { color: C.text }]}>Training insights</Text>
+        <View style={styles.loading}>
+          {historyStatus === 'loading' && <ActivityIndicator size="small" color={C.textMuted} />}
+          <Text accessibilityLiveRegion="polite" style={[styles.body, { color: C.textMuted, flex: 1 }]}>
+            {historyStatus === 'error' ? 'Workout history is unavailable. Reopen StrideOS to try again.' : 'Reading workout history…'}
+          </Text>
+        </View>
       </Card>
     );
   }
 
-  const visible  = insights.slice(0, maxVisible);
-  const overflow = Math.max(0, insights.length - maxVisible);
+  const priority = coaching.todayInsights[0] ?? coaching.allInsights[0];
+  const otherInsights = coaching.allInsights.filter(insight => insight.id !== priority?.id);
+  const progress = coaching.raceReadiness.planProgress;
+  const weeklyDetail = progress?.planned
+    ? `${progress.completed} of ${progress.planned} planned sessions complete`
+    : null;
+  const showWeeklySummary = Boolean(progress?.due);
 
   return (
-    <View>
-      <View style={styles.header}>
-        <Text style={styles.sectionLabel}>COACH INSIGHTS</Text>
-        {overflow > 0 && (
-          <Text style={styles.overflowNote}>+{overflow} more</Text>
+    <View style={styles.content}>
+      {targetRaceName !== null && (
+        <RaceReadinessCard readiness={coaching.raceReadiness} raceName={targetRaceName} historyWeekCount={historyWeekCount} />
+      )}
+      <View style={styles.focus}>
+        <Text accessibilityRole="header" style={[styles.heading, { color: C.text }]}>Training focus</Text>
+        {priority ? (
+          <>
+            <Text style={[styles.focusTitle, { color: C.text }]}>{priority.title}</Text>
+            <Text style={[styles.body, { color: C.textMuted }]}>{priority.action}</Text>
+            <InsightDisclosure title="Why this matters">
+              <View style={styles.explanation}>
+                <Text style={[styles.body, { color: C.textMuted }]}>{priority.body}</Text>
+                <Text style={[styles.body, { color: C.textMuted }]}>{priority.why}</Text>
+              </View>
+            </InsightDisclosure>
+          </>
+        ) : (
+          <Text style={[styles.body, { color: C.textMuted }]}>
+            {historyWeekCount > 0 ? 'There’s no coaching recommendation for today.' : 'Log a workout or check in to build your training insights.'}
+          </Text>
         )}
       </View>
-
-      {visible.map(insight => (
-        <CoachInsightCard key={insight.id} insight={insight} />
-      ))}
+      {showWeeklySummary && (
+        <InsightDisclosure title="Weekly review" detail={weeklyDetail ?? undefined}>
+          <WeeklyCoachCard summary={coaching.weeklySummary} />
+        </InsightDisclosure>
+      )}
+      {!showWeeklySummary && weeklyDetail && (
+        <Text style={[styles.body, { color: C.textMuted }]}>{weeklyDetail} this week.</Text>
+      )}
+      {otherInsights.length > 0 && (
+        <InsightDisclosure title="More coach insights">
+          {otherInsights.map(insight => <CoachInsightCard key={insight.id} insight={insight} />)}
+        </InsightDisclosure>
+      )}
+      {targetRaceName === null && (
+        <Text style={[styles.body, { color: C.textMuted }]}>Set a target race to see a race-readiness estimate.</Text>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection:  'row',
-    justifyContent: 'space-between',
-    alignItems:     'center',
-    marginBottom:   spacing.sm,
-  },
-  sectionLabel: {
-    color:         colors.textMuted,
-    fontSize:      11,
-    fontWeight:    FontWeight.medium,
-    letterSpacing: 0.6,
-  },
-  overflowNote: {
-    color:     colors.textDim,
-    fontSize:  FontSize.sm,
-    fontWeight: FontWeight.medium,
-  },
-  empty: {
-    color:      colors.textDim,
-    fontSize:   FontSize.sm,
-    lineHeight: 19,
-    fontStyle:  'italic',
-  },
+  content: { gap: spacing.md },
+  focus: { gap: spacing.sm, paddingTop: spacing.sm },
+  heading: { fontSize: 24, fontFamily: 'CormorantGaramond_700Bold' },
+  focusTitle: { fontSize: 16, fontWeight: '700' },
+  body: { fontSize: 14, lineHeight: 20 },
+  explanation: { gap: spacing.sm },
+  status: { gap: spacing.sm },
+  loading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
 });

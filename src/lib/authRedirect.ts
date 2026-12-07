@@ -16,6 +16,8 @@ export type AuthCompletionResult = {
   handled: boolean;
   recovery: boolean;
   error: string | null;
+  accessIssue?: 'owner-conflict';
+  switched?: boolean;
 };
 type AuthExchangeResult = AuthCompletionResult & { verifiedSession?: Session };
 

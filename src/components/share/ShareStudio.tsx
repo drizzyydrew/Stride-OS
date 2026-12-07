@@ -1,3 +1,4 @@
+import DisclosureBody from '../ui/DisclosureBody';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   ImageBackground,
@@ -615,7 +616,7 @@ function ActivityShareStudio({
         </TouchableOpacity>
       </View>
       {detailsOpen ? (
-        <View style={styles.detailsMenu}>
+        <DisclosureBody open><View style={styles.detailsMenu}>
           <View style={styles.detailsActions}>
             <TouchableOpacity
               style={[styles.smallAction, styles.toggleOn]}
@@ -682,7 +683,7 @@ function ActivityShareStudio({
               <Text style={[styles.toggleText, showStoryActivityTitle ? styles.toggleTextOn : styles.toggleTextOff]}>Activity Title</Text>
             </TouchableOpacity>
           ) : null}
-        </View>
+        </View></DisclosureBody>
       ) : null}
       {activeEditableLayer ? (
         <View style={styles.layerControls}>

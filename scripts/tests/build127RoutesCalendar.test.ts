@@ -31,6 +31,126 @@ test('day status is shared across month/week: Today/race cannot hide completion,
  assert.notEqual(calendarActivityIcon('strength'),calendarActivityIcon('run'));
  assert.equal(calendarActivityIcon('cross_country_skiing'),'snow-outline');
 });
+test('Week agenda opens the exact run and lift independently on a hybrid day', () => {
+  const path = 'app/(tabs)/calendar/index.tsx';
+  const ast = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const names = new Set(['renderAgendaDay', 'renderAgendaEntry', 'handleEntryPress', 'actionsForEntry', 'entrySummary', 'entryStatus', 'formatDayTitle']);
+  const declarations: string[] = [];
+  const collect = (node: ts.Node) => {
+    if (ts.isFunctionDeclaration(node) && node.name && names.delete(node.name.text)) {
+      declarations.push(node.getText(ast));
+    }
+    ts.forEachChild(node, collect);
+  };
+  collect(ast);
+  assert.equal(names.size, 0);
+  const output = ts.transpile(declarations.join('\n') + '\n({ renderAgendaDay, actionsForEntry });', { jsx: ts.JsxEmit.React });
+  const calls: any[] = [];
+  const { renderAgendaDay, actionsForEntry } = vm.runInNewContext(output, {
+    React: { createElement: (type: string, props: unknown, ...children: unknown[]) => ({ type, props, children }) },
+    View: 'View', Text: 'Text', TouchableOpacity: 'TouchableOpacity', Ionicons: 'Icon', DisclosureBody: 'Disclosure',
+    toYMD: () => '2026-11-27', todayYMD: '2026-11-27', restDays: [], C: {}, styles: {},
+    openActions: null, setOpenActions() {}, calendarActivityIcon,
+    router: { push: (route: unknown) => calls.push(route) },
+    scheduled: { getSessionById: (id: string) => ['run-on-friday', 'lift-on-friday'].includes(id) },
+  });
+  const archivedRun = { type: 'run', label: 'Archived Saved Run', scheduledSessionId: 'archived-run', completed: true,
+    completedActivityId: 'saved-run' };
+  const tree = renderAgendaDay(new Date(2026, 10, 27), { entries: [
+    { type: 'run', label: 'Easy Run', workout: { durationMinutes: 35 }, scheduledSessionId: 'run-on-friday', completed: false },
+    { type: 'strength', label: 'Lower Body Strength', session: { targetDuration: 25, exercises: [{}, {}] },
+      scheduledSessionId: 'lift-on-friday', completed: false },
+    { type: 'run', label: 'Archived Session', scheduledSessionId: 'archived', completed: false },
+    archivedRun,
+  ] }, true);
+  const labels = new Map<string, () => void>();
+  function walk(node: any) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (node.props?.accessibilityLabel) labels.set(node.props.accessibilityLabel, node.props.onPress);
+    node.children?.forEach(walk);
+  }
+  walk(tree);
+  for (const label of ['Easy Run. 35 min. Planned', 'Lower Body Strength. 25 min · 2 exercises. Planned']) {
+    const open = labels.get(label);
+    assert.ok(open, label);
+    open();
+  }
+  assert.deepEqual(calls.map(route => route.params.scheduledSessionId), ['run-on-friday', 'lift-on-friday']);
+  assert.equal(calls.every(route => route.pathname === '/(tabs)/training/workout-detail'), true);
+  assert.equal(labels.has('Options for Archived Session'), false);
+  assert.equal(labels.has('Options for Archived Saved Run'), true);
+  const openArchived = labels.get('Archived Saved Run. Completed');
+  assert.ok(openArchived);
+  openArchived();
+  assert.equal(calls[2]?.params.activityId, 'saved-run');
+  const editActions = actionsForEntry(archivedRun);
+  assert.equal(editActions.length, 1);
+  assert.equal(editActions[0].text, 'Edit activity');
+  editActions[0].onPress();
+  assert.equal(calls[3]?.params.activityId, 'saved-run');
+  assert.equal(calls[3]?.params.scheduledSessionId, undefined);
+
+  const ledger = renderAgendaDay(new Date(2026, 10, 27), { entries: [{ ...archivedRun }] }, false, 'ledger');
+  const heading = ledger.children[0].children[0];
+  assert.deepEqual(Array.from(heading.children), ['Friday']);
+  assert.equal(heading.props.accessibilityLabel, 'Friday, Nov 27');
+});
+test('Calendar switches between the date strip and a full weekday ledger with the same completion count', () => {
+  const filename = 'app/(tabs)/calendar/index.tsx';
+  const ast = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const screen = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'CalendarScreen') as ts.FunctionDeclaration;
+  const weekView = screen.body!.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'renderWeekView')!;
+  const output = ts.transpile(weekView.getText(ast) + '\nrenderWeekView;', { jsx: ts.JsxEmit.React });
+  const weekDays = Array.from({ length: 7 }, (_, index) => new Date(2026, 10, 22 + index));
+  const calls: unknown[] = [];
+  const context = {
+    React: { Fragment: 'Fragment', createElement: (type: string, props: any, ...children: any[]) => ({ type, props, children }) },
+    View: 'View', Text: 'Text', TouchableOpacity: 'TouchableOpacity', Button: 'Button',
+    FeatureTourTarget: 'Tour', DisclosureBody: 'Disclosure',
+    weekDays, weekStart: weekDays[0], weekPlan: { weekStartDate: weekDays[0] },
+    today: weekDays[1], todayYMD: '2026-11-23', selectedDate: weekDays[1],
+    activityStatus: 'ready', scheduled: { weekSessions: [{}] }, canMoveScheduledWorkout: () => true,
+    scheduledWeekProgress: () => ({ completed: 1, planned: 3, due: 3 }),
+    toYMD: (day: Date) => String(day.getDate()), sameDay: (a: Date, b: Date) => a.getTime() === b.getTime(),
+    DAY_LABELS: ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'], CALENDAR_STATUS_LABEL: { rest: 'Rest' },
+    STATE_COLOR: {}, styles: {}, C: {}, rowState: () => 'rest',
+    formatDayTitle: (day: Date) => day.toLocaleDateString('en-US', { weekday: 'long' }),
+    entriesForDate: () => ({ entries: [], macroWeek: null }),
+    renderAgendaDay: (day: Date) => day.toLocaleDateString('en-US', { weekday: 'long' }),
+    showUpcomingDays: false, showEarlierDays: false, renderDisclosure: () => null, renderWeekDetails: () => null,
+    weekAtGlance: false, setWeekAtGlance: (value: boolean) => { context.weekAtGlance = value; },
+    setOpenActions: () => {}, router: { push: (route: unknown) => calls.push(route) },
+  };
+  const render = vm.runInNewContext(output, context);
+  const interactive = new Map<string, () => void>();
+  const allText: string[] = [];
+  function walk(node: any, onPress?: () => void) {
+    if (typeof node === 'string') {
+      allText.push(node);
+      if (onPress) interactive.set(node, onPress);
+    } else if (Array.isArray(node)) {
+      node.forEach(child => walk(child, onPress));
+    } else if (node) {
+      if (node.props?.label) interactive.set(node.props.label, node.props.onPress);
+      walk(node.children, node.props?.onPress ?? onPress);
+    }
+  }
+  walk(render());
+  assert.ok(allText.includes('1 of 3 complete'));
+  assert.ok(allText.includes('Monday'));
+  assert.ok(!allText.includes('Tuesday'));
+  interactive.get('Week at a glance')!();
+
+  allText.length = 0;
+  walk(render());
+  assert.ok(allText.includes('1 of 3 complete'));
+  assert.ok(allText.includes('Tuesday') && allText.includes('Saturday'));
+  interactive.get('Edit week')!();
+  assert.equal((calls[0] as { params: { mode: string } }).params.mode, 'edit-week');
+  interactive.get('Selected day')!();
+  assert.equal(context.weekAtGlance, false);
+});
 test('geographic ranges derive their own geometry and validate distance/targets/gaps/overlap',()=>{
  assert.equal(routeSectionsError(sections,length),null);
  const line=routeSectionLine(points,500,1200);

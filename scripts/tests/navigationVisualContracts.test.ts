@@ -23,9 +23,11 @@ test('bottom navigation declares exactly the five approved primary destinations'
     'activity-log',
     'activity',
     'training/workout-detail',
+    'more/invite',
     'more/gear',
     'more/stride-report',
     'more/achievements',
+    'more/achievement-collection',
     'more/achievement-detail',
   ]);
   assert.equal(existsSync('app/(tabs)/activity/_layout.tsx'), true);
@@ -69,7 +71,7 @@ test('More contains only valid secondary destinations and does not duplicate pri
 
 test('legacy training-history links open unified Activity', () => {
   const profile = read('app/(tabs)/profile/index.tsx');
-  const settings = read('app/(tabs)/settings/index.tsx');
+  const settings = read('app/(tabs)/settings/details.tsx');
 
   assert.match(profile, /router\.push\('\/\(tabs\)\/activity'/);
   assert.doesNotMatch(profile, /router\.push\('\/\(tabs\)\/activity-log'/);
@@ -79,20 +81,22 @@ test('legacy training-history links open unified Activity', () => {
 
 test('Settings uses subpages for voice/workout controls, diagnostics are removed, and Health Sync UI stays removed', () => {
   const settings = read('app/(tabs)/settings/index.tsx');
+  const directory = read('src/components/settings/settingsDirectory.ts');
+  const details = read('app/(tabs)/settings/details.tsx');
   const voice = read('app/(tabs)/settings/voice-coaching.tsx');
   const workout = read('app/(tabs)/settings/workout-intelligence.tsx');
   const more = read('app/(tabs)/more/index.tsx');
   const tabs = read('app/(tabs)/_layout.tsx');
 
-  assert.match(settings, /settings\/voice-coaching/);
-  assert.match(settings, /settings\/workout-intelligence/);
+  assert.match(directory, /settings\/voice-coaching/);
+  assert.match(directory, /settings\/workout-intelligence/);
   assert.match(voice, /Preview Current Voice Setup/);
   assert.match(voice, /Starting workout/);
   assert.match(workout, /2 seconds of stopped GPS movement/);
   assert.doesNotMatch(settings, /Show Advanced Diagnostics/);
   assert.doesNotMatch(settings, /showLiveActivityDiagnostics/);
   assert.doesNotMatch(settings, /Health Workout Sync/);
-  assert.doesNotMatch(settings, /health-sync/);
+  assert.doesNotMatch(settings + details + directory, /health-sync/);
   assert.doesNotMatch(more, /Health Sync/);
   assert.doesNotMatch(tabs, /more\/health-sync/);
   assert.equal(existsSync('app/(tabs)/more/health-sync.tsx'), false);

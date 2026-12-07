@@ -99,6 +99,10 @@ public final class StrideLiveActivityModule: Module {
       self.observers = []
     }
 
+    AsyncFunction("playReadinessDetent") {
+      ReadinessDetentAudio.shared.play()
+    }.runOnQueue(.main)
+
     Function("isAvailable") { () -> Bool in
       if #available(iOS 16.1, *) {
         return ActivityAuthorizationInfo().areActivitiesEnabled
@@ -325,6 +329,46 @@ public final class StrideLiveActivityModule: Module {
     }
 
     // ─── Strength Live Activity ───────────────────────────────────────────────
+
+    AsyncFunction("startStrengthSession") { (payload: [String: Any], promise: Promise) in
+      Task {
+        do { promise.resolve(try await StrideStrengthControl.replace(payload, mayStart: true)) }
+        catch { promise.reject("ERR_STRIDE_STRENGTH_START", error.localizedDescription) }
+      }
+    }
+
+    AsyncFunction("updateStrengthSession") { (payload: [String: Any], promise: Promise) in
+      Task {
+        do {
+          _ = try await StrideStrengthControl.replace(payload, mayStart: false)
+          promise.resolve(nil)
+        } catch { promise.reject("ERR_STRIDE_STRENGTH_UPDATE", error.localizedDescription) }
+      }
+    }
+
+    AsyncFunction("endStrengthSession") { (workoutInstanceId: String, promise: Promise) in
+      Task {
+        await StrideStrengthControl.end(workoutInstanceId: workoutInstanceId)
+        promise.resolve(nil)
+      }
+    }
+
+    AsyncFunction("setStrengthSessionFinishing") { (id: String, finishing: Bool, promise: Promise) in
+      Task {
+        promise.resolve(await StrideStrengthControl.setFinishing(workoutInstanceId: id, finishing: finishing))
+      }
+    }
+
+    AsyncFunction("pendingStrengthSteps") { (promise: Promise) in
+      Task { promise.resolve(await StrideStrengthControl.pending()) }
+    }
+
+    AsyncFunction("acknowledgeStrengthSteps") { (ids: [String], workoutInstanceId: String, promise: Promise) in
+      Task {
+        await StrideStrengthControl.acknowledge(ids, workoutInstanceId: workoutInstanceId)
+        promise.resolve(nil)
+      }
+    }
 
     AsyncFunction("startStrength") {
       (

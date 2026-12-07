@@ -1,115 +1,76 @@
-import { Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
-
+import { ActivityIndicator, Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from '../../theme';
 import Icon, { type IconName } from './Icon';
 
 type Variant = 'primary' | 'secondary' | 'tertiary' | 'danger';
-type Size = 'sm' | 'md' | 'lg' | 'icon';
+type Size = 'sm' | 'md' | 'lg' | 'live' | 'icon';
 
 type Props = {
-  label:     string;
-  onPress:   () => void;
-  variant?:  Variant;
-  size?:     Size;
-  icon?:     IconName;
+  label: string;
+  onPress: () => void;
+  variant?: Variant;
+  size?: Size;
+  icon?: IconName;
+  trailingIcon?: IconName;
   disabled?: boolean;
-  style?:    StyleProp<ViewStyle>;
+  expanded?: boolean;
+  busyLabel?: string;
+  style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
 };
 
 export default function Button({
-  label,
-  onPress,
-  variant = 'primary',
-  size = 'md',
-  icon,
-  disabled = false,
-  style,
-  accessibilityLabel,
+  label, onPress, variant = 'primary', size = 'md', icon, trailingIcon,
+  disabled = false, expanded, busyLabel, style, accessibilityLabel,
 }: Props) {
-  const theme = useTheme();
-  const bg = getBackground(variant, disabled, theme);
-  const fg = getForeground(variant, disabled, theme);
+  const { colors: C, mode } = useTheme();
+  const busy = Boolean(busyLabel);
+  const unavailable = disabled || busy;
+  const text = busyLabel ?? label;
+  const primary = variant === 'primary';
+  const danger = variant === 'danger';
+  const dangerText = mode === 'dark' ? '#F1A89A' : C.critical;
+  const fg = disabled && !busy ? C.disabledText
+    : primary ? C.textOnAccent : danger ? dangerText : variant === 'tertiary' ? C.primary : C.text;
 
   return (
     <Pressable
-      onPress={onPress}
-      disabled={disabled}
+      onPress={unavailable ? undefined : onPress}
+      disabled={unavailable}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled }}
+      accessibilityLabel={busy ? text : accessibilityLabel ?? label}
+      accessibilityState={{ disabled: unavailable, busy, expanded }}
       style={({ pressed }) => [
         styles.button,
         sizeStyles[size],
         {
-          backgroundColor: bg,
-          borderColor: variant === 'primary' || variant === 'danger'
-            ? bg
-            : variant === 'secondary'
-              ? theme.colors.primary
-              : theme.colors.border,
-          opacity: disabled ? 0.58 : pressed ? 0.82 : 1,
-          transform: [{ scale: pressed && !disabled ? theme.motion.scale.press : 1 }],
+          backgroundColor: disabled && !busy ? C.disabledSurface
+            : primary ? pressed ? C.accentPressed : C.accentPrimary
+              : pressed ? (danger ? C.criticalDim : C.cardAlt) : 'transparent',
+          borderColor: variant === 'secondary' || danger ? C.border : 'transparent',
         },
         style,
       ]}
     >
-      {icon ? <Icon name={icon} size={size === 'sm' ? 16 : 18} color={fg} /> : null}
-      {size !== 'icon' ? <Text style={[styles.label, { color: fg }]}>{label}</Text> : null}
+      {busy ? <ActivityIndicator size="small" color={fg} accessible={false} /> : icon ? <Icon name={icon} size={18} color={fg} /> : null}
+      {size !== 'icon' ? <Text style={[styles.label, { color: fg }]}>{text}</Text> : null}
+      {trailingIcon && !busy ? <Icon name={trailingIcon} size={18} color={fg} /> : null}
     </Pressable>
   );
 }
 
-function getBackground(variant: Variant, disabled: boolean, theme: ReturnType<typeof useTheme>) {
-  if (disabled) return theme.colors.disabledSurface;
-  if (variant === 'primary') return theme.colors.primary;
-  if (variant === 'danger') return theme.colors.danger;
-  if (variant === 'tertiary') return 'transparent';
-  return 'transparent';
-}
-
-function getForeground(variant: Variant, disabled: boolean, theme: ReturnType<typeof useTheme>) {
-  if (disabled) return theme.colors.disabledText;
-  if (variant === 'primary') return theme.colors.onPrimary;
-  if (variant === 'danger') return '#FFFFFF';
-  if (variant === 'secondary' || variant === 'tertiary') return theme.colors.primary;
-  return theme.colors.text;
-}
-
 const styles = StyleSheet.create({
   button: {
-    minHeight:      44,
-    paddingHorizontal: 16,
-    borderRadius:   10,
-    alignItems:     'center',
-    justifyContent: 'center',
-    flexDirection:  'row',
-    gap:            8,
-    borderWidth:    1,
+    paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, alignItems: 'center',
+    justifyContent: 'center', flexDirection: 'row', gap: 8, borderWidth: 1,
   },
-  label: {
-    fontWeight: '700',
-    fontSize:   13,
-  },
+  label: { fontWeight: '600', fontSize: 16, flexShrink: 1, textAlign: 'center' },
 });
 
 const sizeStyles = StyleSheet.create({
-  sm: {
-    minHeight: 36,
-    paddingHorizontal: 12,
-  },
-  md: {
-    minHeight: 44,
-    paddingHorizontal: 16,
-  },
-  lg: {
-    minHeight: 48,
-    paddingHorizontal: 20,
-  },
-  icon: {
-    width: 44,
-    height: 44,
-    paddingHorizontal: 0,
-    borderRadius: 999,
-  },
+  sm: { minHeight: 44, paddingHorizontal: 12 },
+  md: { minHeight: 52 },
+  lg: { minHeight: 52, paddingHorizontal: 20 },
+  live: { minHeight: 60, paddingHorizontal: 16 },
+  icon: { width: 44, minHeight: 44, paddingHorizontal: 0, borderRadius: 22 },
 });

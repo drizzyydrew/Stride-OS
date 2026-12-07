@@ -1,3 +1,4 @@
+import Button from '../ui/Button';
 import { ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
@@ -11,6 +12,8 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 
+import OnboardingProgress from './OnboardingProgress';
+import * as Haptics from 'expo-haptics';
 import { colors }  from '../../theme/colors';
 import { spacing } from '../../theme/spacing';
 import { FontSize, FontWeight } from '../../theme/tokens';
@@ -19,7 +22,9 @@ import { useFixedBackAction } from '../layout/NavigationEscape';
 import BrandChevrons from '../ui/BrandChevrons';
 
 type Props = {
-  step:        number;      // 0 = welcome (no progress bar shown), 1–9 = data steps
+  displayStep?: number;
+  quickStart?: boolean;
+  step:        number;      // 0 is Welcome. Review and build is the final step.
   title:       string;
   subtitle?:   string;
   children:    ReactNode;
@@ -33,6 +38,8 @@ type Props = {
 
 export default function OnboardingShell({
   step,
+  displayStep,
+  quickStart = false,
   title,
   subtitle,
   children,
@@ -43,10 +50,11 @@ export default function OnboardingShell({
   showSkip = false,
   onSkip,
 }: Props) {
-  const DATA_STEPS = ONBOARDING_TOTAL_STEPS - 1;   // 9 data steps
+  const totalSteps = quickStart ? 3 : ONBOARDING_TOTAL_STEPS - 1;
+  const shownStep = displayStep ?? (step >= 2 ? step + 2 : step);
   const fixedBack = useFixedBackAction(onBack);
   const showProgress = step > 0;
-  const progress = step / DATA_STEPS;
+
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -77,12 +85,7 @@ export default function OnboardingShell({
 
         {/* ── Progress bar ─────────────────────────────────────────── */}
         {showProgress && (
-          <View style={styles.progressWrap}>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
-            </View>
-            <Text style={styles.stepLabel}>{step} / {DATA_STEPS}</Text>
-          </View>
+          <OnboardingProgress step={shownStep} total={totalSteps} />
         )}
 
         {/* ── Scrollable content ───────────────────────────────────── */}
@@ -99,14 +102,10 @@ export default function OnboardingShell({
 
         {/* ── Next button ──────────────────────────────────────────── */}
         <View style={styles.footer}>
-          <Pressable
-            style={[styles.nextBtn, !nextEnabled && styles.nextBtnDisabled]}
-            onPress={nextEnabled ? onNext : undefined}
-          >
-            <Text style={[styles.nextText, !nextEnabled && styles.nextTextDisabled]}>
-              {nextLabel}
-            </Text>
-          </Pressable>
+          <Button label={nextLabel} onPress={() => {
+            if (step > 0) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+            onNext();
+          }} disabled={!nextEnabled} />
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -157,31 +156,6 @@ const styles = StyleSheet.create({
     color:    colors.textDim,
     fontSize: FontSize.sm,
   },
-  progressWrap: {
-    flexDirection:  'row',
-    alignItems:     'center',
-    paddingHorizontal: spacing.xl,
-    gap:            spacing.sm,
-    marginBottom:   spacing.sm,
-  },
-  progressTrack: {
-    flex:            1,
-    height:          3,
-    backgroundColor: colors.border,
-    borderRadius:    2,
-    overflow:        'hidden',
-  },
-  progressFill: {
-    height:          3,
-    backgroundColor: colors.primary,
-    borderRadius:    2,
-  },
-  stepLabel: {
-    color:    colors.textSubtle,
-    fontSize: 10,
-    width:    36,
-    textAlign: 'right',
-  },
   scroll: {
     flex: 1,
   },
@@ -215,6 +189,8 @@ const styles = StyleSheet.create({
   nextBtn: {
     backgroundColor: colors.primary,
     borderRadius:    12,
+    minHeight:       52,
+    justifyContent:  'center',
     paddingVertical: spacing.lg,
     alignItems:      'center',
   },

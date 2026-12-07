@@ -140,6 +140,38 @@ test('mirror failure is reported separately after durable profile choices, witho
   assert.equal(profileIdentityLabel(JSON.parse(h.raw.get('profile-store')!).state.profiles.athlete_default), '@my.alias');
 });
 
+test('a selected photo waits for durable identity changes and a photo failure can be retried', async () => {
+  const h = await harness();
+  const gate = deferred();
+  h.waitForWrite(gate.promise);
+  let photos = 0;
+  const pending = saveProfileIdentity(draft, h.target, { ...h.adapter, writePhoto: () => {
+    photos++;
+    throw new Error('Disk unavailable');
+  } });
+  await Promise.resolve();
+  assert.equal(photos, 0);
+  gate.resolve();
+  const failed = await pending;
+  assert.equal(failed.status, 'photo-failed');
+  assert.equal(photos, 1);
+  assert.equal(profileIdentityLabel(JSON.parse(h.raw.get('profile-store')!).state.profiles.athlete_default), '@my.alias');
+  assert.equal((await saveProfileIdentity(draft, h.target, { ...h.adapter, writePhoto: () => { photos++; } })).status, 'saved');
+  assert.equal(photos, 2);
+});
+
+test('switching accounts while saving identity prevents the photo from being written', async () => {
+  const h = await harness();
+  const gate = deferred();
+  h.waitForWrite(gate.promise);
+  let photos = 0;
+  const pending = saveProfileIdentity(draft, h.target, { ...h.adapter, writePhoto: () => { photos++; } });
+  await h.owner.signOut();
+  gate.resolve();
+  assert.equal((await pending).status, 'account-changed');
+  assert.equal(photos, 0);
+});
+
 test('owner invalidation during a compatibility write prevents the next mirror and final success', async () => {
   const h = await harness();
   const gate = deferred();

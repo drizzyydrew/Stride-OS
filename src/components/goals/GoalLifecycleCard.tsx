@@ -103,7 +103,7 @@ function LabeledIOSPicker<T extends string>({ label, value, options, onChange, d
   return null;
 }
 
-export function GoalDisclosure({ label, children }: { label: string; children: ReactNode }) {
+export function GoalDisclosure({ label, children, compact = false }: { label: string; children: ReactNode; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const C = useColors();
   const mode = useThemeMode();
@@ -111,7 +111,7 @@ export function GoalDisclosure({ label, children }: { label: string; children: R
   return (
     <Host matchContents={{ vertical: true }} colorScheme={mode} seedColor={C.primary} style={{ width: '100%' }}>
       <Collapsible label={label} isOpen={open} onOpenChange={setOpen}
-        labelStyle={{ color: C.text, fontSize: 16 * fontScale, lineHeight: (process.env.EXPO_OS === 'ios' ? 44 : 22) * fontScale }}>
+        labelStyle={{ color: compact ? C.textMuted : C.text, fontSize: (compact ? 14 : 16) * fontScale, lineHeight: (process.env.EXPO_OS === 'ios' ? 44 : 22) * fontScale }}>
         {open ? <RNHostView matchContents={{ vertical: true }}><View style={{ gap: 12, paddingVertical: 12, minWidth: 0, width: '100%' }}>{children}</View></RNHostView> : null}
       </Collapsible>
     </Host>

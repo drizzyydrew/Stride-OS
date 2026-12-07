@@ -1,3 +1,4 @@
+import { originalAccountSlots } from './helpers/originalAccountSlots';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -87,6 +88,7 @@ async function harness() {
     deleteAsync: async (path: string) => { events.push(`media-remove:${path}`); files.delete(path); } };
   const consent = { setOwner: async (value: unknown) => { assert.equal(value, null); events.push('consent-off'); } };
   const mocks: Record<string, unknown> = {
+    './localAccountSlots': originalAccountSlots(storage),
     '@react-native-async-storage/async-storage': storage, 'expo-secure-store': secure, 'react-native': { Platform: { OS: 'ios' } },
     './localDataOwner': ownership, './localAccountCleanup': barrier, './supabase': supabase, 'expo-file-system/legacy': fs,
     './strava': { drainStravaCredentialWrites: async () => { events.push('strava-credentials-drained'); } },
@@ -403,6 +405,7 @@ test('a late weather fetch cannot recreate its coordinate cache after the actual
   const storage = { getItem: async (key: string) => values.get(key) ?? null,
     setItem: async (key: string, value: string) => { writes++; values.set(key, value); }, removeItem: async (key: string) => { values.delete(key); } };
   const persist = loadSource<typeof import('../../src/store/persistStorage')>('src/store/persistStorage.ts', {
+    '../lib/localAccountSlots': originalAccountSlots(storage),
     '@react-native-async-storage/async-storage': storage, 'react-native': { Platform: { OS: 'ios' } },
     '../lib/localAccountCleanup': barrierModule,
     '../lib/accountDeletionControl': { initializeAccountDeletionControl: async () => { barrier.setMode('open'); } },

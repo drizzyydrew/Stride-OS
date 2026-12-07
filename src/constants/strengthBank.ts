@@ -71,7 +71,7 @@ export type PresetStrengthWorkout = {
   equipment:    StrengthEquipment[];
   categories:   StrengthPresetCategory[];
   exercises:    PresetStrengthExercise[];
-  trainingPurpose?: 'strength' | 'running_support' | 'power' | 'activation' | 'recovery';
+  trainingPurpose?: 'strength' | 'endurance' | 'running_support' | 'power' | 'activation' | 'recovery';
   planningNote?: string;
   goalProfiles?: readonly GoalProfileId[];
   /** Explicit priority lifts, not a rule applied to every exercise or preset. */
@@ -114,14 +114,15 @@ function preset(
   durationMin: number,
   categories: StrengthPresetCategory[],
   exercises: PresetStrengthExercise[],
+  purpose?: PresetStrengthWorkout['trainingPurpose'],
 ): PresetStrengthWorkout {
-  const trainingPurpose = categories.includes('pre_run') ? 'activation' : categories.includes('post_run_recovery') ? 'recovery'
-    : /power/i.test(title) ? 'power' : categories.includes('runner_strength') ? 'running_support' : 'strength';
+  const trainingPurpose = purpose ?? (categories.includes('pre_run') ? 'activation' : categories.includes('post_run_recovery') ? 'recovery'
+    : /power/i.test(title) ? 'power' : categories.includes('runner_strength') ? 'running_support' : 'strength');
   const beginner = /beginner/i.test(title);
   const priorityMains = trainingPurpose === 'strength' ? STRENGTH_PRESET_PRIORITY_MAINS[id] : undefined;
   const fitted = exercises.map(exercise => {
     const lowDemand = trainingPurpose === 'activation' || trainingPurpose === 'recovery';
-    const targetRpe = lowDemand ? 3 : beginner ? 6 : trainingPurpose === 'running_support' || trainingPurpose === 'power' ? 6 : 7;
+    const targetRpe = lowDemand ? 3 : beginner || trainingPurpose === 'running_support' || trainingPurpose === 'power' || trainingPurpose === 'endurance' ? 6 : 7;
     const repMinimum = exercise.repScheme && 'repsMin' in exercise.repScheme ? exercise.repScheme.repsMin : undefined;
     const doseCap = beginner ? 3 : trainingPurpose === 'power' || (repMinimum !== undefined && repMinimum <= 6) ? 5 : 4;
     const sets = lowDemand ? Math.min(2, exercise.sets)
@@ -351,7 +352,7 @@ const KETTLEBELL: PresetStrengthWorkout[] = [
     ex('Kettlebell Goblet Squat', 4, '15', ['kettlebell']),
     ex('Kettlebell Row', 3, '12 per side', ['kettlebell']),
     ex('Plank', 3, '30-45s', ['bodyweight']),
-  ]),
+  ], 'endurance'),
 ];
 
 // ─── Bodyweight (8) ───────────────────────────────────────────────────────────

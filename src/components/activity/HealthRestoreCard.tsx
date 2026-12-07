@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
+import { captureOwnerLease, ownerLeaseIsCurrent } from '../../lib/localDataOwner';
+import { useOnboardingStore } from '../../store/onboardingStore';
 import { restoreHealthActivityHistory } from '../../lib/healthActivityRestore';
 import { useColors } from '../../theme/useColors';
 
@@ -20,9 +22,13 @@ export default function HealthRestoreCard({ compact = false }: { compact?: boole
     inFlight.current = true;
     setBusy(true);
     setProgress('Asking Apple Health…');
+    const lease = captureOwnerLease();
     try {
       const result = await restoreHealthActivityHistory((done, total, phase) => setProgress(`${phase === 'saving' ? 'Saving' : 'Reading'} workouts ${done} / ${total}…`));
       const { restored, withRoutes, deletedCount } = result;
+      if ((restored || result.alreadyPresent) && ownerLeaseIsCurrent(lease)) {
+        useOnboardingStore.getState().updateData({ profileChecklistRestoredHealth: true });
+      }
       const deletedSummary = deletedCount ? ' Previously deleted workouts stayed deleted.' : '';
       setProgress(null);
       Alert.alert(

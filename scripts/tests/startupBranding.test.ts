@@ -1,7 +1,7 @@
 // ─── Startup branding + live-weather wiring regression tests (Build 37) ──────
 //
-// Source-level assertions: one canonical startup treatment shared by the
-// native splash config and the React brand splash, no tagline anywhere, no
+// Source-level assertions: one native startup treatment, no artificial splash delay,
+// no tagline anywhere, no
 // hardcoded dashboard weather, and hydration's manual-weather mode protected
 // from live-weather overwrites.
 
@@ -35,7 +35,7 @@ test('startup tagline is fully removed from the source tree', () => {
   }
 });
 
-test('native splash and React brand splash share one canonical treatment', () => {
+test('native splash uses the brand and yields once the fonts settle', () => {
   const appJson = JSON.parse(read('app.json'));
   const splashPlugin = (appJson.expo.plugins as unknown[]).find(
     (p): p is [string, Record<string, unknown>] => Array.isArray(p) && p[0] === 'expo-splash-screen',
@@ -50,12 +50,9 @@ test('native splash and React brand splash share one canonical treatment', () =>
   assert.equal(cfg.dark?.image, './assets/images/splash-logo-transparent.png');
   assert.equal(cfg.dark?.backgroundColor, '#11100F');
 
-  // React brand splash references the SAME asset, color, and size.
   const layout = read('app/_layout.tsx');
-  assert.ok(layout.includes("require('../assets/images/splash-logo-transparent.png')"), 'React splash must render the native splash asset');
-  assert.ok(layout.includes("'#11100F'"), 'React splash must use the native splash background');
-  assert.ok(layout.includes('SPLASH_IMAGE_WIDTH = 220'), 'React splash must match the native 220pt image width');
-  assert.ok(!layout.includes('AppLogo'), 'React splash must not render a second logo treatment');
+  assert.match(layout, /if \(loaded \|\| error\) \{\s*SplashScreen\.hideAsync\(\)/);
+  assert.doesNotMatch(layout, /showBrandSplash|SPLASH_IMAGE_WIDTH/);
 
   // The startup asset actually exists and gets bundled.
   assert.ok(existsSync(join(ROOT, 'assets/images/splash-logo-transparent.png')), 'splash-logo-transparent.png missing');

@@ -28,7 +28,7 @@ function harness(initialized = false, allowed = false) {
       events.push('open-start'); await saving; state.trainingMode = 'open'; events.push('open-confirmed');
     }, currentLease: { ownerUserId: 'owner' }, current: () => true,
     setGoalType: () => events.push('goal'), setProgramStartDate: () => events.push('start'), races: [], addRace: () => events.push('race'),
-    completeOnboarding: async () => { events.push('onboarding-complete'); }, router: { replace: (route: string) => events.push(route) }, Date,
+    finishSetup: async () => { events.push('onboarding-complete'); }, Date,
   };
   const run = vm.runInNewContext(`${ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}\nfinishTraining`, context);
   return { run, release, reject, events, state, data };
@@ -38,8 +38,7 @@ test('new inactive onboarding confirms open mode before completion and preserves
   const h = harness(); const draft = JSON.stringify(h.data); const pending = h.run();
   assert.deepEqual(h.events, ['open-start']);
   h.release(); await pending;
-  assert.deepEqual(JSON.parse(JSON.stringify(h.events)), ['open-start', 'open-confirmed', 'onboarding-complete',
-    { pathname: '/(tabs)/settings/membership', params: { source: 'onboarding' } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.events)), ['open-start', 'open-confirmed', 'onboarding-complete']);
   assert.equal(JSON.stringify(h.data), draft);
   assert.equal(h.events.includes('initialize'), false);
 });
@@ -53,12 +52,12 @@ test('failed initial open-mode save cannot unlock completed onboarding or a gene
 test('returning onboarding preserves an existing plan regardless of membership', async () => {
   for (const allowed of [true, false]) {
     const h = harness(true, allowed); await h.run();
-    assert.deepEqual(h.events, ['onboarding-complete', '/(tabs)/dashboard']);
+    assert.deepEqual(h.events, ['onboarding-complete']);
     assert.equal(h.state.trainingMode, 'structured');
   }
 });
 
 test('new verified Pro onboarding creates the personalized spine and target race', async () => {
   const h = harness(false, true); await h.run();
-  assert.deepEqual(h.events, ['initialize', 'goal', 'start', 'race', 'onboarding-complete', '/(tabs)/dashboard']);
+  assert.deepEqual(h.events, ['initialize', 'goal', 'start', 'race', 'onboarding-complete']);
 });

@@ -14,8 +14,10 @@ import {
   View,
 } from 'react-native';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { impactAsync, ImpactFeedbackStyle } from 'expo-haptics';
+import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { useColors } from '../../../src/theme/useColors';
 import { useSettingsStore } from '../../../src/store/settingsStore';
@@ -33,6 +35,7 @@ import { useWeekPlan } from '../../../src/hooks/useWeekPlan';
 import { useScheduledSessions } from '../../../src/hooks/useScheduledSessions';
 import { useExperienceModeAllows } from '../../../src/hooks/useExperienceMode';
 import type { ScheduledSession } from '../../../src/utils/scheduledSessions';
+import { canStartScheduledWorkout } from '../../../src/utils/todayTraining';
 import PickerWheel from '../../../src/components/ui/PickerWheel';
 import {
   endStrengthLiveActivity,
@@ -40,6 +43,7 @@ import {
   strengthLiveActivitySessionId,
   updateStrengthLiveActivity,
 } from '../../../src/lib/strengthLiveActivity';
+import Button from '../../../src/components/ui/Button';
 import InfoButton from '../../../src/components/shared/InfoButton';
 import { useMobilityStore, weeklyCompletionCount, lastCompletedAt } from '../../../src/store/mobilityStore';
 import {
@@ -47,7 +51,7 @@ import {
   MOBILITY_CATEGORY_LABELS,
   MOBILITY_EXERCISES,
 } from '../../../src/constants/mobilityBank';
-import { formatPrescription, representativeRepsForScheme } from '../../../src/utils/prescriptionFormat';
+import { formatPrescription } from '../../../src/utils/prescriptionFormat';
 import type { MobilityCategory } from '../../../src/types/mobility';
 import {
   STRENGTH_PRESET_WORKOUTS,
@@ -59,14 +63,19 @@ import {
   activeStrengthElapsedSeconds,
   useActiveStrengthSessionStore,
 } from '../../../src/store/activeStrengthSessionStore';
-import { displayLabel, displayLabels } from '../../../src/utils/displayLabels';
+import { displayLabel } from '../../../src/utils/displayLabels';
 import { trainingBlockCompletionFromActiveSession } from '../../../src/utils/strengthPersistence';
 import StrengthSetEditor from '../../../src/components/strength/StrengthSetEditor';
+import {
+  StrengthActiveHeader, StrengthCarryForward, StrengthExerciseDisclosure, StrengthExerciseTarget,
+  StrengthWorkoutIntention, useStrengthExerciseDisclosure,
+} from '../../../src/components/strength/StrengthWorkoutCards';
+import { exerciseEffortTarget } from '../../../src/utils/strengthWorkoutIntent';
+import { prepareStrengthFinish, releaseStrengthFinish } from '../../../src/lib/strengthStepBridge';
 import ExerciseAdjustment from '../../../src/components/strength/ExerciseAdjustment';
 import FeatureTourTarget from '../../../src/components/featureTour/FeatureTourTarget';
 import WorkoutLibraryFilters, { LibraryViewSelector } from '../../../src/components/strength/WorkoutLibraryFilters';
 import { emptyWorkoutLibraryFilters, matchesWorkoutLibraryFilters, mobilityLibraryItem, presetLibraryItem, uniqueLibraryTags } from '../../../src/utils/workoutLibraryFilters';
-import { resolveExerciseMetadata } from '../../../src/utils/exerciseCatalog';
 import { useOnboardingStore } from '../../../src/store/onboardingStore';
 import { useCheckInStore } from '../../../src/store/checkInStore';
 import { buildStrengthPresetContext, footImpactProgressionStage, resolveStrengthPresetWorkout } from '../../../src/utils/strengthPresetProgramming';
@@ -245,6 +254,8 @@ function MobilityTabContent({ segment, setSegment, C }: {
 
         <LibraryViewSelector value={libraryView} onChange={setLibraryView} recommendedCount={recommended.length} allLabel="All mobility workouts" />
         <WorkoutLibraryFilters value={filters} onApply={setFilters}
+          countMatches={draft => (libraryView === 'recommended' ? recommended : MOBILITY_WORKOUTS)
+            .filter(workout => matchesWorkoutLibraryFilters(libraryItems.find(item => item.id === workout.id)!, draft)).length}
           categories={CATEGORY_FILTERS.map(value => ({ value, label: MOBILITY_CATEGORY_LABELS[value] }))}
           muscles={uniqueLibraryTags(libraryItems.flatMap(item => item.muscles))} />
         <Text style={[styles.cardLabel, { color: C.textDim, marginBottom: 8 }]}>{libraryView === 'recommended' ? 'RECOMMENDED FOR YOU' : 'ALL MOBILITY WORKOUTS'} · {filteredWorkouts.length}</Text>
@@ -258,19 +269,42 @@ function MobilityTabContent({ segment, setSegment, C }: {
   );
 }
 
-// ─── Strength preset library segment ───────────────────────────────────────────
-//
-// Read-only presentation over STRENGTH_PRESET_WORKOUTS. Mirrors the mobility
-// library pattern above (one selected list, draft/apply filters and cards).
-// The Training Block Workout segment (default tab) remains the primary,
-// personalized program; this is a browsable static library alongside it.
-// Does not touch strengthStore or any engine — Codex wires launch/logging.
-
 const PRESET_CATEGORY_FILTERS: StrengthPresetCategory[] = [ 'gym_barbell', 'dumbbell', 'kettlebell', 'bodyweight',
   'full_body', 'upper_body', 'lower_body', 'runner_strength',
   'pre_run', 'post_run_recovery', 'problem_area',
   'foot_ankle', 'hiking', 'downhill_skiing', 'snowboarding', 'cross_country_skiing', 'mountaineering',
 ];
+
+function PresetFitReveal({ open, C }: { open: boolean; C: ReturnType<typeof useColors> }) {
+  const height = useSharedValue(0);
+  const progress = useSharedValue(0);
+
+  useEffect(() => {
+    progress.value = withTiming(open ? 1 : 0, {
+      duration: 2000,
+      easing: Easing.bezier(0.77, 0, 0.175, 1),
+      reduceMotion: ReduceMotion.System,
+    });
+  }, [open, progress]);
+
+  const clipStyle = useAnimatedStyle(() => ({ height: height.value * progress.value }));
+  const slideStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: height.value * (progress.value - 1) }],
+  }));
+
+  return (
+    <Animated.View style={[presetStyles.fitClip, clipStyle]}
+      accessibilityElementsHidden={!open} importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}>
+      <Animated.View
+        onLayout={event => { height.value = event.nativeEvent.layout.height; }}
+        style={[presetStyles.fitPanel, { backgroundColor: C.cardAlt, borderColor: C.border }, slideStyle]}>
+        <Text style={[presetStyles.fitText, { color: C.textMuted }]}>
+          This workout matches a goal in your training plan.
+        </Text>
+      </Animated.View>
+    </Animated.View>
+  );
+}
 
 function PresetsTabContent({ segment, setSegment, C }: {
   segment: Segment;
@@ -279,7 +313,8 @@ function PresetsTabContent({ segment, setSegment, C }: {
 }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const [libraryView, setLibraryView] = useState<'recommended' | 'all'>('all');
+  const [libraryView, setLibraryView] = useState<'recommended' | 'all'>('recommended');
+  const [openFitId, setOpenFitId] = useState<string | null>(null);
   const [filters, setFilters] = useState(emptyWorkoutLibraryFilters);
   const onboarding = useOnboardingStore(s => s.data);
   const fatigueScore = useAthleteStore(s => s.fatigueScore);
@@ -298,8 +333,6 @@ function PresetsTabContent({ segment, setSegment, C }: {
   const resolvedPresets = useMemo(() => STRENGTH_PRESET_WORKOUTS.map(workout => resolveStrengthPresetWorkout(workout, presetContext)), [presetContext]);
   const allPresets = useMemo(() => resolvedPresets.map(result => result.workout), [resolvedPresets]);
   const libraryItems = useMemo(() => allPresets.map(presetLibraryItem), [allPresets]);
-  const [openPresetId, setOpenPresetId] = useState<string | null>(null);
-  const completedSessions = useStrengthStore(s => s.completedSessions);
 
   const recommended = useMemo(
     () => resolvedPresets.filter(result => result.recommended || result.canStart && result.workout.goalProfiles?.some(profile=>goalPriorities?.includes(profile))).map(result => result.workout),
@@ -309,57 +342,30 @@ function PresetsTabContent({ segment, setSegment, C }: {
     .filter(workout => matchesWorkoutLibraryFilters(libraryItems.find(item => item.id === workout.id)!, filters)),
     [libraryView, recommended, allPresets, filters, libraryItems]);
 
-  function renderPresetCard(preset: PresetStrengthWorkout, key: string) {
-    const open = openPresetId === preset.id;
+  const matchingGoal = libraryView === 'recommended'
+    ? filteredPresets.find(workout => workout.goalProfiles?.some(profile => goalPriorities?.includes(profile)))
+    : undefined;
+  const featured = libraryView === 'recommended' ? matchingGoal ?? filteredPresets[0] : undefined;
+  const catalog = featured ? filteredPresets.filter(workout => workout.id !== featured.id) : filteredPresets;
+  const fitOpen = matchingGoal != null && openFitId === matchingGoal.id;
+
+  function renderPresetRow(preset: PresetStrengthWorkout, isFeatured = false) {
     return (
       <TouchableOpacity
-        key={key}
-        style={[styles.card, { backgroundColor: C.card, borderColor: C.border, marginBottom: 10 }]}
+        key={preset.id}
+        accessibilityRole="button"
+        accessibilityHint="Opens workout details"
+        style={[presetStyles.row, { borderColor: C.border }, isFeatured && presetStyles.featuredRow]}
         activeOpacity={0.8}
-        onPress={() => setOpenPresetId(open ? null : preset.id)}
+        onPress={() => router.push({ pathname: '/(tabs)/strength/preset/[id]', params: { id: preset.id } })}
       >
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-          <View style={{ flex: 1, paddingRight: 10 }}>
-            <Text style={[styles.subTitle, { color: C.text }]}>{preset.title}</Text>
-            <Text style={[{ fontSize: 12, color: C.textMuted, marginTop: 3, lineHeight: 17 }]}>{preset.description}</Text>
-          </View>
-          <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={C.textMuted} />
-        </View>
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-          <Text style={[{ fontSize: 11, color: C.textDim }]}>{preset.durationMin} min</Text>
-          <Text style={[{ fontSize: 11, color: C.textDim }]}>·</Text>
-          <Text style={[{ fontSize: 11, color: C.textDim }]}>{preset.exercises.length} exercises</Text>
-          <Text style={[{ fontSize: 11, color: C.textDim }]}>·</Text>
-          <Text style={[{ fontSize: 11, color: C.textDim, flexShrink: 1 }]} numberOfLines={1}>
-            {displayLabels(preset.equipment)}
+        <View style={presetStyles.rowText}>
+          <Text style={[styles.subTitle, { color: C.text }]}>{preset.title}</Text>
+          <Text style={{ fontSize: 13, color: C.textMuted }}>
+            {preset.durationMin} min · {preset.exercises.length} exercises
           </Text>
         </View>
-        <Text style={{ color: C.textMuted, fontSize: 12, marginTop: 8 }}>{(libraryItems.find(item => item.id === preset.id)?.muscles ?? []).map(displayLabel).join(' · ')}</Text>
-        {open && (
-          <View style={{ marginTop: 10, borderTopWidth: 1, borderTopColor: C.border, paddingTop: 10, gap: 6 }}>
-            {preset.exercises.map(e => (
-              <View key={e.name} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 12, color: C.textMuted }}>{e.name}</Text>
-                  <Text style={{ fontSize: 11, color: C.textDim, marginTop: 2 }}>{resolveExerciseMetadata({ name: e.name }).primaryMuscles.map(displayLabel).join(' · ')}</Text>
-                </View>
-                <Text style={[{ fontSize: 12, fontWeight: '700', color: C.text }]}>{e.sets} × {e.reps}</Text>
-              </View>
-            ))}
-            <TouchableOpacity
-              style={{ marginTop: 8, minHeight: 42, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: C.primary }}
-              onPress={event => {
-                event.stopPropagation();
-                router.push({ pathname: '/(tabs)/strength/preset/[id]', params: { id: preset.id } } as never);
-              }}
-            >
-              <Text style={{ color: C.onPrimary, fontSize: 13, fontWeight: '700' }}>View Preset Details</Text>
-            </TouchableOpacity>
-            {completedSessions.some(id => id.startsWith(`preset_${preset.id}_`)) ? (
-              <Text style={{ color: C.positive, fontSize: 11, marginTop: 2 }}>Previously completed</Text>
-            ) : null}
-          </View>
-        )}
+        <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
       </TouchableOpacity>
     );
   }
@@ -381,25 +387,81 @@ function PresetsTabContent({ segment, setSegment, C }: {
         contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: LAYOUT.screenPadBottom }}
         showsVerticalScrollIndicator={false}
       >
-        <View style={[styles.card, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
-          <Text style={[{ fontSize: 12, color: C.textMuted, lineHeight: 18 }]}>
-            Choose a ready-made session for today. Use filters to find one that fits your muscles, equipment and available time.
-          </Text>
+        <View style={presetStyles.controls}>
+          <View accessibilityRole="tablist" style={presetStyles.tabs}>
+            {(['recommended', 'all'] as const).map(value => {
+              const selected = value === libraryView;
+              return (
+                <TouchableOpacity key={value}
+                  accessibilityRole="tab" accessibilityState={{ selected }}
+                  onPress={() => { setLibraryView(value); setOpenFitId(null); }}
+                  style={[segStyles.btn, presetStyles.tab, {
+                    backgroundColor: selected ? C.primaryDim : C.cardAlt,
+                    borderColor: selected ? C.primary : C.border,
+                  }]}>
+                  <Text style={{ color: selected ? C.text : C.textMuted, fontWeight: '700' }}>
+                    {value === 'recommended' ? 'Recommended' : 'All'}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          {matchingGoal ? (
+            <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: fitOpen }}
+              accessibilityHint={fitOpen ? 'Hides the explanation below the featured workout' : 'Shows the explanation below the featured workout'}
+              onPress={() => {
+                if (useSettingsStore.getState().workoutHapticsEnabled) {
+                  void impactAsync(ImpactFeedbackStyle.Light).catch(() => undefined);
+                }
+                setOpenFitId(fitOpen ? null : matchingGoal.id);
+              }} style={presetStyles.fitButton}>
+              <Text style={{ color: fitOpen ? C.text : C.primary, fontSize: 13, fontWeight: '700' }}>Why this fits</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
-
-        <LibraryViewSelector value={libraryView} onChange={setLibraryView} recommendedCount={recommended.length} allLabel="All presets" />
+        {featured ? (
+          <View style={presetStyles.featureGroup}>
+            <View style={[presetStyles.featured, { backgroundColor: C.card, borderColor: C.border }]}>
+              {renderPresetRow(featured, true)}
+            </View>
+            {matchingGoal ? <PresetFitReveal key={matchingGoal.id} open={fitOpen} C={C} /> : null}
+          </View>
+        ) : null}
         <WorkoutLibraryFilters value={filters} onApply={setFilters}
+          countMatches={draft => (libraryView === 'recommended' ? recommended : allPresets)
+            .filter(workout => matchesWorkoutLibraryFilters(libraryItems.find(item => item.id === workout.id)!, draft)).length}
           categories={PRESET_CATEGORY_FILTERS.map(value => ({ value, label: STRENGTH_PRESET_CATEGORY_LABELS[value] }))}
           muscles={uniqueLibraryTags(libraryItems.flatMap(item => item.muscles))}
           equipment={uniqueLibraryTags(libraryItems.flatMap(item => item.equipment))} />
-        <Text style={[styles.cardLabel, { color: C.textDim, marginBottom: 8 }]}>{libraryView === 'recommended' ? 'RECOMMENDED FOR YOU' : 'ALL PRESETS'} · {filteredPresets.length}</Text>
-        {!filteredPresets.length ? <Text style={{ color: C.textMuted, marginBottom: 16, lineHeight: 19 }}>No presets match these filters. Open Filters to change or clear your choices.</Text> : null}
+        {!filteredPresets.length ? (
+          <Text style={{ color: C.textMuted, marginBottom: 16, lineHeight: 19 }}>
+            {libraryView === 'recommended' && !recommended.length
+              ? 'No recommended presets right now. Browse All to find a workout.'
+              : 'No presets match these filters. Open Filters to change or clear your choices.'}
+          </Text>
+        ) : null}
 
-        {filteredPresets.map(w => renderPresetCard(w, w.id))}
+        {catalog.map(preset => renderPresetRow(preset))}
       </ScrollView>
     </View>
   );
 }
+
+const presetStyles = StyleSheet.create({
+  controls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, marginBottom: 12 },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  tab: { paddingHorizontal: 10, borderWidth: 1 },
+  featureGroup: { marginBottom: 12 },
+  featured: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14 },
+  row: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  featuredRow: { minHeight: 64, borderBottomWidth: 0 },
+  rowText: { flex: 1, gap: 3 },
+  fitButton: { marginLeft: 'auto', minHeight: 44, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: 4 },
+  fitClip: { marginHorizontal: 8, overflow: 'hidden' },
+  fitPanel: { position: 'absolute', top: 0, left: 0, right: 0, padding: 12,
+    borderWidth: 1, borderTopWidth: 0, borderBottomLeftRadius: 12, borderBottomRightRadius: 12 },
+  fitText: { fontSize: 13, lineHeight: 19 },
+});
 
 type ExDef = {
   id: string;
@@ -525,7 +587,8 @@ export default function StrengthScreen() {
   const C = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const [segment, setSegment] = useState<Segment>('strength');
+  const { scheduledSessionId, section } = useLocalSearchParams<{ scheduledSessionId?: string; section?: 'mobility' }>();
+  const [segment, setSegment] = useState<Segment>(section === 'mobility' ? 'mobility' : 'strength');
   useFeatureTour('strength', targetId => {
     if (targetId === 'strength.today') setSegment('strength');
   });
@@ -541,9 +604,8 @@ export default function StrengthScreen() {
   const startActiveStrengthSession = useActiveStrengthSessionStore(s => s.startSession);
   const pauseActiveStrengthSession = useActiveStrengthSessionStore(s => s.pause);
   const resumeActiveStrengthSession = useActiveStrengthSessionStore(s => s.resume);
-  const completeActiveStrengthExercise = useActiveStrengthSessionStore(s => s.completeExercise);
-  const uncompleteActiveStrengthExercise = useActiveStrengthSessionStore(s => s.uncompleteExercise);
   const setActiveStrengthRpe = useActiveStrengthSessionStore(s => s.setExerciseRpe);
+  const goToActiveExercise = useActiveStrengthSessionStore(s => s.goToExercise);
   const setActiveStrengthLoad = useActiveStrengthSessionStore(s => s.setExerciseLoad);
   const addActiveStrengthSet = useActiveStrengthSessionStore(s => s.addSet);
   const removeActiveStrengthSet = useActiveStrengthSessionStore(s => s.removeSet);
@@ -578,14 +640,22 @@ export default function StrengthScreen() {
 
   const autoIndex = useMemo(() => {
     if (strengthEntries.length === 0) return -1;
+    if (scheduledSessionId) return strengthEntries.findIndex(entry =>
+      entry.scheduledSessionId === scheduledSessionId && canStartScheduledWorkout(entry.scheduledSession));
     const todayIdx = strengthEntries.findIndex(e => e.date === todayYMD);
     if (todayIdx !== -1) return todayIdx;
     const nextIdx = strengthEntries.findIndex(e => e.date > todayYMD);
     if (nextIdx !== -1) return nextIdx;
     return strengthEntries.length - 1;
-  }, [strengthEntries, todayYMD]);
+  }, [strengthEntries, todayYMD, scheduledSessionId]);
 
   const [manualIndex, setManualIndex] = useState<number | null>(null);
+  useEffect(() => {
+    if (scheduledSessionId || section === 'mobility') {
+      setManualIndex(null);
+      setSegment(section === 'mobility' ? 'mobility' : 'strength');
+    }
+  }, [scheduledSessionId, section]);
   const activeIndex = manualIndex !== null && strengthEntries.length > 0
     ? ((manualIndex % strengthEntries.length) + strengthEntries.length) % strengthEntries.length
     : autoIndex;
@@ -606,11 +676,14 @@ export default function StrengthScreen() {
   const [timer, setTimer] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const finishingRef = useRef(false);
+  const [savingWorkout, setSavingWorkout] = useState(false);
 
   const [weights, setWeights] = useState<Record<string, number>>({});
   const [completedExercises, setCompletedExercises] = useState<Record<string, boolean>>({});
   const [rpe,     setRpe]     = useState<Record<string, number>>({});
   const [warmupOpen, setWarmupOpen] = useState(false);
+  const disclosure = useStrengthExerciseDisclosure(activeStrengthSession?.workoutInstanceId ?? session?.id ?? '');
+  const strengthPurpose = (ownsActiveTrainingBlock ? activeStrengthSession?.trackingContext?.goal : session?.goal) ?? 'maintenance';
   const [cooldownOpen, setCooldownOpen] = useState(false);
   const [weightPickerFor, setWeightPickerFor] = useState<ExDef | null>(null);
   const [rpePickerFor, setRpePickerFor] = useState<ExDef | null>(null);
@@ -664,7 +737,7 @@ export default function StrengthScreen() {
         setTimer(activeStrengthElapsedSeconds(useActiveStrengthSessionStore.getState().session));
       }, 1000);
     }
-  }, [activeStrengthSession?.workoutId, ownsActiveTrainingBlock, wtUnit]);
+  }, [activeStrengthSession?.workoutInstanceId, activeStrengthSession?.status, ownsActiveTrainingBlock, wtUnit]);
 
   useEffect(() => {
     if (ownsActiveTrainingBlock || strState === 'idle') return;
@@ -675,15 +748,18 @@ export default function StrengthScreen() {
     setStrState('idle');
   }, [ownsActiveTrainingBlock, strState]);
 
-  // Completion is per EXERCISE, not per set: N exercises = N completions,
-  // in the app and from the Lock Screen alike.
   function isExerciseDone(ex: ExDef): boolean {
-    return completedExercises[ex.id] === true;
+    if (!ownsActiveTrainingBlock) return completedExercises[ex.id] === true;
+    const current = activeStrengthSession?.exercises.find(item => item.id === ex.id);
+    return !!current && !current.skipped && (activeStrengthSession!.completedExerciseIds.includes(ex.id)
+      || (current.setEntries.length > 0 && current.setEntries.every(set => set.completed)));
   }
 
   const totalExercises = exercises.length;
   const exercisesCompleted = exercises.reduce((acc, ex) => acc + (isExerciseDone(ex) ? 1 : 0), 0);
-  const currentExercise = exercises.find(ex => !isExerciseDone(ex)) ?? null;
+  const currentExercise = ownsActiveTrainingBlock && activeStrengthSession
+    ? exercises[activeStrengthSession.currentExerciseIndex] ?? null
+    : exercises.find(ex => !isExerciseDone(ex)) ?? null;
 
   // Lock-screen line: name + prescription so the athlete never has to unlock
   // to remember the set scheme.
@@ -695,23 +771,6 @@ export default function StrengthScreen() {
   function nextExerciseName(): string {
     const idx = currentExercise ? exercises.indexOf(currentExercise) : -1;
     return idx >= 0 && idx + 1 < exercises.length ? exercises[idx + 1].name : '';
-  }
-
-  function completeExercise(ex: ExDef) {
-    setCompletedExercises(prev => ({ ...prev, [ex.id]: true }));
-    if (ownsActiveTrainingBlock) {
-      const activeExercise = activeStrengthSession?.exercises.find(item => item.id === ex.id);
-      activeExercise?.setEntries.forEach(setEntry => toggleActiveStrengthSetCompleted(ex.id, setEntry.id, true));
-      completeActiveStrengthExercise(ex.id);
-    }
-  }
-  function undoExercise(ex: ExDef) {
-    setCompletedExercises(prev => ({ ...prev, [ex.id]: false }));
-    if (ownsActiveTrainingBlock) {
-      const activeExercise = activeStrengthSession?.exercises.find(item => item.id === ex.id);
-      activeExercise?.setEntries.forEach(setEntry => toggleActiveStrengthSetCompleted(ex.id, setEntry.id, false));
-      uncompleteActiveStrengthExercise(ex.id);
-    }
   }
 
   function launchTrainingBlock() {
@@ -842,74 +901,11 @@ export default function StrengthScreen() {
     resumeStrideWatchWorkout().catch(() => undefined);
   }
 
-  // "Do My Own Workout" — freeform custom strength, either standalone or
-  // launched against a specific scheduled session (Calendar's action sheet
-  // and the buttons below both call this with/without a linked session).
-  function launchCustomWorkout(target?: { scheduledSessionId: string; scheduledCategory?: string; workoutName?: string }) {
-    if (!activeSessionStoresHydrated()) {
-      Alert.alert('Restoring session', 'StrideOS is restoring your active-session state. Try again in a moment.');
-      return;
-    }
-    const crossDomainConflict = getConflictingActiveSession('strength');
-    if (crossDomainConflict) {
-      Alert.alert(
-        'Another session is active',
-        `${crossDomainConflict.name} is still in progress. Continue it or end it before starting a custom workout.`,
-        [
-          { text: 'Continue Current Session', onPress: () => router.push(crossDomainConflict.route as never) },
-          { text: 'End Previous Session and Start New', style: 'destructive', onPress: () => { void discardActiveSession(crossDomainConflict).then(() => launchCustomWorkout(target)); } },
-          { text: 'Cancel', style: 'cancel' },
-        ],
-      );
-      return;
-    }
-    const launch = () => {
-      startActiveStrengthSession({
-        source: 'custom',
-        workoutId: target?.scheduledSessionId ?? `custom_adhoc_${Date.now()}`,
-        workoutName: target?.workoutName ?? 'Custom Workout',
-        plannedDurationMin: 0,
-        exercises: [],
-        scheduledSessionId: target?.scheduledSessionId,
-        scheduledCategory: target?.scheduledCategory,
-      });
-      const launchedSession = useActiveStrengthSessionStore.getState().session;
-      setStrideWatchWorkoutContext({ unitSystem: units }).catch(() => undefined);
-      startStrideWatchWorkout({
-        workoutKind: target?.scheduledCategory === 'mobility' ? 'mobility' : 'strength',
-        workoutInstanceId: launchedSession?.workoutInstanceId ?? null,
-        title: target?.workoutName ?? 'Custom Workout',
-        environment: 'indoor',
-        targetZone: null,
-      }).catch(() => undefined);
-      router.push('/(tabs)/strength/custom-session' as never);
-    };
-    if (!activeStrengthSession) return launch();
-    Alert.alert(
-      'Another strength session is active',
-      `${activeStrengthSession.workoutName} is still in progress. StrideOS will never end it silently.`,
-      [
-        {
-          text: 'Continue Current Session',
-          onPress: () => router.push(activeStrengthSession.source === 'preset'
-            ? '/(tabs)/strength/preset-session' as never
-            : activeStrengthSession.source === 'custom'
-              ? '/(tabs)/strength/custom-session' as never
-              : '/(tabs)/strength' as never),
-        },
-        {
-          text: 'End Current Session and Start Custom Workout',
-          style: 'destructive',
-          onPress: async () => {
-            await endStrengthLiveActivity().catch(console.warn);
-            await endStrideWatchWorkout().catch(() => undefined);
-            clearActiveStrengthSession();
-            launch();
-          },
-        },
-        { text: 'Cancel', style: 'cancel' },
-      ],
-    );
+  function launchCustomWorkout(target?: { scheduledSessionId: string }) {
+    router.push({
+      pathname: '/(tabs)/strength/saved-workouts',
+      params: target ? { scheduledSessionId: target.scheduledSessionId } : {},
+    });
   }
 
   // Keep the Live Activity in lockstep with the in-app session: every timer
@@ -938,72 +934,34 @@ export default function StrengthScreen() {
   ]);
 
   async function finishSession() {
-    if (ownsActiveTrainingBlock && activeStrengthSession) {
-      if (finishingRef.current) return;
-      const lease = captureOwnerLease();
-      if (!lease || !useStrengthStore.persist.hasHydrated() || useActivityStore.getState().hydrationStatus !== 'ready') { Alert.alert('Workout kept', 'Local history is still restoring for your account. Retry Finish shortly.'); return; }
-      finishingRef.current = true;
-      const snapshot = activeStrengthSession;
-      try {
-        const entry = trainingBlockCompletionFromActiveSession(snapshot, activeStrengthElapsedSeconds(snapshot));
-        logStrengthSession(entry, fatigueScore);
-        await confirmStrengthCompletionSaved(entry.completionKey, lease);
-        if (!ownerLeaseIsCurrent(lease) || useActiveStrengthSessionStore.getState().session?.workoutInstanceId !== snapshot.workoutInstanceId) return;
-        if (intervalRef.current) clearInterval(intervalRef.current);
-        endStrengthLiveActivity().catch(console.warn);
-        endStrideWatchWorkout().catch(() => undefined);
-        clearActiveStrengthSession();
-        setCompletedExercises({}); setTimer(0); setStrState('idle');
-        Alert.alert('Strength logged', `${snapshot.workoutName} was saved to your training history.`);
-      } catch (error) { Alert.alert('Workout kept', error instanceof Error ? error.message : 'Saving could not be confirmed. Retry Finish.'); }
-      finally { finishingRef.current = false; }
-      return;
+    if (!ownsActiveTrainingBlock || !activeStrengthSession || finishingRef.current) return;
+    const lease = captureOwnerLease();
+    if (!lease || !useStrengthStore.persist.hasHydrated() || useActivityStore.getState().hydrationStatus !== 'ready') { Alert.alert('Workout kept', 'Local history is still restoring for your account. Retry Finish shortly.'); return; }
+    finishingRef.current = true;
+    setSavingWorkout(true);
+    try {
+      await prepareStrengthFinish(activeStrengthSession.workoutInstanceId);
+      const snapshot = useActiveStrengthSessionStore.getState().session;
+      if (!ownerLeaseIsCurrent(lease) || snapshot?.workoutInstanceId !== activeStrengthSession.workoutInstanceId) return;
+      if (!snapshot.exercises.some(exercise => !exercise.skipped && exercise.setEntries.some(set => set.completed))) {
+        Alert.alert('Nothing logged yet', 'Complete at least one set before saving.');
+        return;
+      }
+      const entry = trainingBlockCompletionFromActiveSession(snapshot, activeStrengthElapsedSeconds(snapshot));
+      logStrengthSession(entry, fatigueScore);
+      const activityId = await confirmStrengthCompletionSaved(entry.completionKey, lease);
+      if (!ownerLeaseIsCurrent(lease) || useActiveStrengthSessionStore.getState().session?.workoutInstanceId !== snapshot.workoutInstanceId) return;
+      if (intervalRef.current) clearInterval(intervalRef.current);
+      endStrengthLiveActivity().catch(console.warn);
+      endStrideWatchWorkout().catch(() => undefined);
+      clearActiveStrengthSession();
+      setCompletedExercises({}); setTimer(0); setStrState('idle');
+      router.push({ pathname: '/(tabs)/activity/[activityId]', params: { activityId, justSaved: 'new' } });
+    } catch (error) { Alert.alert('Workout kept', error instanceof Error ? error.message : 'Saving could not be confirmed. Retry Finish.'); }
+    finally {
+      void releaseStrengthFinish(activeStrengthSession.workoutInstanceId).catch(console.warn);
+      finishingRef.current = false; setSavingWorkout(false);
     }
-    if (!session || sessionIndexInWeek === -1) return;
-    if (intervalRef.current) clearInterval(intervalRef.current);
-
-    const selectedRpes = exercises.map(ex => rpe[ex.id]).filter((value): value is number => typeof value === 'number');
-    const overallRpe = selectedRpes.length
-      ? Math.round(selectedRpes.reduce((sum, value) => sum + value, 0) / selectedRpes.length)
-      : 7;
-    const durationMinutes = Math.max(1, Math.round(timer / 60));
-    const completionKey = `strength_w${currentWeek}_s${sessionIndexInWeek}`;
-
-    // Exercise-level completion: a completed exercise logs all of its
-    // prescribed sets as done. With nothing marked, treat the whole session
-    // as completed (the athlete finished without ticking boxes).
-    const anyMarked = Object.values(completedExercises).some(Boolean);
-    const loggedExercises = exercises.map(ex => ({
-        exerciseId: ex.id,
-        sets: Array.from({ length: ex.sets }, () => ({
-          reps: representativeRepsForScheme(ex.repScheme, ex.reps) ?? primaryRepCount(ex.reps),
-          load: getWeight(ex) > 0 ? `${getWeight(ex)} ${wtUnit}` : ex.equipment.length === 1 && ex.equipment[0] === 'bodyweight' ? 'BW' : undefined,
-          rpe: rpe[ex.id] ?? overallRpe,
-          completed: anyMarked ? isExerciseDone(ex) : true,
-        })),
-      }));
-
-    logStrengthSession({
-      completionKey,
-      scheduledSessionId: activeEntry?.scheduledSessionId,
-      sessionType: session.sessionType,
-      goal: session.goal,
-      week: currentWeek,
-      plannedDuration: estimatedDurationMin,
-      actualDuration: durationMinutes,
-      exercises: loggedExercises,
-      overallRpe,
-      notes: `${wDef.title} completed from the Strength screen.`,
-      source: 'generated',
-      completionClassification: anyMarked && exercisesCompleted < totalExercises
-        ? 'partial'
-        : 'completed_as_prescribed',
-    }, fatigueScore);
-
-    setCompletedExercises({});
-    setTimer(0);
-    setStrState('idle');
-    Alert.alert('Strength logged', `${wDef.title} was saved to your training history.`);
   }
 
   useEffect(() => {
@@ -1103,9 +1061,15 @@ export default function StrengthScreen() {
         <View style={{ paddingHorizontal: 18 }}>
           <FeatureTourTarget targetId="strength.today" style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
             <Text style={[{ fontSize: 13, color: C.textMuted, lineHeight: 19 }]}>
-              No strength session is scheduled this week — {weekPlan.strengthWeek.phaseNote || 'check back next week.'}
+              {scheduledSessionId ? 'This strength workout is no longer in the current plan.'
+                : `No strength session is scheduled this week — ${weekPlan.strengthWeek.phaseNote || 'check back next week.'}`}
             </Text>
           </FeatureTourTarget>
+          {scheduledSessionId ? <TouchableOpacity
+            onPress={() => router.navigate('/(tabs)/calendar')} accessibilityRole="button"
+            style={{ minHeight: 44, justifyContent: 'center' }}>
+            <Text style={{ color: C.text, fontWeight: '700' }}>Open Calendar</Text>
+          </TouchableOpacity> : null}
           <TouchableOpacity style={[styles.bigBtn, { backgroundColor: C.primaryDim }]} onPress={() => launchCustomWorkout()} activeOpacity={0.8}>
             <Text style={[styles.bigBtnText, { color: C.primary }]}>Do My Own Workout</Text>
           </TouchableOpacity>
@@ -1142,6 +1106,7 @@ export default function StrengthScreen() {
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: LAYOUT.screenPadBottom }}
         showsVerticalScrollIndicator={false}
+        keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
       >
         {/* Progression banner */}
         <View style={[
@@ -1165,8 +1130,12 @@ export default function StrengthScreen() {
           </Text>
         </View>
 
-        {/* Session Timer */}
-        <FeatureTourTarget targetId="strength.today" style={[styles.card, { backgroundColor: C.card, borderColor: C.border, alignItems: 'center' }]}>
+        {ownsActiveTrainingBlock && activeStrengthSession ? (
+          <FeatureTourTarget targetId="strength.today">
+            <StrengthActiveHeader session={activeStrengthSession} elapsed={timer} busy={savingWorkout}
+              onPauseResume={activeStrengthSession.status === 'paused' ? resume : pause} onFinish={() => { void finishSession(); }} />
+          </FeatureTourTarget>
+        ) : <FeatureTourTarget targetId="strength.today" style={[styles.card, { backgroundColor: C.card, borderColor: C.border, alignItems: 'center' }]}>
           <Text style={[styles.cardLabel, { color: C.primary, marginBottom: 3 }]}>TRAINING BLOCK WORKOUT</Text>
           <Text style={[styles.cardLabel, { color: C.textDim }]}>SESSION TIME</Text>
           <Text style={[styles.timerDisplay, { color: C.text }]}>{fmt(timer)}</Text>
@@ -1206,8 +1175,6 @@ export default function StrengthScreen() {
                   style={[styles.smBtn, { backgroundColor: C.cardAlt, marginBottom: 8 }]}
                   onPress={() => launchCustomWorkout({
                     scheduledSessionId: activeEntry!.scheduledSessionId,
-                    scheduledCategory: 'strength',
-                    workoutName: `Custom · ${wDef.title}`,
                   })}
                   activeOpacity={0.8}
                 >
@@ -1219,50 +1186,19 @@ export default function StrengthScreen() {
               </TouchableOpacity>
             </>
           )}
-          {strState === 'active' && (
-            <View style={styles.btnRow}>
-              <TouchableOpacity style={[styles.halfBtn, { backgroundColor: C.warning }]} onPress={pause} activeOpacity={0.8}>
-                <Text style={[styles.bigBtnText, { color: '#14160F' }]}>Pause</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.halfBtn, { backgroundColor: C.critical }]} onPress={finishSession} activeOpacity={0.8}>
-                <Text style={[styles.bigBtnText, { color: '#F3F1E9' }]}>Finish</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-          {strState === 'paused' && (
-            <View style={styles.btnRow}>
-              <TouchableOpacity style={[styles.halfBtn, { backgroundColor: C.positive }]} onPress={resume} activeOpacity={0.8}>
-                <Text style={[styles.bigBtnText, { color: '#14160F' }]}>Resume</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.halfBtn, { backgroundColor: C.critical }]} onPress={finishSession} activeOpacity={0.8}>
-                <Text style={[styles.bigBtnText, { color: '#F3F1E9' }]}>Finish</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </FeatureTourTarget>
+        </FeatureTourTarget>}
+        <StrengthWorkoutIntention purpose={strengthPurpose} exercises={activeStrengthSession && ownsActiveTrainingBlock
+          ? activeStrengthSession.exercises : exercises.map(exercise => ({
+            plannedRpe: exercise.targetRpe, repScheme: exercise.repScheme, equipmentType: mapEquipmentType(exercise.equipment),
+          }))} />
 
-        {/* Warm-Up */}
-        <TouchableOpacity
-          style={[styles.accordionCard, { backgroundColor: C.card, borderColor: C.border }]}
-          onPress={() => setWarmupOpen(o => !o)}
-          activeOpacity={0.8}
-        >
-          <View style={styles.accordionHeader}>
-            <View style={[styles.iconBox, { backgroundColor: C.accentDim }]}>
-              <Ionicons name="time-outline" size={15} color={C.accent} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.subTitle, { color: C.text }]}>Warm-Up</Text>
-              <Text style={[{ fontSize: 11, color: C.textMuted }]}>{WARMUP_MIN} min · Dynamic mobility</Text>
-            </View>
-            <Text style={[{ fontSize: 13, color: C.textDim }]}>{warmupOpen ? '▲' : '▼'}</Text>
-          </View>
-          {warmupOpen && (
-            <View style={[{ borderTopWidth: 1, borderTopColor: C.border, paddingTop: 10 }]}>
-              <Text style={[{ fontSize: 12, color: C.textMuted, lineHeight: 18 }]}>{ownsActiveTrainingBlock ? activeStrengthSession?.trackingContext?.warmupProtocol ?? 'Use the warmup captured or agreed when this workout started.' : session?.warmupProtocol}</Text>
-            </View>
-          )}
-        </TouchableOpacity>
+        <StrengthExerciseDisclosure title="Warm-up" summary={WARMUP_MIN + ' min · Easy movement and lighter sets'}
+          open={warmupOpen} onToggle={() => setWarmupOpen(value => !value)}>
+          <Text style={{ fontSize: 13, color: C.textMuted, lineHeight: 19 }}>
+            {ownsActiveTrainingBlock ? activeStrengthSession?.trackingContext?.warmupProtocol
+              ?? 'Use easy movement and lighter sets before working weight.' : session?.warmupProtocol}
+          </Text>
+        </StrengthExerciseDisclosure>
 
         {/* Exercises */}
         <Text style={[styles.cardLabel, { color: C.textDim, marginBottom: 8 }]}>EXERCISES</Text>
@@ -1283,53 +1219,27 @@ export default function StrengthScreen() {
           const progression = suggestProgression(lastPerformance, ex.sets, readinessLimited, wtUnit, topReps, knownSetup,
             (ownsActiveTrainingBlock ? activeStrengthSession?.workoutId : session?.id)?.startsWith('goal_') && minReps && topReps
               ? { repsMin: minReps, repsMax: topReps, targetRpe: ex.targetRpe, loadTarget: ex.loadTarget, repScheme: ex.repScheme } : undefined);
+          const isOpen = disclosure.isOpen(ex.id, isDone || !!activeExercise?.skipped);
+          const prescription = activeExercise ?? { plannedRpe: ex.targetRpe, repScheme: ex.repScheme, equipmentType: knownSetup };
+          const effort = exerciseEffortTarget(prescription, strengthPurpose);
           return (
-            <View
-              key={ex.id}
-              style={[
-                styles.exCard,
-                {
-                  backgroundColor: isDone ? C.primaryDim : C.card,
-                  borderColor: isDone ? C.primary : isCurrent ? C.accent : C.border,
-                },
-                isCurrent && { borderWidth: 2 },
-              ]}
-            >
-              <View style={{ padding: 14 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-                  <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 3 }}>
-                      <Text style={[{ fontSize: 10, fontWeight: '700', color: C.accent, letterSpacing: 0.4 }]}>{ex.muscles}</Text>
-                      {isCurrent && (
-                        <View style={[{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: C.accent }]}>
-                          <Text style={[{ fontSize: 8, fontWeight: '700', color: C.onPrimary, letterSpacing: 0.4 }]}>CURRENT</Text>
-                        </View>
-                      )}
-                    </View>
-                    <Text style={[styles.subTitle, { color: C.text }]}>{ex.name}</Text>
-                    <Text style={[{ fontSize: 12, color: C.textMuted }]}>{ex.sets} × {ex.reps}{w > 0 ? ` · ${wDisplay}` : ''}{ex.targetRpe !== undefined ? ` · target RPE ${ex.targetRpe}` : ''}</Text>
-                    {lastPerformance && (
-                      <Text style={[{ fontSize: 11, color: C.textDim, marginTop: 2 }]}>
-                        Last time: {lastPerformance.completedSets}×{lastPerformance.reps}
-                        {lastPerformance.load ? ` @ ${lastPerformance.load}` : ''}
-                        {lastPerformance.rpe !== undefined ? ` · RPE ${lastPerformance.rpe}` : ''}
-                      </Text>
-                    )}
-                    {progression && (
-                      <Text style={[{ fontSize: 11, fontWeight: '700', color: C.primary, marginTop: 2 }]}>
-                        ↑ {progression.headline}
-                      </Text>
-                    )}
-                  </View>
-                  <TouchableOpacity
-                    style={[{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: C.cardAlt }]}
-                    onPress={() => setWeightPickerFor(ex)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={[{ fontSize: 11, fontWeight: '700', color: C.text }]}>{wDisplay}</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
+            <StrengthExerciseDisclosure key={ex.id} title={ex.name}
+              status={activeExercise?.skipped ? 'Skipped' : isDone ? 'Completed' : isCurrent && ownsActiveTrainingBlock ? 'Current' : undefined}
+              summary={ex.sets + ' × ' + ex.reps + (effort ? ' · target RPE ' + effort.rpe : '')}
+              open={isOpen} onToggle={() => {
+                disclosure.toggle(ex.id, isDone || !!activeExercise?.skipped);
+                if (!isOpen && !isDone && activeExercise && !activeExercise.skipped) {
+                  goToActiveExercise(activeStrengthSession!.exercises.indexOf(activeExercise));
+                }
+              }}>
+              <StrengthExerciseTarget exercise={prescription} purpose={strengthPurpose} />
+              {activeExercise && <StrengthCarryForward exercise={activeExercise} workoutId={activeStrengthSession!.workoutInstanceId}
+                weightUnit={wtUnit} />}
+              {progression && <Text style={{ fontSize: 12, color: C.textMuted, marginVertical: 6 }}>{progression.headline}</Text>}
+              <TouchableOpacity style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}
+                onPress={() => setWeightPickerFor(ex)} accessibilityRole="button" accessibilityLabel={'Set load for ' + ex.name}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: C.primary }}>{wDisplay}</Text>
+              </TouchableOpacity>
 
               <View style={{ borderTopWidth: 1, borderTopColor: C.border, paddingHorizontal: 16 }}>
                 <ExerciseGuidance key={`${ex.id}:${ex.name}`} content={strengthGuidance({ id: ex.id, name: ex.name, equipment: ex.equipment },
@@ -1350,11 +1260,12 @@ export default function StrengthScreen() {
                     {rpeVal !== undefined ? `${rpeVal} · ${RPE_LABELS[rpeVal] ?? ''}` : 'Tap to set ›'}
                   </Text>
                 </TouchableOpacity>
-                {activeExercise ? (
+                {activeExercise && !activeExercise.skipped ? (
                   <>
                     <ExerciseAdjustment exercise={activeExercise} workoutInstanceId={activeStrengthSession!.workoutInstanceId} />
                     <StrengthSetEditor
                       sets={activeExercise.setEntries}
+                      workoutId={activeStrengthSession!.workoutInstanceId} exerciseId={ex.id} targetRpe={effort?.rpe}
                       equipmentType={activeExercise.equipmentType}
                       weightUnit={wtUnit}
                       onAdd={() => addActiveStrengthSet(ex.id)}
@@ -1417,37 +1328,12 @@ export default function StrengthScreen() {
                       </TouchableOpacity>
                     </View>
                   </>
+                ) : activeExercise?.skipped ? (
+                  <Button size="sm" variant="secondary" label="Undo skip" onPress={() => skipActiveStrengthExercise(ex.id, false)} />
                 ) : null}
               </View>
 
-              {/* Exercise completion — one action per exercise */}
-              <View style={{ paddingHorizontal: 16, paddingBottom: 14 }}>
-                {isDone ? (
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <View style={[{ flex: 1, height: 40, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: C.primary }]}>
-                      <Text style={[{ fontSize: 12, fontWeight: '700', color: C.onPrimary }]}>✓ Exercise Complete</Text>
-                    </View>
-                    <TouchableOpacity
-                      style={[{ paddingHorizontal: 14, height: 40, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardAlt }]}
-                      onPress={() => undoExercise(ex)}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={[{ fontSize: 12, fontWeight: '700', color: C.textMuted }]}>Undo</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <TouchableOpacity
-                    style={[{ height: 44, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: isCurrent ? C.accent : C.cardAlt }]}
-                    onPress={() => completeExercise(ex)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={[{ fontSize: 13, fontWeight: '700', color: isCurrent ? C.onPrimary : C.textMuted }]}>
-                      Complete Exercise
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
+            </StrengthExerciseDisclosure>
           );
         })}
 
@@ -1475,28 +1361,13 @@ export default function StrengthScreen() {
           </View>
         </View> : null}
 
-        {/* Cool-Down */}
-        <TouchableOpacity
-          style={[styles.accordionCard, { backgroundColor: C.card, borderColor: C.border }]}
-          onPress={() => setCooldownOpen(o => !o)}
-          activeOpacity={0.8}
-        >
-          <View style={styles.accordionHeader}>
-            <View style={[styles.iconBox, { backgroundColor: C.primaryDim }]}>
-              <Ionicons name="time-outline" size={15} color={C.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.subTitle, { color: C.text }]}>Cool-Down</Text>
-              <Text style={[{ fontSize: 11, color: C.textMuted }]}>{COOLDOWN_MIN} min · Static stretching</Text>
-            </View>
-            <Text style={[{ fontSize: 13, color: C.textDim }]}>{cooldownOpen ? '▲' : '▼'}</Text>
-          </View>
-          {cooldownOpen && (
-            <View style={[{ borderTopWidth: 1, borderTopColor: C.border, paddingTop: 10 }]}>
-              <Text style={[{ fontSize: 12, color: C.textMuted, lineHeight: 18 }]}>{ownsActiveTrainingBlock ? activeStrengthSession?.trackingContext?.cooldownProtocol ?? 'Finish with comfortable easy movement.' : session?.cooldownProtocol}</Text>
-            </View>
-          )}
-        </TouchableOpacity>
+        <StrengthExerciseDisclosure title="Cool-down" summary={COOLDOWN_MIN + ' min · Easy movement and stretching'}
+          open={cooldownOpen} onToggle={() => setCooldownOpen(value => !value)}>
+          <Text style={{ fontSize: 13, color: C.textMuted, lineHeight: 19 }}>
+            {ownsActiveTrainingBlock ? activeStrengthSession?.trackingContext?.cooldownProtocol
+              ?? 'Finish with comfortable easy movement.' : session?.cooldownProtocol}
+          </Text>
+        </StrengthExerciseDisclosure>
       </FeatureTourScrollView>
 
       {/* Weight Picker */}

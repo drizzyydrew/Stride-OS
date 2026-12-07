@@ -1,3 +1,4 @@
+import DisclosureBody from '../ui/DisclosureBody';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -64,9 +65,9 @@ export default function WatchConnectionStatus({ status, onRetry, ...options }: W
       {!separateControls ? controls : null}
     </View>
     {separateControls ? controls : null}
-    {showDetails && errors.length ? <View style={styles.details}>
+    {showDetails && errors.length ? <DisclosureBody open><View style={styles.details}>
       {errors.map(error => <Text selectable key={error} style={[styles.text, { color: C.warning }]}>{error}</Text>)}
-    </View> : null}
+    </View></DisclosureBody> : null}
   </View>;
 }
 

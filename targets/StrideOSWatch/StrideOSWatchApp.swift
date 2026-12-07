@@ -147,41 +147,47 @@ private struct ActiveWorkoutFace: View {
       }
       .foregroundStyle(StrideWatchPalette.sage)
 
-      Button {
-        workout.cycleMetricPage()
-      } label: {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(workout.metricPageTitle)
-            .font(.system(size: 10, weight: .bold))
-            .foregroundStyle(StrideWatchPalette.steel)
-            .textCase(.uppercase)
-          Spacer(minLength: 0)
-          HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(workout.metricValueLabel)
-              .font(.system(size: 40, weight: .heavy, design: .rounded))
-              .monospacedDigit()
-              .foregroundStyle(.white)
-              .lineLimit(1)
-              .minimumScaleFactor(0.5)
-            if !workout.metricUnitLabel.isEmpty {
-              Text(workout.metricUnitLabel)
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(StrideWatchPalette.clay)
+      if let step = workout.strengthStep, workout.selectedWorkoutKind == .strength {
+        StrideWatchStrengthPanel(step: step)
+          .frame(maxHeight: .infinity)
+      } else {
+        Button {
+          workout.cycleMetricPage()
+        } label: {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(workout.metricPageTitle)
+              .font(.system(size: 10, weight: .bold))
+              .foregroundStyle(StrideWatchPalette.steel)
+              .textCase(.uppercase)
+            Spacer(minLength: 0)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+              Text(workout.metricValueLabel)
+                .font(.system(size: 40, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+              if !workout.metricUnitLabel.isEmpty {
+                Text(workout.metricUnitLabel)
+                  .font(.system(size: 11, weight: .bold))
+                  .foregroundStyle(StrideWatchPalette.clay)
+              }
             }
+            Spacer(minLength: 0)
           }
-          Spacer(minLength: 0)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 8)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .buttonStyle(StrideWatchMetricButtonStyle())
+        .frame(maxHeight: .infinity)
+        .accessibilityLabel("\(workout.metricPage.title), \(workout.metricValueLabel) \(workout.metricUnitLabel). Tap to change metric.")
+        StrideWatchControls()
       }
-      .buttonStyle(StrideWatchMetricButtonStyle())
-      .frame(maxHeight: .infinity)
-      .accessibilityLabel("\(workout.metricPage.title), \(workout.metricValueLabel) \(workout.metricUnitLabel). Tap to change metric.")
-
-      StrideWatchControls()
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    .onAppear { workout.refreshStrengthStep(force: true) }
+    .onChange(of: workout.elapsedSeconds) { _, _ in workout.refreshStrengthStep() }
     .scenePadding(.horizontal)
     // Use the system bottom margin instead of the (larger) container inset so
     // the controls sit the same standard distance from the edge on every size.
@@ -192,6 +198,79 @@ private struct ActiveWorkoutFace: View {
 
 /// Shown on the idle screen after a start: where the last start ended up.
 /// When it did not reach a clean outcome, it names the step the app died in.
+private struct StrideWatchStrengthPanel: View {
+  @EnvironmentObject private var workout: StrideWatchWorkoutManager
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let step: StrideWatchStrengthStep
+
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 1)) { clock in
+      let resting = (step.restEndsAt ?? .distantPast) > clock.date
+      VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 4) {
+          Text(resting ? "Rest" : step.exerciseName)
+            .font(.caption.weight(.bold))
+            .lineLimit(1)
+          Spacer(minLength: 0)
+          if step.exerciseNumber > 0 {
+            Text("\(step.exerciseNumber)/\(step.exerciseCount)")
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(StrideWatchPalette.steel)
+              .accessibilityLabel("Exercise \(step.exerciseNumber) of \(step.exerciseCount)")
+          }
+        }
+        if let deadline = step.restEndsAt, resting {
+          Text(timerInterval: clock.date...deadline, countsDown: true, showsHours: false)
+            .font(.headline.monospacedDigit())
+            .foregroundStyle(StrideWatchPalette.cream)
+            .transition(.opacity)
+        }
+        if let hr = workout.heartRateBpm {
+          Text("\(hr) bpm").font(.caption2.monospacedDigit()).foregroundStyle(StrideWatchPalette.steel)
+        }
+        if let message = workout.strengthStepMessage {
+          Text(message).font(.caption2).lineLimit(2)
+        }
+        Spacer(minLength: 0)
+        if resting || !step.setId.isEmpty {
+          HStack(spacing: 4) {
+            Button {
+              workout.advanceStrengthSet()
+            } label: {
+              Text(workout.strengthStepPending ? "Waiting…" :
+                resting ? "Skip rest" : "Next · Set \(step.setNumber)/\(step.setCount)")
+                .lineLimit(1)
+                .minimumScaleFactor(0.68)
+                .frame(maxWidth: .infinity)
+            }
+            .accessibilityLabel(resting ? "Skip rest" : "Next, mark set \(step.setNumber) of \(step.setCount) complete")
+            .disabled(!workout.isRunning || step.isPaused || workout.strengthStepPending)
+            .buttonStyle(StrideWatchCapsuleButtonStyle(tint: StrideWatchPalette.sage))
+            Button {
+              if workout.isRunning { workout.pauseWorkout() } else { workout.resumeWorkout() }
+            } label: {
+              Image(systemName: workout.isRunning ? "pause.fill" : "play.fill").frame(width: 32, height: 34)
+            }
+            .buttonStyle(StrideWatchCapsuleButtonStyle(tint: StrideWatchPalette.clay, compact: true))
+            .accessibilityLabel(workout.isRunning ? "Pause workout" : "Resume workout")
+            Button(role: .destructive) {
+              workout.endWorkout()
+            } label: {
+              Image(systemName: "stop.fill").frame(width: 32, height: 34)
+            }
+            .buttonStyle(StrideWatchCapsuleButtonStyle(tint: StrideWatchPalette.end, compact: true))
+            .accessibilityLabel("End workout")
+          }
+        } else {
+          StrideWatchControls()
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: resting)
+    }
+  }
+}
+
 private struct StrideWatchStartTrailCard: View {
   let text: String
   let crashed: Bool

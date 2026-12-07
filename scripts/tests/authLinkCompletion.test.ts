@@ -1,3 +1,4 @@
+import { originalAccountSlots } from './helpers/originalAccountSlots';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -47,6 +48,7 @@ async function harness() {
     updateUser: async () => { updates++; await hooks.update?.(); return { error: null }; },
   };
   const sdk = load<typeof import('../../src/lib/supabase')>('src/lib/supabase.ts', {
+    './localAccountSlots': originalAccountSlots({ getAllKeys: async () => [], getItem: async () => null }),
     './localDataOwner': owners,
     'expo-secure-store': { getItemAsync: async (k: string) => values.get(k) ?? null,
       setItemAsync: async (k: string, v: string) => { await hooks.write?.(k, v); values.set(k, v); },
@@ -67,6 +69,8 @@ async function harness() {
     '../store/activityStore': { useActivityStore: noopStore },
   }, globals);
   const store = load<typeof import('../../src/store/authStore')>('src/store/authStore.ts', {
+    '../lib/localAccountSlots': originalAccountSlots(),
+    'react-native': { Platform: { OS: 'ios' } },
     zustand: createRequire(resolve('package.json'))('zustand'), '@supabase/supabase-js': { isAuthRetryableFetchError: () => false },
     'expo-apple-authentication': { addRevokeListener: () => {} }, 'expo-web-browser': {},
     '../lib/appleSignInFlow': {}, '../lib/supabase': sdk, '../lib/localDataOwner': owners, '../lib/authRedirect': redirects,
@@ -184,8 +188,12 @@ test('failed cancellation fence persistence is surfaced and its own cached crede
 test('a different account cannot take over retained history during recovery', async () => {
   const h = await harness(); await h.store.completeAuthLink(link()); const before = h.sdk.localDataOwner.ownerUserId;
   const result = await h.store.completeAuthLink(link('B'));
-  assert.ok(result.error); assert.equal(h.sdk.localDataOwner.ownerUserId, before);
+  assert.ok(result.error);
+  assert.equal(result.accessIssue, 'owner-conflict');
+  assert.equal(h.sdk.localDataOwner.ownerUserId, before);
   assert.equal(h.sdk.localDataOwner.canAccess, false);
+  assert.equal((await h.store.completeAuthLink(link('B'))).accessIssue, 'owner-conflict');
+  assert.equal(h.counters().exchanges, 2, 'duplicate delivery must not consume an already verified link again');
 });
 test('password changes require the verified recovery identity and become one-use after success', async () => {
   const h = await harness(); assert.ok(await h.store.useAuthStore.getState().updatePassword('synthetic-new-password'));

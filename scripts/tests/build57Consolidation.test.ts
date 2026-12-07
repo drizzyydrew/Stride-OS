@@ -372,7 +372,7 @@ test('Achievement and activity sharing use StrideOS PNG card components with mul
   const achievementBadge = read('src/components/achievements/AchievementBadge.tsx');
   const achievementShare = read('src/components/achievements/AchievementShareCard.tsx');
   const activityShare = read('src/components/activity/ActivityShareCard.tsx');
-  const achievementHub = read('app/(tabs)/more/achievements.tsx');
+  const achievementDetail = read('app/(tabs)/more/achievement-detail.tsx');
   const activityDetail = read('app/(tabs)/activity/[activityId].tsx');
 
   assert.match(achievementBadge, /five|chevron|BadgeMotif|STRIDE_LEVEL_DEFINITIONS|StrideOS|>>>>|Polyline/s);
@@ -382,7 +382,7 @@ test('Achievement and activity sharing use StrideOS PNG card components with mul
   assert.match(activityShare, /performance_dark/);
   assert.match(activityShare, /route_story/);
   assert.match(activityShare, /photo_overlay/);
-  assert.match(achievementHub, /shareReportCard/);
+  assert.match(achievementDetail, /shareReportCard/);
   assert.match(activityDetail, /shareReportCard/);
   assert.match(activityDetail, /Create Share PNG/);
   assert.match(achievementShare, /BadgeShareCanvas/);
@@ -392,7 +392,7 @@ test('Achievement and activity sharing use StrideOS PNG card components with mul
 
 test('Health Sync UI is removed while Apple Health connection can remain for workout heart-rate plumbing', () => {
   const more = read('app/(tabs)/more/index.tsx');
-  const settings = read('app/(tabs)/settings/index.tsx');
+  const settings = read('app/(tabs)/settings/details.tsx');
   const tabs = read('app/(tabs)/_layout.tsx');
 
   assert.doesNotMatch(more, /Health Sync/);

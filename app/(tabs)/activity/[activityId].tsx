@@ -1,8 +1,12 @@
+import { captureOwnerLease, ownerLeaseIsCurrent } from '../../../src/lib/localDataOwner';
+import { useOnboardingStore } from '../../../src/store/onboardingStore';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useIsFocused, useRoute, useRouter } from 'expo-router';
 import SafeAreaView from '../../../src/components/layout/PageSafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
+import WorkoutReceipt from '../../../src/components/activity/WorkoutReceipt';
+import { rewardMessage } from '../../../src/utils/trainingRewards';
 
 import { GoalAction, GoalMessage } from '../../../src/components/goals/GoalLifecycleCard';
 import { useProfileStore } from '../../../src/store/profileStore';
@@ -41,7 +45,7 @@ export default function ActivityDetailScreen() {
   const focusSession = useMemo(() => ({ active: focused }), [focused]);
   useLayoutEffect(() => () => { focusSession.active = false; }, [focusSession]);
   // IDs already contain encoded recording lineage; do not URI-decode them again.
-  const { activityId } = (useRoute().params ?? {}) as { activityId?: string | string[] };
+  const { activityId, justSaved } = (useRoute().params ?? {}) as { activityId?: string | string[]; justSaved?: 'new' | 'edited' };
   const activeAthleteId = useProfileStore(state => state.activeAthleteId);
   const activities = useActivityStore(state => state.activities);
   const hydrationStatus = useActivityStore(state => state.hydrationStatus);
@@ -51,6 +55,7 @@ export default function ActivityDetailScreen() {
   const [shareMessage, setShareMessage] = useState<string | null>(shareCardUnavailableReason());
   const [shareInteractionActive, setShareInteractionActive] = useState(false);
   const shareCardRef = useRef<View>(null);
+  const [showReceipt, setShowReceipt] = useState(true);
   const [recovering, setRecovering] = useState(false);
   const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
   const [healthRecoveryOpen, setHealthRecoveryOpen] = useState(false);
@@ -152,8 +157,20 @@ export default function ActivityDetailScreen() {
     </SafeAreaView>
   );
   const activity = resolution.activity;
+  const reward = activity.trainingReward ? rewardMessage(activity.trainingReward) : null;
 
   const summary = buildActivitySummary(activity, units, { dataRich: true });
+  if (justSaved && showReceipt) return (
+    <SafeAreaView style={[s.safe, { backgroundColor: C.bg }]} edges={['top']}>
+      <ScreenHeader title="Workout summary" onBack={() => router.back()} />
+      <ScrollView contentContainerStyle={s.content}>
+        <WorkoutReceipt activity={activity} metrics={summary.primary} title={summary.title}
+          edited={justSaved === 'edited'} onDone={() => router.replace('/(tabs)/dashboard')}
+          onView={() => setShowReceipt(false)} />
+      </ScrollView>
+    </SafeAreaView>
+  );
+
   const healthSplits = buildHealthDistanceSplits(activity, units);
   const outdoorSplits = healthSplits ? healthSplits.splits : buildOutdoorSplits(activity, units);
   const runSplits = outdoorSplits.length ? outdoorSplits.map(split => ({
@@ -165,12 +182,14 @@ export default function ActivityDetailScreen() {
   const descents = snowSegments.filter(segment => segment.kind === 'descent');
 
   async function shareActivity() {
+    const shareLease = captureOwnerLease();
     try {
       setShareMessage(null);
       const result = await shareReportCard(shareCardRef, {
         fileName: `strideos-activity-${activity.id}-${shareVariant}`,
         message: `StrideOS ${summary.title}`,
       });
+      if (result.status === 'shared' && ownerLeaseIsCurrent(shareLease)) useOnboardingStore.getState().updateData({ profileChecklistSharedActivity: true });
       setShareMessage(result.status === 'shared' ? 'Share PNG created.' : result.reason);
     } catch (error) {
       Alert.alert('Share unavailable', error instanceof Error ? error.message : 'StrideOS could not open the share sheet.');
@@ -203,6 +222,12 @@ export default function ActivityDetailScreen() {
         )}
       />
       <ScrollView contentContainerStyle={s.content} scrollEnabled={!shareInteractionActive}>
+        {reward ? (
+          <View style={s.recoveryStatus}>
+            <Text style={[s.recoveryTitle, { color: C.text }]}>{reward.title}</Text>
+            <Text style={[s.body, { color: C.textMuted }]}>{reward.detail}</Text>
+          </View>
+        ) : null}
         {recovering || recoveryMessage ? (
           <View style={s.recoveryStatus} accessibilityLiveRegion="polite">
             {recovering ? <>

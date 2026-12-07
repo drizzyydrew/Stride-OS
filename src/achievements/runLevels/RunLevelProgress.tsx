@@ -1,5 +1,7 @@
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import ProgressBar from '../../components/ui/ProgressBar';
+import { useColors } from '../../theme/useColors';
 import { RUN_LEVEL_DEFINITIONS, type RunLevelDefinition } from './runLevelDefinitions';
 import type { UnitSystem } from '../../store/settingsStore';
 
@@ -29,6 +31,7 @@ export function nextRunLevel(cumulativeMeters: number): RunLevelDefinition | nul
 }
 
 export default function RunLevelProgress({ currentMeters, units, style }: Props) {
+  const C = useColors();
   const current = currentRunLevel(currentMeters);
   const next = nextRunLevel(currentMeters);
   const previousThreshold = current.thresholdMeters;
@@ -37,24 +40,22 @@ export default function RunLevelProgress({ currentMeters, units, style }: Props)
     ? Math.max(0, Math.min(1, (currentMeters - previousThreshold) / Math.max(1, nextThreshold - previousThreshold)))
     : 1;
   const remaining = next ? Math.max(0, next.thresholdMeters - currentMeters) : 0;
+  const remainingLabel = next ? `${formatDistanceMeters(remaining, units)} to ${next.title}` : 'Highest run level reached';
 
   return (
     <View style={[styles.wrap, style]}>
       <View style={styles.header}>
-        <View>
-          <Text style={styles.kicker}>CURRENT LEVEL</Text>
-          <Text style={styles.title}>{current.title}</Text>
+        <View style={styles.level}>
+          <Text style={[styles.kicker, { color: C.textDim }]}>CURRENT LEVEL</Text>
+          <Text accessibilityRole="header" style={[styles.title, { color: C.text }]}>{current.title}</Text>
         </View>
-        <Text style={styles.total}>{formatLifetimeDistance(currentMeters, units)}</Text>
+        <Text style={[styles.total, { color: C.textMuted }]}>{formatLifetimeDistance(currentMeters, units)}</Text>
       </View>
-      <View style={styles.track}>
-        <View style={[styles.fill, { width: `${Math.round(ratio * 100)}%` as `${number}%` }]} />
-      </View>
+      <ProgressBar label="Run Level progress" valueText={remainingLabel} progress={ratio}
+        height={8} color={C.warning} trackColor={C.border} />
       <View style={styles.footer}>
-        <Text style={styles.remaining}>
-          {next ? `${formatDistanceMeters(remaining, units)} to ${next.title}` : 'Highest run level reached'}
-        </Text>
-        <Text style={styles.target}>{next ? formatDistanceMeters(next.thresholdMeters, units) : formatDistanceMeters(current.thresholdMeters, units)}</Text>
+        <Text style={[styles.remaining, { color: C.warning }]}>{remainingLabel}</Text>
+        <Text style={[styles.target, { color: C.textDim }]}>{formatDistanceMeters(nextThreshold, units)}</Text>
       </View>
     </View>
   );
@@ -62,13 +63,12 @@ export default function RunLevelProgress({ currentMeters, units, style }: Props)
 
 const styles = StyleSheet.create({
   wrap: { gap: 8 },
-  header: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
-  kicker: { color: '#8F8A80', fontSize: 9, lineHeight: 12, fontWeight: '900', letterSpacing: 1 },
-  title: { color: '#F3F1EB', fontSize: 17, lineHeight: 22, fontWeight: '900' },
-  total: { color: '#BEB6AA', fontSize: 12, lineHeight: 17, fontWeight: '800', textAlign: 'right', flexShrink: 1 },
-  track: { height: 8, borderRadius: 999, backgroundColor: 'rgba(243, 241, 235, 0.13)', overflow: 'hidden' },
-  fill: { height: '100%', borderRadius: 999, backgroundColor: '#DCC9B1' },
-  footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  remaining: { color: '#DCC9B1', fontSize: 12, lineHeight: 17, fontWeight: '900' },
-  target: { color: '#8F8A80', fontSize: 12, lineHeight: 17, fontWeight: '900' },
+  header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
+  level: { flexShrink: 1 },
+  kicker: { fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  title: { fontSize: 19, fontWeight: '800' },
+  total: { fontSize: 13, fontWeight: '600', flexShrink: 1 },
+  footer: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  remaining: { fontSize: 13, fontWeight: '700', flexShrink: 1 },
+  target: { fontSize: 13, fontWeight: '700', flexShrink: 1 },
 });

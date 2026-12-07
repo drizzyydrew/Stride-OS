@@ -114,6 +114,15 @@ test('inactive membership cannot confirm persisted schedule changes, including r
   allowed = true;
   assert.equal(store.getState().confirmPreview('week').confirmation, 'confirmed');
   assert.equal(store.getState().auditHistory.length, 1);
+
+  const first = store.getState().confirmed.week;
+  store.getState().setPreview({ ...preview, overlays: [{ action: 'moved', scheduledSessionId: 'run' }] });
+  const second = store.getState().confirmPreview('week');
+  assert.deepEqual(Array.from(second.overlays, (overlay: { action: string }) => overlay.action), ['active_recovery', 'moved']);
+  assert.equal(store.getState().undoConfirmed(first, undefined), false, 'a stale Undo cannot erase a later change');
+  assert.equal(store.getState().undoConfirmed(second, first), true);
+  assert.equal(store.getState().confirmed.week, first);
+  assert.equal(store.getState().auditHistory.length, 2, 'Undo keeps the audit records');
 });
 
 

@@ -106,14 +106,14 @@ test('Build 47 shared picker architecture keeps viewport and footer separate and
   assert.match(training, /DistanceHundredthsPickerWheel/);
   assert.match(training, /title="Run distance"/);
   assert.match(training, /title="Race distance"/);
-  assert.match(checkIn, /pendingOtherText/);
-  assert.match(checkIn, /onDraftChange/);
+  assert.match(checkIn, /pendingOther/);
+  assert.match(checkIn, /Other training factor note/);
 });
 
 test('Build 47 shared date component is used for editable calendar dates and manual Activity is date-only', () => {
   const dateField = read('src/components/ui/StrideDateField.tsx');
   const manual = read('app/(tabs)/activity/manual.tsx');
-  const settings = read('app/(tabs)/settings/index.tsx');
+  const settings = read('app/(tabs)/settings/details.tsx');
   const plans = read('app/(tabs)/activity/plans.tsx');
   const onboarding = read('app/onboarding/goal.tsx');
   const calibration = read('app/(tabs)/profile/calibration.tsx');
@@ -141,9 +141,9 @@ test('Build 47 Training Outlook removes duplicated Load while Performance Foreca
   assert.match(dashboard, /Recommended Action/);
   assert.match(dashboard, /History and Confidence/);
   assert.doesNotMatch(dashboard, />Load<\/Text>/);
-  assert.match(dashboard, /PERFORMANCE FORECAST/);
-  assert.match(dashboard, /Forecast Details/);
-  assert.match(dashboard, /About \$\{metric\.label\}/);
+  assert.match(dashboard, /ForecastOverview/);
+  assert.match(dashboard, /performance\/forecast-report/);
+  assert.match(read('app/(tabs)/performance/forecast-report.tsx'), /How it’s calculated/);
 
   const outlook = buildTrainingOutlook({
     activities: [activity({ id: 'old', startTime: NOW - 20 * DAY_MS }), activity({ id: 'recent', startTime: NOW - DAY_MS, trainingLoad: { wholeBody: 120 } as never })],

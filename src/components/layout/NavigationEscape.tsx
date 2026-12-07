@@ -68,12 +68,8 @@ export function useTodayScrollToTop(ref: React.RefObject<ScrollView | null>) {
   }), [context, ref]));
 }
 
-export function FixedNavigationBanner() {
-  const C = useColors();
-  const insets = useSafeAreaInsets();
+export function useLiveWorkoutShortcut(path: string) {
   const router = useRouter();
-  const path = usePathname();
-  const context = useContext(EscapeContext);
   const canAccessLocalData = useAuthStore(state => state.canAccessLocalData);
   const authLoading = useAuthStore(state => state.loading);
   // Primitive selectors keep changing GPS/timer metrics out of the app header.
@@ -101,7 +97,7 @@ export function FixedNavigationBanner() {
       hydrated: sessionsHydrated(),
       canAccessLocalData: useAuthStore.getState().canAccessLocalData && !useAuthStore.getState().loading,
     });
-    if (!target) return;
+    if (!target || target.domain !== live?.domain || target.route !== live.route || target.name !== live.name) return;
     const method = liveWorkoutNavigationMethod(path, target);
     if (target.domain === 'running') {
       const route = { pathname: '/(tabs)/training' as const, params: { tab: 'active' } };
@@ -109,6 +105,16 @@ export function FixedNavigationBanner() {
     } else if (method === 'push') router.push(target.route as never);
     else router.navigate(target.route as never);
   }
+  return live ? { name: live.name, open: returnToLive } : null;
+}
+
+export function FixedNavigationBanner() {
+  const C = useColors();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const path = usePathname();
+  const context = useContext(EscapeContext);
+  const live = useLiveWorkoutShortcut(path);
   const authRoot = path === '/auth/sign-in' || path === '/onboarding' || path === '/onboarding/index';
   const home = path === '/' || path === '/dashboard';
   const sectionRoot = isSectionRoot(path);
@@ -134,7 +140,7 @@ export function FixedNavigationBanner() {
       </View>
       <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.brand, { color: C.textMuted }]}>STRIDEOS</Text>
       <View style={[styles.headerSlot, { alignItems: 'flex-end' }]}>
-        {live ? <Pressable onPress={returnToLive} style={[styles.live, { backgroundColor: C.primaryDim }]}
+        {live ? <Pressable onPress={live.open} style={[styles.live, { backgroundColor: C.primaryDim }]}
           accessibilityRole="button" accessibilityLabel={`Return to live workout: ${live.name}`}
           accessibilityHint="Opens the current workout controls without starting or resuming a workout.">
           <Ionicons name="return-up-back-outline" size={17} color={C.primary} />

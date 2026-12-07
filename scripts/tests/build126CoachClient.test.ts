@@ -168,6 +168,8 @@ function handlerHarness() {
     chat: { owner: 'A', ready: true,retry:async()=>true, append: async (value: SavedCoachMessage) => { appends.push(value); await pending.promise; },
       prune: async () => [message('recover')], markFailed: async () => undefined },
     randomUUID: () => `request-${++sequence}`, setLoading: (value: boolean) => { state.loading = value; },
+    setChatStage: (value: string | null) => { state.chatStage = value; },
+    setSendFailed: (value: boolean) => { state.sendFailed = value; },
     setError: (value: string | null) => { state.error = value; }, setInput: (value: string) => { state.input = value; },
     setFocusAnalysisId: (value: string | null) => { state.focus = value; }, setCoachHealth: (value: unknown) => { state.health = value; },
     warnedBalances: { current: new Set(['A:private-warning']) },

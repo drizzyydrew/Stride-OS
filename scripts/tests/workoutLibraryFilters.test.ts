@@ -53,17 +53,41 @@ type Element = { type: string; props: any };
 function nodes(node: any): Element[] {
   if (!node || typeof node !== 'object') return [];
   if (Array.isArray(node)) return node.flatMap(nodes);
+  if (node.type === 'MuscleTargetGrid') return nodes(muscleGrid(node.props));
   return [node, ...nodes(node.props?.children)];
 }
-function uiHarness() {
+const muscleGrid = compile('src/components/strength/MuscleTargetGrid.tsx', {
+  'react/jsx-runtime': { jsx: (type: string, props: any) => ({ type, props }), jsxs: (type: string, props: any) => ({ type, props }) },
+  'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: (style: unknown) => style } },
+  '../../theme/useColors': { useColors: () => ({}) },
+}).default;
+
+function uiHarness({ reduceMotion = false, hapticsEnabled = true } = {}) {
+  const haptics: string[] = [];
+  const durations: number[] = [];
   const state: any[] = []; let cursor = 0;
   const useState = (initial: any) => { const key = cursor++; if (!(key in state)) state[key] = typeof initial === 'function' ? initial() : initial;
     return [state[key], (next: any) => { state[key] = typeof next === 'function' ? next(state[key]) : next; }]; };
   const jsx = (type: string, props: any) => ({ type, props });
   const ui = compile('src/components/strength/WorkoutLibraryFilters.tsx', {
-    react: { useState }, 'react/jsx-runtime': { jsx, jsxs: jsx },
-    'react-native': { Text: 'Text', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }) },
-    '@expo/ui': { Button: 'Button', Checkbox: 'Checkbox', Collapsible: 'Collapsible', Column: 'Column', Host: 'Host', Text: 'NativeText' },
+    react: { useState, useEffect: (effect: () => void) => effect() },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'react-native': {
+      Text: 'Text', View: 'View', Pressable: 'Pressable', ScrollView: 'ScrollView',
+      StyleSheet: { create: (value: unknown) => value }, useWindowDimensions: () => ({ height: 640 }),
+    },
+    '@expo/ui': { Button: 'Button', Column: 'Column', Host: 'Host' },
+    '@expo/vector-icons': { Ionicons: 'Icon' },
+    'expo-haptics': { ImpactFeedbackStyle: { Light: 'light' }, impactAsync: async (style: string) => { haptics.push(style); } },
+    'react-native-reanimated': {
+      __esModule: true, default: { View: 'AnimatedView' }, Easing: { out: (easing: unknown) => easing }, useReducedMotion: () => reduceMotion,
+      useSharedValue: (value: number) => useState(() => ({ value }))[0],
+      useAnimatedStyle: (callback: () => unknown) => callback(),
+      withTiming: (value: number, options: { duration: number }) => { durations.push(options.duration); return value; },
+    },
+    '../../store/settingsStore': { useSettingsStore: { getState: () => ({ workoutHapticsEnabled: hapticsEnabled }) } },
+    '../ui/Button': { __esModule: true, default: 'Button' },
+    './MuscleTargetGrid': { __esModule: true, default: 'MuscleTargetGrid' },
     '../../theme/useColors': { useColors: () => ({ text: '#fff', textMuted: '#aaa', primary: '#abc', card: '#111', border: '#333' }) },
     '../../store/themeStore': { useThemeMode: () => 'dark' }, '../../utils/displayLabels': { displayLabel: (value: string) => value },
     '../../utils/workoutLibraryFilters': api,
@@ -72,46 +96,77 @@ function uiHarness() {
   const render = () => { cursor = 0; return nodes(ui.default({ value, onApply: (next: any) => { applied.push(next); value = next; },
     categories: [{ value: 'full_body', label: 'Full body' }], muscles: ['hamstrings', 'core'], equipment: ['barbell'] })); };
   const find = (type: string, label: string) => { const node = render().find(item => item.type === type && item.props.label === label); assert.ok(node, `${type}: ${label}`); return node; };
-  const disclosure = () => render().find(item => item.type === 'Collapsible')!;
-  return { ui, render, find, disclosure, applied, value: () => value };
+  const byId = (id: string) => render().find(item => item.props?.testID === id);
+  const control = (id: string) => {
+    const node = byId(id);
+    assert.ok(node, id);
+    return node.props;
+  };
+  const disclosure = () => control('library-filter-toggle');
+  const select = (id: string) => control(id).onPress();
+  return { ui, render, find, byId, control, disclosure, select, applied, haptics, durations, value: () => value };
 }
 
-test('actual native dropdown edits a draft, applies once and collapses; Cancel discards changes and Clear waits for Apply', () => {
+test('filter groups edit a draft, apply once and collapse; closing discards unapplied choices', () => {
   const h = uiHarness();
-  assert.equal(h.disclosure().props.isOpen, false);
-  assert.equal(h.render().some(node => node.type === 'Checkbox'), false);
-  h.disclosure().props.onOpenChange(true);
-  h.find('Checkbox', 'hamstrings').props.onValueChange(true);
-  h.find('Checkbox', 'barbell').props.onValueChange(true);
-  h.find('Checkbox', '30 minutes or less').props.onValueChange(true);
+  assert.equal(h.disclosure().accessibilityState.expanded, false);
+  assert.equal(h.render().find(node => node.type === 'AnimatedView')?.props.accessibilityElementsHidden, true);
+  h.disclosure().onPress();
+  h.select('library-group-muscles');
+  h.select('library-muscles-hamstrings');
+  assert.equal(h.byId('library-equipment-barbell'), undefined);
+  h.select('library-group-equipment');
+  h.select('library-equipment-barbell');
+  h.select('library-group-time');
+  h.select('library-max-30');
+  assert.deepEqual(h.haptics, ['light', 'light', 'light']);
   assert.equal(h.applied.length, 0);
   assert.equal(h.value().maxMinutes, null);
   h.find('Button', 'Apply filters').props.onPress();
   assert.equal(h.applied.length, 1);
-  assert.equal(h.disclosure().props.isOpen, false);
+  assert.equal(h.disclosure().accessibilityState.expanded, false);
   assert.equal(h.value().maxMinutes, 30);
-  assert.equal(h.disclosure().props.label, 'Filters · 3 applied');
-  h.disclosure().props.onOpenChange(true);
-  h.find('Checkbox', 'core').props.onValueChange(true);
-  h.find('Button', 'Cancel').props.onPress();
-  h.disclosure().props.onOpenChange(true);
-  assert.equal(h.find('Checkbox', 'core').props.value, false);
+  assert.equal(h.disclosure().accessibilityLabel, 'Filters · 3 applied');
+  h.disclosure().onPress();
+  h.select('library-group-muscles');
+  h.select('library-muscles-core');
+  h.disclosure().onPress();
+  h.disclosure().onPress();
+  h.select('library-group-muscles');
+  assert.equal(h.control('library-muscles-core').accessibilityState.checked, false);
   h.find('Button', 'Clear choices').props.onPress();
   assert.equal(h.value().maxMinutes, 30);
   h.find('Button', 'Apply filters').props.onPress();
   assert.equal(h.applied.length, 2);
-  assert.equal(h.disclosure().props.isOpen, false);
   assert.equal(api.libraryFilterCount(h.value()), 0);
 });
 
+test('the choices are bounded and the reveal respects Reduce Motion and the haptics setting', () => {
+  const h = uiHarness();
+  h.disclosure().onPress();
+  assert.ok(h.control('library-filter-options').style[1].maxHeight <= 176);
+  h.render().find(node => typeof node.props?.onLayout === 'function')!.props.onLayout({ nativeEvent: { layout: { height: 230 } } });
+  assert.equal(h.render().find(node => node.type === 'AnimatedView')?.props.style[1].height, 230);
+  assert.equal(h.durations.at(-1), 480);
+  h.disclosure().onPress();
+  assert.equal(h.render().find(node => node.type === 'AnimatedView')?.props.style[1].height, 0);
+  assert.equal(h.durations.at(-1), 260);
+  const reduced = uiHarness({ reduceMotion: true, hapticsEnabled: false });
+  reduced.disclosure().onPress();
+  reduced.select('library-categories-full_body');
+  assert.deepEqual(reduced.durations, []);
+  assert.deepEqual(reduced.haptics, []);
+});
+
 test('one maximum duration replaces another and the library view buttons switch to distinct lists', () => {
-  const h = uiHarness(); h.disclosure().props.onOpenChange(true);
-  const previousMaximum = h.find('Checkbox', '30 minutes or less');
-  previousMaximum.props.onValueChange(true);
-  h.find('Checkbox', '15 minutes or less').props.onValueChange(true);
-  previousMaximum.props.onValueChange(false);
-  assert.equal(h.find('Checkbox', '30 minutes or less').props.value, false);
-  h.find('Button', 'Apply filters').props.onPress(); assert.equal(h.value().maxMinutes, 15);
+  const h = uiHarness();
+  h.disclosure().onPress();
+  h.select('library-group-time');
+  h.select('library-max-30');
+  h.select('library-max-15');
+  assert.equal(h.control('library-max-30').accessibilityState.checked, false);
+  h.find('Button', 'Apply filters').props.onPress();
+  assert.equal(h.value().maxMinutes, 15);
   let selected = 'all';
   let result = nodes(h.ui.LibraryViewSelector({ value: selected, onChange: (value: string) => { selected = value; }, recommendedCount: 3, allLabel: 'All presets' }));
   result.find(node => node.props?.label === 'Recommended for you (3)')!.props.onPress();

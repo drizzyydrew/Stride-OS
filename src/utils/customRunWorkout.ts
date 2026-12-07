@@ -1,6 +1,7 @@
 import type { CustomRunDefinition, CustomRunSegment } from '../types/customWorkout';
 import type { RichWorkout, RichWorkoutType, WorkoutSegment } from '../types/workout';
 import type { TrainingZone, WorkoutIntensity, WorkoutType } from '../types/training';
+import { buildNorwegian4x4Segments, NORWEGIAN_4X4_TEMPLATE } from './advancedIntervals';
 
 function formatPace(seconds: number): string {
   const safe = Math.max(1, Math.round(seconds));
@@ -21,7 +22,7 @@ function trimNumber(value: number): string {
   return String(Math.round(value * 100) / 100);
 }
 
-function durationLabel(segment: CustomRunSegment): string {
+export function formatCustomRunSegmentTarget(segment: CustomRunSegment): string {
   if (segment.target === 'distance') {
     const miles = segment.distanceMiles ?? 0;
     if (segment.distanceUnit === 'km') return `${trimNumber(miles * 1.609344)} km`;
@@ -36,10 +37,21 @@ function durationLabel(segment: CustomRunSegment): string {
   return `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, '0')} min`;
 }
 
-function segmentPaceGuide(segment: CustomRunSegment): string {
+export function customRunSegmentPaceGuide(segment: CustomRunSegment): string {
   if (segment.targetPaceSecPerMile) return formatSegmentPace(segment.targetPaceSecPerMile, segment.targetPaceUnit);
   if (segment.targetHrZone) return `Zone ${segment.targetHrZone}`;
   return segment.kind === 'recovery' || segment.kind === 'cooldown' ? 'Easy' : 'By feel';
+}
+
+/** Group adjacent segments for review while preserving repeated work and recovery in order. */
+export function groupCustomRunPhases(segments: readonly CustomRunSegment[]) {
+  const phases: { kind: CustomRunSegment['kind']; segments: CustomRunSegment[] }[] = [];
+  for (const segment of segments) {
+    const phase = phases.at(-1);
+    if (phase?.kind === segment.kind) phase.segments.push(segment);
+    else phases.push({ kind: segment.kind, segments: [segment] });
+  }
+  return phases;
 }
 
 function segmentRpe(zone: number): [number, number] {
@@ -50,16 +62,16 @@ function segmentRpe(zone: number): [number, number] {
   return [8, 10];
 }
 
-function toWorkoutSegment(segment: CustomRunSegment): WorkoutSegment {
+function toWorkoutSegment(segment: CustomRunSegment, paceGuide = customRunSegmentPaceGuide(segment)): WorkoutSegment {
   const hrZone = segment.targetHrZone ?? (segment.kind === 'run' ? 3 : 2);
   const isDistance = segment.target === 'distance';
   return {
     label: segment.label.trim() || 'Segment',
-    duration: durationLabel(segment),
-    paceGuide: segmentPaceGuide(segment),
+    duration: formatCustomRunSegmentTarget(segment),
+    paceGuide,
     hrZone,
     rpe: segmentRpe(hrZone),
-    instructions: `${segment.label.trim() || 'Segment'}: ${durationLabel(segment)} at ${segmentPaceGuide(segment)}.`,
+    instructions: `${segment.label.trim() || 'Segment'}: ${formatCustomRunSegmentTarget(segment)} at ${paceGuide}.`,
     targetMiles: isDistance && (segment.distanceMiles ?? 0) > 0 ? segment.distanceMiles : undefined,
     targetSeconds: !isDistance && (segment.durationMinutes ?? 0) > 0 ? Math.round((segment.durationMinutes ?? 0) * 60) : undefined,
     targetPaceSecPerMile: segment.targetPaceSecPerMile && segment.targetPaceSecPerMile > 0 ? segment.targetPaceSecPerMile : undefined,
@@ -83,6 +95,7 @@ function mapRunType(run: CustomRunDefinition): {
   zone: TrainingZone;
   intensity: WorkoutIntensity;
 } {
+  if (run.runType === 'norwegian_4x4') return { type: 'norwegian_4x4', richType: 'vo2', zone: 'vo2', intensity: 'hard' };
   if (run.runType === 'intervals' || run.runType === 'long_run_strides' || run.runType === 'custom_segments') {
     return { type: 'intervals', richType: 'vo2', zone: 'vo2', intensity: 'hard' };
   }
@@ -104,8 +117,12 @@ function fallbackSegments(run: CustomRunDefinition): CustomRunSegment[] {
 }
 
 export function customRunToRichWorkout(run: CustomRunDefinition): RichWorkout {
-  const segments = run.structuredSegments?.length ? run.structuredSegments : fallbackSegments(run);
-  const mappedSegments = segments.map(toWorkoutSegment);
+  const isNorwegian = run.runType === 'norwegian_4x4';
+  const segments = run.structuredSegments?.length ? run.structuredSegments
+    : isNorwegian ? buildNorwegian4x4Segments() : fallbackSegments(run);
+  const hardEffort = 'Controlled hard effort';
+  const mappedSegments = segments.map(segment => toWorkoutSegment(segment,
+    isNorwegian && segment.kind === 'run' ? hardEffort : undefined));
   // Preserve the athlete's exact order: a leading warmup and trailing cooldown
   // fill those slots; everything else (including extra warmup/cooldown
   // segments) stays in the main set in place. Nothing is dropped or doubled.
@@ -128,6 +145,7 @@ export function customRunToRichWorkout(run: CustomRunDefinition): RichWorkout {
     description: run.segmentSummary,
     type: map.type,
     richType: map.richType,
+    ...(isNorwegian ? { protocol: 'norwegian_4x4', paceTargetSource: 'effort' } as const : {}),
     zone: map.zone,
     durationMinutes: run.durationMinutes,
     targetDistance: run.distanceMiles,
@@ -138,7 +156,7 @@ export function customRunToRichWorkout(run: CustomRunDefinition): RichWorkout {
     intensity: map.intensity,
     paceGuidance: {
       label: 'Custom',
-      targetPace: paces[0] ? formatPace(paces[0]) : 'By feel',
+      targetPace: isNorwegian ? hardEffort : paces[0] ? formatPace(paces[0]) : 'By feel',
       description: run.segmentSummary,
     },
     dayIndex: new Date().getDay(),
@@ -146,17 +164,17 @@ export function customRunToRichWorkout(run: CustomRunDefinition): RichWorkout {
     hrZoneTarget: primaryZone,
     rpeRange: segmentRpe(primaryZone),
     warmup,
-    mainSet: mainSet.length ? mainSet : [mappedSegments[0]!],
+    mainSet,
     cooldown,
     intervals: {
-      setCount: mainSet.length || mappedSegments.length,
+      setCount: isNorwegian ? NORWEGIAN_4X4_TEMPLATE.workIntervals : mainSet.length || mappedSegments.length,
       workLabel: mainSet[0]?.duration ?? mappedSegments[0]?.duration ?? `${run.durationMinutes} min`,
-      restLabel: 'as configured',
+      restLabel: isNorwegian ? `${NORWEGIAN_4X4_TEMPLATE.recoveryDurationMinutes} min easy` : 'as configured',
       workPaceGuide: mainSet[0]?.paceGuide ?? 'By feel',
       workHRZone: primaryZone,
       workRPE: segmentRpe(primaryZone),
       restType: 'jog',
-      totalWorkMin: run.durationMinutes,
+      totalWorkMin: isNorwegian ? NORWEGIAN_4X4_TEMPLATE.workIntervals * NORWEGIAN_4X4_TEMPLATE.workDurationMinutes : run.durationMinutes,
     },
     purpose: run.segmentSummary || 'Custom structured run.',
     instructions: mappedSegments.map(segment => segment.instructions),

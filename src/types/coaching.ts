@@ -1,4 +1,5 @@
 import type { TrainingPhase, ProgressionLevel, WorkoutType } from './training';
+import type { ScheduledWeekProgress } from '../utils/calendarPresentation';
 
 // ─── Insight taxonomy ─────────────────────────────────────────────────────────
 
@@ -54,7 +55,7 @@ export type RaceReadinessDimensions = {
   aerobicBase: number;  // long run consistency + training history depth (0–100)
   speedWork:   number;  // quality session presence + intensity distribution (0–100)
   recovery:    number;  // recovery score + inverse fatigue (0–100)
-  consistency: number;  // week-to-week variance + adherence (0–100)
+  consistency: number | null;  // planned sessions due this week (0–100)
   peaking:     number;  // phase alignment + fatigue trajectory (0–100)
 };
 
@@ -63,6 +64,7 @@ export type RaceReadinessSummary = {
   label:        'race_ready' | 'on_track' | 'needs_work' | 'not_ready';
   confidence:   number;
   dimensions:   RaceReadinessDimensions;
+  planProgress?: ScheduledWeekProgress;
   summary:      string;
   keyInsights:  string[];  // 3 one-sentence observations
 };
@@ -93,6 +95,7 @@ export type CoachingInput = {
   // Training load metrics (derived from history)
   acwr:               number;  // Acute:Chronic Workload Ratio
   adherenceRate:      number;  // 0–1: completed sessions / planned
+  planProgress?:      ScheduledWeekProgress;
   longRunConsistency: number;  // 0–1: fraction of weeks with a long run
   easyProportion:     number;  // 0–1: fraction of sessions at easy/very_easy
   historyWeeks:       number;  // distinct training weeks with completions

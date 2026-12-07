@@ -41,6 +41,13 @@ func eventually(_ predicate: () -> Bool) {
   while !predicate() && Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
   precondition(predicate(), "asynchronous operation did not complete")
 }
+// The ActivityKit reducer is compiled separately for iOS. These transport
+// scenarios must never invoke it while establishing or rejecting a start.
+enum StrideStrengthControl {
+  @MainActor static func perform(workoutInstanceId: String, exerciseId: String, setId: String, action: String) async -> [String: Any] {
+    preconditionFailure("Unexpected strength step in a Watch start scenario")
+  }
+}
 // PRODUCTION_PHONE
 // PRODUCTION_FENCE
 enum HKWorkoutSessionState: Int { case notStarted, running, paused, ended, prepared, stopped }

@@ -28,6 +28,7 @@ import {
 } from '../../lib/strengthLiveActivity';
 import { completeWatchActivityEnd } from '../../lib/outdoorCompletion';
 import { captureOwnerLease, ownerLeaseIsCurrent } from '../../lib/localDataOwner';
+import { startStrengthRuntime } from '../../lib/strengthStepBridge';
 
 type PersistedStore = {
   persist: {
@@ -157,6 +158,7 @@ export default function LiveActivityCommandReconciler() {
   useEffect(() => {
     let cancelled = false;
     let stopPolling: (() => void) | null = null;
+    let stopStrengthRuntime: (() => void) | undefined;
 
     void Promise.all([
       waitForHydration(useActiveRunStore),
@@ -164,6 +166,7 @@ export default function LiveActivityCommandReconciler() {
       waitForHydration(useActiveStrengthSessionStore),
     ]).then(() => {
       if (cancelled) return;
+      stopStrengthRuntime = startStrengthRuntime();
       stopPolling = startControlCommandPolling({
         pause: command => {
           if (runCommandMatches(command)) {
@@ -217,19 +220,16 @@ export default function LiveActivityCommandReconciler() {
           useActiveStrengthSessionStore.getState().resume();
           void publishStrengthState();
         },
-        strength_complete: command => {
-          if (!strengthCommandMatches(command)) return;
-          const source = useActiveStrengthSessionStore.getState().session?.source;
-          useActiveStrengthSessionStore.getState().requestCompletion();
-          router.replace((source === 'preset' ? '/(tabs)/strength/preset-session' : '/(tabs)/strength') as never);
-          void publishStrengthState();
-        },
+        // The old Lock Screen action was ambiguous. Consume its old queue entry
+        // without ending a workout when an earlier widget is still on-screen.
+        strength_complete: () => undefined,
       });
     });
 
     return () => {
       cancelled = true;
       stopPolling?.();
+      stopStrengthRuntime?.();
     };
   }, []);
 

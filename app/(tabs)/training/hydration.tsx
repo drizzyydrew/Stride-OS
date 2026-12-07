@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import SafeAreaView from '../../../src/components/layout/PageSafeAreaView';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import Animated, { FadeInDown, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
+import { Host, Slider } from '@expo/ui';
+import { useThemeMode } from '../../../src/store/themeStore';
 
 import { useColors } from '../../../src/theme/useColors';
 import { useOnboardingStore } from '../../../src/store/onboardingStore';
@@ -15,6 +19,10 @@ import {
 } from '../../../src/store/hydrationPlannerStore';
 import { LAYOUT } from '../../../src/constants/layout';
 import ScreenHeader from '../../../src/components/layout/ScreenHeader';
+import Button from '../../../src/components/ui/Button';
+import DisclosureBody from '../../../src/components/ui/DisclosureBody';
+import FuelPlanCelebration from '../../../src/components/hydration/FuelPlanCelebration';
+import { playNavigationHaptic } from '../../../src/components/layout/PageMotion';
 import PickerWheel from '../../../src/components/ui/PickerWheel';
 import {
   RUN_REMINDER_INTERVALS,
@@ -72,20 +80,23 @@ function showInfo(key: keyof typeof HYDRATION_INFO_COPY) {
 // Press-and-hold auto-repeat so fine-grained (0.01 mi / 1 min) steps are
 // still usable without hundreds of individual taps.
 function useAutoRepeat(fn: () => void) {
+  const latest = useRef(fn);
+  latest.current = fn;
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const timeoutRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  function clear() {
+  const clear = useCallback(() => {
     if (intervalRef.current) clearInterval(intervalRef.current);
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     intervalRef.current = null;
     timeoutRef.current = null;
-  }
+  }, []);
+  useEffect(() => clear, [clear]);
 
   function start() {
-    fn();
+    latest.current();
     timeoutRef.current = setTimeout(() => {
-      intervalRef.current = setInterval(fn, 60);
+      intervalRef.current = setInterval(() => latest.current(), 60);
     }, 420);
   }
 
@@ -120,6 +131,7 @@ function Stepper({
   useEffect(() => setDraft(String(value)), [value]);
 
   function commitDraft() {
+    if (!draft.trim() || draft === String(value)) return;
     const parsed = Number(draft.replace(',', '.'));
     if (Number.isFinite(parsed)) onCommitValue?.(parsed);
     else setDraft(String(value));
@@ -209,6 +221,8 @@ function ChoiceRow<T extends string>({
             <TouchableOpacity
               key={option.value}
               onPress={() => onChange(option.value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
               style={[
                 s.choicePill,
                 { backgroundColor: active ? C.primary : C.cardAlt, borderColor: active ? C.primary : C.border },
@@ -237,15 +251,62 @@ function ResultCard({ label, value, range, note }: { label: string; value: strin
   );
 }
 
+const plannerHeadings = {
+  home: { title: 'Hydration & fuel' },
+  run: { title: 'How far are you running?', step: '1 OF 3 · RUN', progress: 1 },
+  effort: { title: 'How hard will you run?', step: '2 OF 3 · EFFORT', progress: 2 },
+  weather: { title: 'What are the conditions?', step: '3 OF 3 · WEATHER', progress: 3 },
+  plan: { title: 'Your fuel plan' },
+  personalize: { title: 'Personalize' },
+  sweatSettings: { title: 'Sweat & sodium' },
+  fuelSettings: { title: 'Fuel & comfort' },
+  weighIn: { title: 'Weigh in', step: '1 OF 3 · SWEAT TEST', progress: 1 },
+  testFluids: { title: 'Fluids', step: '2 OF 3 · SWEAT TEST', progress: 2 },
+  testTime: { title: 'Time', step: '3 OF 3 · SWEAT TEST', progress: 3 },
+  testResult: { title: 'Sweat rate' },
+  reminders: { title: 'Voice reminders' },
+} satisfies Record<string, { title: string; step?: string; progress?: number }>;
+
+type PlannerView = keyof typeof plannerHeadings;
+
+function PlannerProgress({ step }: { step: number }) {
+  const C = useColors();
+  const [width, setWidth] = useState(0);
+  const position = useSharedValue(Math.max(0, step - 2) / 2);
+  useEffect(() => {
+    position.value = withTiming((step - 1) / 2, { duration: 260, reduceMotion: ReduceMotion.System });
+  }, [position, step]);
+  const marker = useAnimatedStyle(() => ({ transform: [{ translateX: position.value * Math.max(0, width - 16) }] }));
+  return (
+    <View accessible={false} style={s.progressTrack} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+      <View style={[s.progressRule, { backgroundColor: C.border }]} />
+      <Animated.View style={[s.progressMarker, { backgroundColor: C.primary, borderColor: C.bg }, marker]} />
+    </View>
+  );
+}
+
+function PlannerDisclosure({ title, children }: { title: string; children: ReactNode }) {
+  const C = useColors();
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <View style={[s.disclosure, { borderColor: C.border }]}>
+      <Button label={title} onPress={() => setExpanded(value => !value)} expanded={expanded}
+        variant="tertiary" trailingIcon={expanded ? 'chevron-up' : 'chevron-down'} style={s.disclosureButton} />
+      <DisclosureBody open={expanded} style={s.disclosureBody}>{children}</DisclosureBody>
+    </View>
+  );
+}
+
 export default function HydrationScreen({ embedded = false }: { embedded?: boolean }) {
   const C = useColors();
+  const mode = useThemeMode();
   const router = useRouter();
   const units = useSettingsStore(st => st.units);
   const legacyFuelingIntervalMin = useSettingsStore(st => st.fuelingReminderIntervalMin);
   const weightKg = useOnboardingStore(st => st.data.weightKg) || 70;
   const weeklyMileage = useOnboardingStore(st => st.data.weeklyMileage);
   const profile = useProfileStore(st => st.getActiveProfile());
-  const { weather, loading: weatherLoading, refresh: refreshWeather } = useWeather();
+  const { weather, status: weatherStatus, loading: weatherLoading, refreshing: weatherRefreshing, refresh: refreshWeather } = useWeather();
   const planner = useHydrationPlannerStore();
   const {
     distanceMi, durationMin, tempF, humidityPct, weatherSource, effort,
@@ -280,7 +341,56 @@ export default function HydrationScreen({ embedded = false }: { embedded?: boole
   const setSweatRateLh = (next: number | ((value: number) => number)) =>
     updateInputs({ sweatRateLh: typeof next === 'function' ? next(sweatRateLh) : next });
   const [pickerFor, setPickerFor] = useState<'hydration' | 'fuel' | null>(null);
-  const [recalculatedFlash, setRecalculatedFlash] = useState(false);
+  const params = useLocalSearchParams<{ view?: string }>();
+  const remindersEntry = !embedded && params.view === 'reminders';
+  const [view, setView] = useState<PlannerView>(remindersEntry ? 'reminders' : 'home');
+  const [reminderTab, setReminderTab] = useState<'hydration' | 'fuel'>('hydration');
+  const [hasPlan, setHasPlan] = useState(false);
+  const [showCelebration, setShowCelebration] = useState(false);
+  const [testReturn, setTestReturn] = useState<'home' | 'personalize'>('home');
+  const [remindersReturn, setRemindersReturn] = useState<'home' | 'plan'>('home');
+  const reducedMotion = useReducedMotion();
+
+  const finishPlan = useCallback(() => {
+    setHasPlan(true);
+    setShowCelebration(false);
+    setView('plan');
+  }, []);
+
+  function goTo(next: PlannerView) {
+    if (next !== view) playNavigationHaptic();
+    setView(next);
+  }
+
+  function startSweatTest(returnTo: 'home' | 'personalize') {
+    setTestReturn(returnTo);
+    goTo('weighIn');
+  }
+
+  function goBack() {
+    if (showCelebration) {
+      finishPlan();
+      return;
+    }
+    switch (view) {
+      case 'run': goTo(hasPlan ? 'plan' : 'home'); break;
+      case 'effort': goTo('run'); break;
+      case 'weather': goTo('effort'); break;
+      case 'plan': goTo('home'); break;
+      case 'personalize': goTo(hasPlan ? 'plan' : 'home'); break;
+      case 'sweatSettings':
+      case 'fuelSettings': goTo('personalize'); break;
+      case 'weighIn': goTo(testReturn); break;
+      case 'testFluids': goTo('weighIn'); break;
+      case 'testTime': goTo('testFluids'); break;
+      case 'testResult': goTo('testTime'); break;
+      case 'reminders':
+        if (remindersEntry) router.back();
+        else goTo(remindersReturn);
+        break;
+      case 'home': router.back(); break;
+    }
+  }
 
   useEffect(() => {
     if (!migratedLegacyFuelInterval) {
@@ -311,19 +421,13 @@ export default function HydrationScreen({ embedded = false }: { embedded?: boole
     });
   }
 
-  function handleRecalculate() {
-    if (weatherSource === 'current_location') refreshWeather();
-    setRecalculatedFlash(true);
-    setTimeout(() => setRecalculatedFlash(false), 1400);
-  }
-
   const easyPaceSecPerMi = useMemo(() => {
     const zones = profile?.calibration?.paceZones;
     const easy = zones ? Object.values(zones).find(zone => zone.label.toLowerCase().includes('easy')) : undefined;
     return easy?.maxSecPerMi ?? estimateEasyPaceSecPerMi(weeklyMileage);
   }, [profile, weeklyMileage]);
 
-  const autoDuration = Math.round(distanceMi * easyPaceSecPerMi / 60);
+  const autoDuration = Math.max(1, Math.round(distanceMi * easyPaceSecPerMi / 60));
   const actualDuration = durationMin ?? autoDuration;
   const measuredSweatRate = useMemo(() => calculateMeasuredSweatRate({
     preWeightKg: sweatTestPreWeightKg,
@@ -413,80 +517,250 @@ export default function HydrationScreen({ embedded = false }: { embedded?: boole
   const hydrationCueOz = Math.max(1, Math.round(plan.hourly.fluidOz * hydrationReminderIntervalMin / 60));
   const fuelCueG = Math.max(1, Math.round((plan.hourly.carbsG * fuelReminderIntervalMin / 60) / 5) * 5);
 
-  return (
-    <SafeAreaView style={[s.safe, { backgroundColor: C.bg }]} edges={embedded ? [] : ['top']}>
-      {!embedded ? (
-        <ScreenHeader
-          eyebrow="RUNNING"
-          title="Hydration Plan"
-          onBack={() => router.back()}
-        />
-      ) : null}
+  const isWeatherBusy = weatherLoading || weatherRefreshing;
+  const weatherFromLocation = weatherSource === 'current_location';
+  const weatherUnavailable = weatherFromLocation && !isWeatherBusy && weatherStatus !== 'ok';
+  const cardStyle = [s.card, { backgroundColor: C.card, borderColor: C.border }];
+  const distanceInWeather = `${distanceLabel} · ${actualDuration} min`;
+  const detailsLink = (title: string, onPress: () => void) => (
+    <Button label={title} onPress={onPress} variant="secondary" trailingIcon="chevron-forward" />
+  );
 
-      <KeyboardAvoidingView style={s.keyboardAvoid} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView
-        contentContainerStyle={[s.scroll, { paddingBottom: embedded ? 32 : LAYOUT.screenPadBottom }]}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
-      >
-        {/* ── Known athlete data and personalization come first. ── */}
-        <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[s.sectionLabel, { color: C.textDim }]}>PERSONALIZATION + KNOWN DATA</Text>
-          <Text style={[s.inputHint, { color: C.textMuted }]}>Body weight from profile: {weightLabel}</Text>
-          <Text style={[s.dividerText, { color: C.text }]}>Measured sweat rate</Text>
-          <Text style={[s.inputHint, { color: C.textMuted }]}>
-            A pre/post-run weigh-in is distinct from estimated sweatiness. Fluid consumed is added and urine output is subtracted.
+  const planPage = (
+    <View style={s.flow}>
+      <Text style={[s.inputHint, { color: C.textMuted }]}>{distanceInWeather} · {tempF}°F</Text>
+      <View style={cardStyle}>
+        {[
+          ['Fluid', fluidHourlyValue],
+          ['Carbs', `${plan.hourly.carbsG} g${PER_HOUR_UNIT}`],
+          ['Sodium', `${plan.hourly.sodiumMg} mg${PER_HOUR_UNIT}`],
+        ].map(([label, value]) => (
+          <View key={label} style={[s.targetRow, { borderBottomColor: C.border }]}>
+            <Text style={[s.inputLabel, { color: C.text }]}>{label}</Text>
+            <Text style={[s.inputLabel, { color: C.primary }]}>{value}</Text>
+          </View>
+        ))}
+      </View>
+      {plan.warnings.length > 0 ? <Text style={[s.warning, { color: C.critical }]}>{plan.warnings[0]}</Text> : null}
+      <PlannerDisclosure title="Ranges & totals">
+        <View style={s.resultGrid}>
+          <ResultCard
+            label="CARBS"
+            value={`${plan.hourly.carbsG} g${PER_HOUR_UNIT}`}
+            range={`${plan.range.carbsLowG}-${plan.range.carbsHighG} g${PER_HOUR_UNIT}`}
+            note={`${plan.totals.carbsG} g total`}
+          />
+          <ResultCard
+            label="FLUID"
+            value={fluidHourlyValue}
+            range={fluidHour}
+            note={fluidTotal}
+          />
+          <ResultCard
+            label="SODIUM"
+            value={`${plan.hourly.sodiumMg} mg${PER_HOUR_UNIT}`}
+            range={`${plan.range.sodiumLowMg}-${plan.range.sodiumHighMg} mg${PER_HOUR_UNIT}`}
+            note={`${plan.hourly.sodiumMgPerL} ${CONCENTRATION_UNIT} drink`}
+          />
+        </View>
+      </PlannerDisclosure>
+      <PlannerDisclosure title="Before, during & after">
+          <Text style={[s.body, { color: C.textMuted }]}>- Hydration cues: every {hydrationReminderIntervalMin} minutes, approximately {hydrationCueOz} oz each.</Text>
+          <Text style={[s.body, { color: C.textMuted }]}>- Fuel cues: every {fuelReminderIntervalMin} minutes, approximately {fuelCueG} g carbohydrate each.</Text>
+          {plan.execution.map(item => (
+            <Text key={item} style={[s.body, { color: C.textMuted }]}>- {item}</Text>
+          ))}
+          <Text style={[s.dividerText, { color: C.text }]}>Before</Text>
+          <Text style={[s.body, { color: C.textMuted }]}>
+            {plan.preRun
+              ? `${plan.preRun.fluidMl[0]}-${plan.preRun.fluidMl[1]} ml with sodium ${plan.preRun.timing}`
+              : 'Start normally hydrated. No special preload needed for this run.'}
           </Text>
+          <Text style={[s.dividerText, { color: C.text }]}>After</Text>
+          <Text style={[s.body, { color: C.textMuted }]}>
+            Rehydrate about {plan.postRun.estimatedFluidL[0]}-{plan.postRun.estimatedFluidL[1]} L over the next few hours. {plan.postRun.sodiumGuidance}
+          </Text>
+      </PlannerDisclosure>
+      <PlannerDisclosure title="Confidence & safety">
+        <Text style={[s.body, { color: C.text }]}>{plan.confidence.label} confidence · {plan.confidence.score}/100</Text>
+        <Text style={[s.body, { color: C.textMuted }]}>Profile weight {weightLabel} · {humidityPct}% humidity</Text>
+        <Text style={[s.body, { color: C.textMuted }]}>{planExplanation}</Text>
+          <Text style={[s.body, { color: C.textMuted }]}>
+            {sweatRateMode === 'known' ? 'Measured' : 'Estimated'} sweat rate: {plan.physiology.sweatRateLh} L{PER_HOUR_UNIT} · Sweat sodium: {plan.physiology.sweatSodiumMgL} {CONCENTRATION_UNIT} · Projected bodyweight loss: {plan.totals.projectedBodyWeightLossPct}%
+          </Text>
+          <Text style={[s.body, { color: C.textMuted }]}>
+            mg/L describes sodium concentration in sweat or fluid. mg/hr describes the total sodium consumed each hour.
+          </Text>
+          {plan.warnings.map(item => (
+            <Text key={item} style={[s.warning, { color: C.critical }]}>- {item}</Text>
+          ))}
+          {plan.notes.map(item => (
+            <Text key={item} style={[s.body, { color: C.textMuted }]}>- {item}</Text>
+          ))}
+          <Text style={[s.disclaimer, { color: C.textMuted }]}>
+            This is a performance-planning estimate, not medical advice. Test it in training and do not force fluid beyond thirst or gut comfort. Manual review is recommended if anything here doesn't match how you actually feel on the run.
+          </Text>
+      </PlannerDisclosure>
+      {detailsLink('Voice reminders', () => { setRemindersReturn('plan'); goTo('reminders'); })}
+      {detailsLink('Personalize plan', () => goTo('personalize'))}
+      <Button label="Edit run details" onPress={() => goTo('run')} variant="tertiary" />
+    </View>
+  );
+
+  let page: ReactNode;
+  switch (view) {
+    case 'home':
+      page = <>
+        <Text style={[s.inputHint, { color: C.textMuted }]}>Plan what to drink and eat on your next run.</Text>
+        <Button label={hasPlan ? 'View fuel plan' : 'Build a fuel plan'} onPress={() => goTo(hasPlan ? 'plan' : 'run')} />
+        {detailsLink('Personalize', () => goTo('personalize'))}
+        {detailsLink('Measure sweat rate', () => startSweatTest('home'))}
+        {detailsLink('Voice reminders', () => { setRemindersReturn('home'); goTo('reminders'); })}
+      </>;
+      break;
+    case 'run':
+      page = <>
+        <View style={cardStyle}>
           <Stepper
-            label="Pre-run weight"
-            value={sweatTestPreWeightKg == null ? '' : fmt(sweatTestPreWeightKg, 1)}
-            unit="kg"
-            onMinus={() => updateInputs({ sweatTestPreWeightKg: Math.max(20, (sweatTestPreWeightKg ?? weightKg) - 0.1) })}
-            onPlus={() => updateInputs({ sweatTestPreWeightKg: Math.min(250, (sweatTestPreWeightKg ?? weightKg) + 0.1) })}
-            onCommitValue={value => updateInputs({ sweatTestPreWeightKg: Math.max(20, Math.min(250, value)) })}
+            label="Distance"
+            value={units === 'metric' ? fmt(distanceMi * 1.609344, 2) : formatMi(distanceMi)}
+            unit={units === 'metric' ? 'km' : 'mi'}
+            onMinus={() => setDistanceMi(v => Math.max(0.1, Math.round((v - DISTANCE_STEP_MI) * 100) / 100))}
+            onPlus={() => setDistanceMi(v => Math.round((v + DISTANCE_STEP_MI) * 100) / 100)}
+            onCommitValue={value => setDistanceMi(Math.max(0.1, Math.round((units === 'metric' ? value / 1.609344 : value) * 100) / 100))}
+            hint="Hold +/- to move faster."
           />
-          <Stepper
-            label="Post-run weight"
-            value={sweatTestPostWeightKg == null ? '' : fmt(sweatTestPostWeightKg, 1)}
-            unit="kg"
-            onMinus={() => updateInputs({ sweatTestPostWeightKg: Math.max(20, (sweatTestPostWeightKg ?? weightKg) - 0.1) })}
-            onPlus={() => updateInputs({ sweatTestPostWeightKg: Math.min(250, (sweatTestPostWeightKg ?? weightKg) + 0.1) })}
-            onCommitValue={value => updateInputs({ sweatTestPostWeightKg: Math.max(20, Math.min(250, value)) })}
+          {durationMin === null ? (
+            <>
+              <View style={[s.targetRow, { borderBottomColor: C.border }]}>
+                <Text style={[s.inputLabel, { color: C.text }]}>Estimated duration</Text>
+                <Text style={[s.inputLabel, { color: C.primary }]}>{actualDuration} min</Text>
+              </View>
+              <Button label="Set time manually" onPress={() => setDurationMin(autoDuration)} variant="tertiary" size="sm" />
+            </>
+          ) : (
+            <>
+              <Stepper
+                label="Duration"
+                value={actualDuration}
+                unit="min"
+                hint="Hold + or − to adjust faster."
+                onMinus={() => setDurationMin(v => Math.max(1, (v ?? autoDuration) - DURATION_STEP_MIN))}
+                onPlus={() => setDurationMin(v => (v ?? autoDuration) + DURATION_STEP_MIN)}
+                onCommitValue={value => setDurationMin(Math.max(1, Math.round(value)))}
+              />
+              <Button label="Use estimated time" onPress={() => setDurationMin(null)} variant="tertiary" size="sm" />
+            </>
+          )}
+        </View>
+        <Button label="Continue" onPress={() => goTo('effort')} />
+      </>;
+      break;
+    case 'effort':
+      page = <>
+        <View style={cardStyle}>
+          <Text style={[s.summaryTitle, { color: C.text }]}>{effort} / 10</Text>
+          <Text accessibilityLiveRegion="polite" style={[s.inputHint, { color: C.textMuted }]}>
+            {effort <= 3 ? 'Easy' : effort <= 6 ? 'Moderate' : effort <= 8 ? 'Hard' : 'Very hard'}
+          </Text>
+          <Host colorScheme={mode} seedColor={C.primary} style={s.effortSlider}>
+            <Slider min={1} max={10} step={1} value={effort} onValueChange={setEffort}
+              testID="hydration-planned-effort"
+              modifiers={process.env.EXPO_OS === 'ios'
+                ? [require('@expo/ui/swift-ui/modifiers').accessibilityLabel('Planned effort')]
+                : undefined} />
+          </Host>
+          <View style={s.effortLabels}>
+            <Text style={[s.inputHint, { color: C.textMuted }]}>Easy</Text>
+            <Text style={[s.inputHint, { color: C.textMuted }]}>Max effort</Text>
+          </View>
+        </View>
+        <View style={cardStyle}>
+          <ChoiceRow
+            label="Fueling approach"
+            value={goal}
+            onChange={setGoal}
+            options={[
+              { value: 'finish', label: 'Lighter' },
+              { value: 'strong', label: 'Standard' },
+              { value: 'race_limit', label: 'Race' },
+            ]}
           />
-          <Stepper
-            label="Fluid consumed"
-            value={fmt(sweatTestFluidConsumedL, 2)}
-            unit="L"
-            onMinus={() => updateInputs({ sweatTestFluidConsumedL: Math.max(0, sweatTestFluidConsumedL - 0.05) })}
-            onPlus={() => updateInputs({ sweatTestFluidConsumedL: Math.min(5, sweatTestFluidConsumedL + 0.05) })}
-            onCommitValue={value => updateInputs({ sweatTestFluidConsumedL: Math.max(0, Math.min(5, value)) })}
+          <Text style={[s.inputHint, { color: C.textMuted }]}>
+            {goal === 'finish' ? 'A lighter starting target for an easy effort.'
+              : goal === 'strong' ? 'A steady fueling target for training.'
+              : 'A race-oriented target limited by your tolerance.'}
+          </Text>
+        </View>
+        <Button label="Continue" onPress={() => goTo('weather')} />
+      </>;
+      break;
+    case 'weather':
+      page = <>
+        <View style={cardStyle}>
+          <ChoiceRow label="Weather source" value={weatherSource}
+            onChange={value => { if (value === 'current_location') useCurrentLocation(); else setWeatherSource(value); }}
+            options={[{ value: 'current_location', label: 'Use location' }, { value: 'manual', label: 'Enter manually' }]}
           />
-          <Stepper
-            label="Test duration"
-            value={sweatTestDurationMin}
-            unit="min"
-            onMinus={() => updateInputs({ sweatTestDurationMin: Math.max(1, sweatTestDurationMin - 1) })}
-            onPlus={() => updateInputs({ sweatTestDurationMin: Math.min(360, sweatTestDurationMin + 1) })}
-            onCommitValue={value => updateInputs({ sweatTestDurationMin: Math.max(1, Math.min(360, Math.round(value))) })}
+          {weatherFromLocation ? (
+            <View style={s.flow}>
+              {isWeatherBusy ? <ActivityIndicator color={C.primary} /> : null}
+              <Text accessibilityLiveRegion="polite" style={[s.inputHint, { color: C.textMuted }]}>
+                {isWeatherBusy ? 'Checking local weather…'
+                  : weatherUnavailable ? 'Local weather is unavailable. Try again or enter conditions manually.'
+                  : `${tempF}°F · ${humidityPct}% humidity`}
+              </Text>
+              {weatherUnavailable ? <Button label="Try again" onPress={useCurrentLocation} variant="secondary" size="sm" /> : null}
+            </View>
+          ) : <>
+            <Stepper
+            label="Temperature"
+            value={tempF}
+            unit="F"
+            hint="Manual entry switches away from current-location weather."
+            onMinus={() => { setTempF(v => Math.max(-20, v - 1)); setWeatherSource('manual'); }}
+            onPlus={() => { setTempF(v => Math.min(130, v + 1)); setWeatherSource('manual'); }}
+            onCommitValue={value => { setTempF(Math.max(-20, Math.min(130, Math.round(value)))); setWeatherSource('manual'); }}
           />
-          <Stepper
-            label="Urine output"
-            value={fmt(sweatTestUrineOutputL, 2)}
-            unit="L"
-            onMinus={() => updateInputs({ sweatTestUrineOutputL: Math.max(0, sweatTestUrineOutputL - 0.05) })}
-            onPlus={() => updateInputs({ sweatTestUrineOutputL: Math.min(3, sweatTestUrineOutputL + 0.05) })}
-            onCommitValue={value => updateInputs({ sweatTestUrineOutputL: Math.max(0, Math.min(3, value)) })}
+            <Stepper
+            label="Humidity"
+            value={humidityPct}
+            unit="%"
+            hint="Live when current location is on; editable in manual mode."
+            onMinus={() => { setHumidityPct(v => Math.max(0, v - 1)); setWeatherSource('manual'); }}
+            onPlus={() => { setHumidityPct(v => Math.min(100, v + 1)); setWeatherSource('manual'); }}
+            onCommitValue={value => { setHumidityPct(Math.max(0, Math.min(100, Math.round(value)))); setWeatherSource('manual'); }}
           />
-          {measuredSweatRate != null ? (
-            <TouchableOpacity
-              style={[s.measureResult, { backgroundColor: C.primaryDim, borderColor: C.primary }]}
-              onPress={() => updateInputs({ sweatRateMode: 'known', sweatRateLh: measuredSweatRate })}
-            >
-              <Text style={[s.inputLabel, { color: C.primary }]}>Measured Sweat Rate: {measuredSweatRate} L/hr</Text>
-              <Text style={[s.inputHint, { color: C.textMuted }]}>Tap to use this result in the plan.</Text>
-            </TouchableOpacity>
-          ) : null}
+          </>}
+        </View>
+        <Button label="See my plan" disabled={weatherFromLocation && (weatherUnavailable || isWeatherBusy)} onPress={() => {
+          playNavigationHaptic();
+          if (reducedMotion || hasPlan) finishPlan();
+          else setShowCelebration(true);
+        }} />
+      </>;
+      break;
+    case 'plan': page = planPage; break;
+    case 'personalize':
+      page = <>
+        {detailsLink('Sweat & sodium', () => goTo('sweatSettings'))}
+        {detailsLink('Fuel & comfort', () => goTo('fuelSettings'))}
+        {detailsLink('Measure sweat rate', () => startSweatTest('personalize'))}
+        <Button label="Reset planner inputs" icon="refresh-outline" variant="tertiary" onPress={() => {
+          Alert.alert('Reset planner inputs?', 'Restore the default fuel planning and reminder settings.', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Reset', style: 'destructive', onPress: () => {
+              handleReset();
+              setHasPlan(false);
+              goTo('home');
+            } },
+          ]);
+        }} />
+      </>;
+      break;
+    case 'sweatSettings':
+      page = <View style={cardStyle}>
+        <Text style={[s.inputHint, { color: C.textMuted }]}>Profile weight {weightLabel}</Text>
           <ChoiceRow
             label="Sweat rate"
             value={sweatRateMode}
@@ -548,6 +822,12 @@ export default function HydrationScreen({ embedded = false }: { embedded?: boole
             onPlus={() => updateInputs({ sweatSodiumMgL: Math.min(2500, (sweatSodiumMgL ?? 900) + 50) })}
             onCommitValue={value => updateInputs({ sweatSodiumMgL: Math.max(100, Math.min(2500, Math.round(value))) })}
           />
+
+        <Button label="Done" onPress={() => goTo('personalize')} />
+      </View>;
+      break;
+    case 'fuelSettings':
+      page = <View style={cardStyle}>
           <ChoiceRow
             label="Cramping tendency"
             value={cramping}
@@ -619,268 +899,177 @@ export default function HydrationScreen({ embedded = false }: { embedded?: boole
               The plan uses a conservative starting estimate until tolerance is tested in training.
             </Text>
           )}
-          <ChoiceRow
-            label="Goal"
-            value={goal}
-            onChange={setGoal}
-            options={[
-              { value: 'finish', label: 'Finish' },
-              { value: 'strong', label: 'Strong' },
-              { value: 'race_limit', label: 'Race' },
-            ]}
+
+        <Button label="Done" onPress={() => goTo('personalize')} />
+      </View>;
+      break;
+    case 'weighIn':
+      page = <>
+        <View style={cardStyle}>
+          <Stepper
+            label="Pre-run weight"
+            value={sweatTestPreWeightKg == null ? '' : fmt(sweatTestPreWeightKg, 1)}
+            unit="kg"
+            onMinus={() => updateInputs({ sweatTestPreWeightKg: Math.max(20, (sweatTestPreWeightKg ?? weightKg) - 0.1) })}
+            onPlus={() => updateInputs({ sweatTestPreWeightKg: Math.min(250, (sweatTestPreWeightKg ?? weightKg) + 0.1) })}
+            onCommitValue={value => updateInputs({ sweatTestPreWeightKg: Math.max(20, Math.min(250, value)) })}
+          />
+          <Stepper
+            label="Post-run weight"
+            value={sweatTestPostWeightKg == null ? '' : fmt(sweatTestPostWeightKg, 1)}
+            unit="kg"
+            onMinus={() => updateInputs({ sweatTestPostWeightKg: Math.max(20, (sweatTestPostWeightKg ?? weightKg) - 0.1) })}
+            onPlus={() => updateInputs({ sweatTestPostWeightKg: Math.min(250, (sweatTestPostWeightKg ?? weightKg) + 0.1) })}
+            onCommitValue={value => updateInputs({ sweatTestPostWeightKg: Math.max(20, Math.min(250, value)) })}
           />
         </View>
-
-        {/* ── Run details and environment. ── */}
-        <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[s.sectionLabel, { color: C.textDim }]}>QUICK INPUTS</Text>
+        <Button label="Continue" onPress={() => {
+          const current = useHydrationPlannerStore.getState();
+          if (current.sweatTestPreWeightKg && current.sweatTestPostWeightKg) goTo('testFluids');
+          else Alert.alert('Enter both weights', 'Add your weight before and after the run to continue.');
+        }} />
+      </>;
+      break;
+    case 'testFluids':
+      page = <>
+        <View style={cardStyle}>
           <Stepper
-            label="Distance"
-            value={units === 'metric' ? fmt(distanceMi * 1.609344, 2) : formatMi(distanceMi)}
-            unit={units === 'metric' ? 'km' : 'mi'}
-            onMinus={() => setDistanceMi(v => Math.max(0.1, Math.round((v - DISTANCE_STEP_MI) * 100) / 100))}
-            onPlus={() => setDistanceMi(v => Math.round((v + DISTANCE_STEP_MI) * 100) / 100)}
-            onCommitValue={value => setDistanceMi(Math.max(0.1, Math.round((units === 'metric' ? value / 1.609344 : value) * 100) / 100))}
-            hint="Hold +/- to move faster."
+            label="Fluid consumed"
+            value={fmt(sweatTestFluidConsumedL, 2)}
+            unit="L"
+            onMinus={() => updateInputs({ sweatTestFluidConsumedL: Math.max(0, sweatTestFluidConsumedL - 0.05) })}
+            onPlus={() => updateInputs({ sweatTestFluidConsumedL: Math.min(5, sweatTestFluidConsumedL + 0.05) })}
+            onCommitValue={value => updateInputs({ sweatTestFluidConsumedL: Math.max(0, Math.min(5, value)) })}
           />
           <Stepper
-            label="Duration"
-            value={actualDuration}
+            label="Urine output"
+            hint="Leave at zero if none."
+            value={fmt(sweatTestUrineOutputL, 2)}
+            unit="L"
+            onMinus={() => updateInputs({ sweatTestUrineOutputL: Math.max(0, sweatTestUrineOutputL - 0.05) })}
+            onPlus={() => updateInputs({ sweatTestUrineOutputL: Math.min(3, sweatTestUrineOutputL + 0.05) })}
+            onCommitValue={value => updateInputs({ sweatTestUrineOutputL: Math.max(0, Math.min(3, value)) })}
+          />
+        </View>
+        <Button label="Continue" onPress={() => goTo('testTime')} />
+      </>;
+      break;
+    case 'testTime':
+      page = <>
+        <View style={cardStyle}><Stepper
+            label="Test duration"
+            value={sweatTestDurationMin}
             unit="min"
-            hint={durationMin === null ? 'Auto-estimated from easy pace. Tap +/- to set manually.' : 'Manual duration. Hold +/- to move faster.'}
-            onMinus={() => setDurationMin(v => Math.max(1, (v ?? autoDuration) - DURATION_STEP_MIN))}
-            onPlus={() => setDurationMin(v => (v ?? autoDuration) + DURATION_STEP_MIN)}
-            onCommitValue={value => setDurationMin(Math.max(1, Math.round(value)))}
-          />
-          <Stepper
-            label="Effort"
-            value={effort}
-            unit="/10"
-            onMinus={() => setEffort(v => Math.max(1, v - 1))}
-            onPlus={() => setEffort(v => Math.min(10, v + 1))}
-          />
+            onMinus={() => updateInputs({ sweatTestDurationMin: Math.max(1, sweatTestDurationMin - 1) })}
+            onPlus={() => updateInputs({ sweatTestDurationMin: Math.min(360, sweatTestDurationMin + 1) })}
+            onCommitValue={value => updateInputs({ sweatTestDurationMin: Math.max(1, Math.min(360, Math.round(value))) })}
+          /></View>
+        <Button label="Calculate sweat rate" onPress={() => goTo('testResult')} />
+      </>;
+      break;
+    case 'testResult':
+      page = measuredSweatRate != null ? <>
+        <View style={cardStyle}>
+          <Text style={[s.summaryTitle, { color: C.primary }]}>{measuredSweatRate} L{PER_HOUR_UNIT}</Text>
+          <Text style={[s.inputHint, { color: C.textMuted }]}>Based on your weigh-in, fluid intake, urine output, and time.</Text>
         </View>
-
-        <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[s.sectionLabel, { color: C.textDim }]}>WEATHER</Text>
-          <View style={s.weatherRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={[s.inputLabel, { color: C.text }]}>{tempF} F</Text>
-              <Text style={[s.inputHint, { color: C.textMuted }]}>
-                {weatherSource === 'current_location'
-                  ? (weatherLoading ? 'Fetching current location weather…' : 'Using current location weather.')
-                  : 'Manual entry.'}
-              </Text>
-            </View>
-            <TouchableOpacity
-              onPress={useCurrentLocation}
-              style={[s.locationBtn, { backgroundColor: weatherSource === 'current_location' ? C.primaryDim : C.cardAlt, borderColor: weatherSource === 'current_location' ? C.primary : C.border }]}
-            >
-              {weatherLoading && weatherSource === 'current_location' ? (
-                <ActivityIndicator size="small" color={C.primary} />
-              ) : (
-                <Ionicons name="locate-outline" size={16} color={weatherSource === 'current_location' ? C.primary : C.textMuted} />
-              )}
-              <Text style={[s.locationBtnTxt, { color: weatherSource === 'current_location' ? C.primary : C.textMuted }]}>
-                Use current location
-              </Text>
-            </TouchableOpacity>
-          </View>
-          <Stepper
-            label="Temperature"
-            value={tempF}
-            unit="F"
-            hint="Manual entry switches away from current-location weather."
-            onMinus={() => { setTempF(v => Math.max(-20, v - 1)); setWeatherSource('manual'); }}
-            onPlus={() => { setTempF(v => Math.min(130, v + 1)); setWeatherSource('manual'); }}
-            onCommitValue={value => { setTempF(Math.max(-20, Math.min(130, Math.round(value)))); setWeatherSource('manual'); }}
-          />
-          <Stepper
-            label="Humidity"
-            value={humidityPct}
-            unit="%"
-            hint="Live when current location is on; editable in manual mode."
-            onMinus={() => { setHumidityPct(v => Math.max(0, v - 1)); setWeatherSource('manual'); }}
-            onPlus={() => { setHumidityPct(v => Math.min(100, v + 1)); setWeatherSource('manual'); }}
-            onCommitValue={value => { setHumidityPct(Math.max(0, Math.min(100, Math.round(value)))); setWeatherSource('manual'); }}
-          />
-        </View>
-
-        <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[s.sectionLabel, { color: C.textDim }]}>VOICE REMINDERS</Text>
-          <Text style={[s.inputHint, { color: C.textMuted }]}>
-            Hydration and fuel are scheduled independently during a run. When both are due, StrideOS combines the reminders and speaks the cue types enabled in Voice Coaching.
-          </Text>
+        <Button label="Use this measurement" onPress={() => {
+          updateInputs({ sweatRateMode: 'known', sweatRateLh: measuredSweatRate });
+          goTo(testReturn);
+        }} />
+      </> : <>
+        <Text style={[s.inputHint, { color: C.textMuted }]}>We couldn’t calculate a sweat rate. Check both weights, how much you drank, and the test duration.</Text>
+        <Button label="Review weigh-in" onPress={() => goTo('weighIn')} />
+      </>;
+      break;
+    case 'reminders': {
+      const drink = reminderTab === 'hydration';
+      const enabled = drink ? hydrationReminderEnabled : fuelReminderEnabled;
+      const interval = drink ? hydrationReminderIntervalMin : fuelReminderIntervalMin;
+      const recommended = drink ? hydrationReminderRecommendedMin : fuelReminderRecommendedMin;
+      const selection = drink ? hydrationReminderSelection : fuelReminderSelection;
+      const label = drink ? 'Hydration' : 'Fuel';
+      page = <>
+        <ChoiceRow label="Reminder type" value={reminderTab} onChange={setReminderTab}
+          options={[{ value: 'hydration', label: 'Hydration' }, { value: 'fuel', label: 'Fuel' }]} />
+        <View style={cardStyle}>
           <View style={s.reminderRow}>
             <View style={s.inputCopy}>
-              <Text style={[s.inputLabel, { color: C.text }]}>Hydration reminder</Text>
+              <Text style={[s.inputLabel, { color: C.text }]}>{label} cues</Text>
               <Text style={[s.inputHint, { color: C.textMuted }]}>
-                Every {hydrationReminderIntervalMin} min · approximately {hydrationCueOz} oz per cue
+                About {drink ? `${hydrationCueOz} oz` : `${fuelCueG} g carbohydrate`} per cue
               </Text>
             </View>
-            <Switch
-              accessibilityLabel="Enable hydration voice reminders"
-              value={hydrationReminderEnabled}
-              onValueChange={value => updateInputs({ hydrationReminderEnabled: value })}
-              trackColor={{ false: C.border, true: C.primaryDim }}
-              thumbColor={hydrationReminderEnabled ? C.primary : C.textDim}
-            />
+            <Switch accessibilityLabel={`Enable ${label.toLowerCase()} voice reminders`} value={enabled}
+              onValueChange={value => updateInputs(drink ? { hydrationReminderEnabled: value } : { fuelReminderEnabled: value })}
+              trackColor={{ false: C.border, true: C.primaryDim }} thumbColor={enabled ? C.primary : C.textDim} />
           </View>
-          <TouchableOpacity
-            style={[s.intervalButton, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-            onPress={() => setPickerFor('hydration')}
-          >
-            <Text style={[s.inputLabel, { color: C.text }]}>Hydration interval</Text>
-            <Text style={[s.intervalValue, { color: C.primary }]}>
-              {hydrationReminderIntervalMin} min · {hydrationReminderSelection === 'recommended' ? 'Recommended' : 'Override'}
-            </Text>
+          <TouchableOpacity style={[s.intervalButton, { backgroundColor: C.cardAlt, borderColor: C.border }]}
+            onPress={() => setPickerFor(reminderTab)} accessibilityRole="button">
+            <Text style={[s.inputLabel, { color: C.text }]}>Every</Text>
+            <Text style={[s.intervalValue, { color: C.primary }]}>{interval} min</Text>
           </TouchableOpacity>
-          {hydrationReminderSelection === 'override' ? (
-            <TouchableOpacity onPress={() => updateInputs({
-              hydrationReminderSelection: 'recommended',
-              hydrationReminderIntervalMin: hydrationReminderRecommendedMin,
-            })}>
-              <Text style={[s.recommendLink, { color: C.primary }]}>Use recommended {hydrationReminderRecommendedMin}-minute interval</Text>
-            </TouchableOpacity>
-          ) : null}
-          <View style={s.reminderRow}>
-            <View style={s.inputCopy}>
-              <Text style={[s.inputLabel, { color: C.text }]}>Fuel reminder</Text>
-              <Text style={[s.inputHint, { color: C.textMuted }]}>
-                Every {fuelReminderIntervalMin} min · approximately {fuelCueG} g carbohydrate per cue
-              </Text>
-            </View>
-            <Switch
-              accessibilityLabel="Enable fuel voice reminders"
-              value={fuelReminderEnabled}
-              onValueChange={value => updateInputs({ fuelReminderEnabled: value })}
-              trackColor={{ false: C.border, true: C.primaryDim }}
-              thumbColor={fuelReminderEnabled ? C.primary : C.textDim}
-            />
+          {selection === 'override' ? (
+            <Button label={`Use recommended · ${recommended} min`} variant="tertiary" size="sm"
+              onPress={() => updateInputs(drink
+                ? { hydrationReminderSelection: 'recommended', hydrationReminderIntervalMin: recommended }
+                : { fuelReminderSelection: 'recommended', fuelReminderIntervalMin: recommended })} />
+          ) : (
+            <Text style={[s.inputHint, { color: C.textMuted }]}>Recommended for this run</Text>
+          )}
+        </View>
+        <Button label={`Test ${label.toLowerCase()} cue`} icon="volume-high-outline" disabled={!enabled}
+          onPress={() => {
+            const state = enqueueRunReminderVoice(drink ? hydrationCueOz : undefined, drink ? undefined : fuelCueG, true);
+            if (state === 'unavailable') Alert.alert('Voice unavailable', 'Try this preview on your phone.');
+            if (state === 'suppressed') Alert.alert('Voice cue unavailable', 'Check that the reminder is enabled in Voice Coaching.');
+          }} />
+        <Text style={[s.inputHint, { color: C.textMuted }]}>
+          {drink ? `Fuel cues · ${fuelReminderEnabled ? 'On' : 'Off'}` : `Hydration cues · ${hydrationReminderEnabled ? 'On' : 'Off'}`}
+        </Text>
+      </>;
+      break;
+    }
+  }
+
+  const heading: { title: string; step?: string; progress?: number } = plannerHeadings[view];
+  const pageBody = (content: ReactNode, title: string, overline?: string, onBack?: () => void, progress?: number) => (
+    <>
+      {embedded ? (
+        <View style={s.embeddedHeader}>
+          {onBack ? <Button label="Back" icon="chevron-back" size="icon" variant="tertiary" onPress={onBack} /> : null}
+          <View style={s.inputCopy}>
+            {overline ? <Text style={[s.sectionLabel, { color: C.textDim }]}>{overline}</Text> : null}
+            <Text accessibilityRole="header" style={[s.screenTitle, { color: C.text }]}>{title}</Text>
           </View>
-          <TouchableOpacity
-            style={[s.intervalButton, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-            onPress={() => setPickerFor('fuel')}
-          >
-            <Text style={[s.inputLabel, { color: C.text }]}>Fuel interval</Text>
-            <Text style={[s.intervalValue, { color: C.primary }]}>
-              {fuelReminderIntervalMin} min · {fuelReminderSelection === 'recommended' ? 'Recommended' : 'Override'}
-            </Text>
-          </TouchableOpacity>
-          {fuelReminderSelection === 'override' ? (
-            <TouchableOpacity onPress={() => updateInputs({
-              fuelReminderSelection: 'recommended',
-              fuelReminderIntervalMin: fuelReminderRecommendedMin,
-            })}>
-              <Text style={[s.recommendLink, { color: C.primary }]}>Use recommended {fuelReminderRecommendedMin}-minute interval</Text>
-            </TouchableOpacity>
-          ) : null}
-          <TouchableOpacity
-            style={[s.testVoiceBtn, { borderColor: C.primary }]}
-            onPress={() => {
-              if (!hydrationReminderEnabled && !fuelReminderEnabled) {
-                Alert.alert('Voice reminders are off', 'Enable hydration, fuel, or both reminders before testing the spoken cue.');
-                return;
-              }
-              const state = enqueueRunReminderVoice(
-                hydrationReminderEnabled ? hydrationCueOz : undefined,
-                fuelReminderEnabled ? fuelCueG : undefined,
-                true,
-              );
-              if (state === 'unavailable') Alert.alert('Voice unavailable', 'Try this preview on your phone.');
-              if (state === 'suppressed') Alert.alert('Voice cue unavailable', 'Check that the reminder is enabled in your current Voice Coaching mode.');
-            }}
-          >
-            <Ionicons name="volume-high-outline" size={17} color={C.primary} />
-            <Text style={[s.controlBtnTxt, { color: C.primary }]}>Test Voice</Text>
-          </TouchableOpacity>
         </View>
-
-        <View style={s.controlsRow}>
-          <TouchableOpacity onPress={handleRecalculate} style={[s.controlBtn, s.controlBtnPrimary, { backgroundColor: C.primaryDim, borderColor: C.primary }]}>
-            <Ionicons name={recalculatedFlash ? 'checkmark' : 'calculator-outline'} size={16} color={C.primary} />
-            <Text style={[s.controlBtnTxt, { color: C.primary }]}>{recalculatedFlash ? 'Recalculated' : 'Recalculate'}</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* ── Hydration Plan: the primary visual, shown after inputs are set ── */}
-        <View style={[s.summaryCard, { backgroundColor: C.primaryDim, borderColor: C.primary }]}>
-          <Text style={[s.summaryEyebrow, { color: C.primary }]}>YOUR HYDRATION PLAN</Text>
-          <Text style={[s.summaryTitle, { color: C.text }]}>
-            {distanceLabel} · {actualDuration} min · {tempF} F
-          </Text>
-          <Text style={[s.summaryMeta, { color: C.textMuted }]}>
-            Body weight {weightLabel} · {plan.confidence.label} ({plan.confidence.score}/100)
-          </Text>
-          <Text style={[s.summaryMeta, { color: C.textMuted }]}>
-            Hydration every {hydrationReminderIntervalMin} min · Fuel every {fuelReminderIntervalMin} min · {weatherSource === 'current_location' ? 'Current-location' : 'Manual'} weather · {humidityPct}% humidity
-          </Text>
-          <Text style={[s.summaryWhy, { color: C.text }]}>{planExplanation}</Text>
-        </View>
-
-        <View style={s.resultGrid}>
-          <ResultCard
-            label="CARBS"
-            value={`${plan.hourly.carbsG} g${PER_HOUR_UNIT}`}
-            range={`${plan.range.carbsLowG}-${plan.range.carbsHighG} g${PER_HOUR_UNIT}`}
-            note={`${plan.totals.carbsG} g total`}
-          />
-          <ResultCard
-            label="FLUID"
-            value={fluidHourlyValue}
-            range={fluidHour}
-            note={fluidTotal}
-          />
-          <ResultCard
-            label="SODIUM"
-            value={`${plan.hourly.sodiumMg} mg${PER_HOUR_UNIT}`}
-            range={`${plan.range.sodiumLowMg}-${plan.range.sodiumHighMg} mg${PER_HOUR_UNIT}`}
-            note={`${plan.hourly.sodiumMgPerL} ${CONCENTRATION_UNIT} drink`}
-          />
-        </View>
-
-        <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[s.sectionLabel, { color: C.textDim }]}>EXECUTION</Text>
-          <Text style={[s.body, { color: C.textMuted }]}>- Hydration cues: every {hydrationReminderIntervalMin} minutes, approximately {hydrationCueOz} oz each.</Text>
-          <Text style={[s.body, { color: C.textMuted }]}>- Fuel cues: every {fuelReminderIntervalMin} minutes, approximately {fuelCueG} g carbohydrate each.</Text>
-          {plan.execution.map(item => (
-            <Text key={item} style={[s.body, { color: C.textMuted }]}>- {item}</Text>
-          ))}
-          <Text style={[s.dividerText, { color: C.text }]}>Before</Text>
-          <Text style={[s.body, { color: C.textMuted }]}>
-            {plan.preRun
-              ? `${plan.preRun.fluidMl[0]}-${plan.preRun.fluidMl[1]} ml with sodium ${plan.preRun.timing}`
-              : 'Start normally hydrated. No special preload needed for this run.'}
-          </Text>
-          <Text style={[s.dividerText, { color: C.text }]}>After</Text>
-          <Text style={[s.body, { color: C.textMuted }]}>
-            Rehydrate about {plan.postRun.estimatedFluidL[0]}-{plan.postRun.estimatedFluidL[1]} L over the next few hours. {plan.postRun.sodiumGuidance}
-          </Text>
-        </View>
-
-        <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[s.sectionLabel, { color: C.textDim }]}>SAFETY + CONFIDENCE</Text>
-          <Text style={[s.body, { color: C.textMuted }]}>
-            {sweatRateMode === 'known' ? 'Measured' : 'Estimated'} sweat rate: {plan.physiology.sweatRateLh} L{PER_HOUR_UNIT} · Sweat sodium: {plan.physiology.sweatSodiumMgL} {CONCENTRATION_UNIT} · Projected bodyweight loss: {plan.totals.projectedBodyWeightLossPct}%
-          </Text>
-          <Text style={[s.body, { color: C.textMuted }]}>
-            mg/L describes sodium concentration in sweat or fluid. mg/hr describes the total sodium consumed each hour.
-          </Text>
-          {plan.warnings.map(item => (
-            <Text key={item} style={[s.warning, { color: C.critical }]}>- {item}</Text>
-          ))}
-          {plan.notes.map(item => (
-            <Text key={item} style={[s.body, { color: C.textMuted }]}>- {item}</Text>
-          ))}
-          <Text style={[s.disclaimer, { color: C.textMuted }]}>
-            This is a performance-planning estimate, not medical advice. Test it in training and do not force fluid beyond thirst or gut comfort. Manual review is recommended if anything here doesn't match how you actually feel on the run.
-          </Text>
-          <TouchableOpacity onPress={handleReset} style={[s.resetBtn, { borderColor: C.border, backgroundColor: C.cardAlt }]}>
-            <Ionicons name="refresh-outline" size={16} color={C.textMuted} />
-            <Text style={[s.controlBtnTxt, { color: C.textMuted }]}>Reset planner inputs</Text>
-          </TouchableOpacity>
-        </View>
+      ) : <ScreenHeader title={title} eyebrow={overline ?? 'HYDRATION'} onBack={onBack} />}
+      {progress ? <PlannerProgress step={progress} /> : null}
+      <ScrollView
+        key={title}
+        contentContainerStyle={[s.scroll, { paddingBottom: embedded ? 32 : LAYOUT.screenPadBottom }]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="never"
+        automaticallyAdjustKeyboardInsets
+      >
+        {content}
       </ScrollView>
+    </>
+  );
+
+  return (
+    <SafeAreaView style={[s.safe, { backgroundColor: C.bg }]} edges={embedded ? [] : ['top']}>
+      <KeyboardAvoidingView style={s.keyboardAvoid} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {showCelebration ? (
+          <FuelPlanCelebration onComplete={finishPlan}
+            previous={pageBody(page, heading.title, heading.step, undefined, heading.progress)}
+            result={pageBody(planPage, plannerHeadings.plan.title)}
+          />
+        ) : (
+          <Animated.View key={view} entering={FadeInDown.duration(210).reduceMotion(ReduceMotion.System)} style={s.safe}>
+            {pageBody(page, heading.title, heading.step, view !== 'home' || !embedded ? goBack : undefined, heading.progress)}
+          </Animated.View>
+        )}
       </KeyboardAvoidingView>
       <PickerWheel
         visible={pickerFor !== null}
@@ -908,12 +1097,20 @@ export default function HydrationScreen({ embedded = false }: { embedded?: boole
 const s = StyleSheet.create({
   safe: { flex: 1 },
   keyboardAvoid: { flex: 1 },
-  scroll: { paddingHorizontal: 18, paddingTop: 8 },
-  summaryCard: { borderWidth: 1.5, borderRadius: 16, padding: 18, marginBottom: 14 },
-  summaryEyebrow: { fontSize: 10, fontWeight: '900', letterSpacing: 1.5, marginBottom: 6 },
+  scroll: { paddingHorizontal: 18, paddingTop: 8, gap: 12 },
+  flow: { gap: 12 },
+  effortSlider: { width: '100%', height: 46 },
+  effortLabels: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+  progressTrack: { height: 18, marginHorizontal: 24, marginBottom: 12, justifyContent: 'center' },
+  progressRule: { height: 2, marginHorizontal: 4, borderRadius: 1 },
+  progressMarker: { position: 'absolute', left: 0, width: 16, height: 16, borderRadius: 8, borderWidth: 2 },
+  embeddedHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 18, paddingBottom: 12 },
+  screenTitle: { fontFamily: 'CormorantGaramond_700Bold', fontSize: 34 },
+  targetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  disclosure: { borderBottomWidth: StyleSheet.hairlineWidth },
+  disclosureButton: { justifyContent: 'space-between', paddingHorizontal: 4 },
+  disclosureBody: { paddingBottom: 12, gap: 6 },
   summaryTitle: { fontSize: 19, fontWeight: '900' },
-  summaryMeta: { fontSize: 12, lineHeight: 18, marginTop: 4 },
-  summaryWhy: { fontSize: 13, lineHeight: 19, marginTop: 10, fontWeight: '600' },
   resultGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14 },
   resultCard: { width: '31%', minWidth: 104, flexGrow: 1, borderWidth: 1, borderRadius: 12, padding: 12, minHeight: 138 },
   resultLabel: { fontSize: 10, fontWeight: '900', letterSpacing: 1.3 },
@@ -941,14 +1138,12 @@ const s = StyleSheet.create({
   choiceWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
   choicePill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 8 },
   choiceText: { fontSize: 12, fontWeight: '800' },
-  measureResult: { borderWidth: 1, borderRadius: 12, padding: 12, marginVertical: 8 },
   reminderRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
   intervalButton: {
     borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12,
   },
   intervalValue: { fontSize: 12, fontWeight: '900', textAlign: 'right', flexShrink: 1 },
-  recommendLink: { fontSize: 12, fontWeight: '800', marginTop: 8, marginBottom: 4 },
   testVoiceBtn: {
     minHeight: 44, borderWidth: 1, borderRadius: 12, marginTop: 14,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
@@ -957,18 +1152,12 @@ const s = StyleSheet.create({
   dividerText: { fontSize: 14, fontWeight: '900', marginTop: 10, marginBottom: 4 },
   warning: { fontSize: 13, lineHeight: 20, marginTop: 8, fontWeight: '800' },
   disclaimer: { fontSize: 12, lineHeight: 18, marginTop: 12 },
-  weatherRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
   locationBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
     borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8,
   },
-  locationBtnTxt: { fontSize: 12, fontWeight: '800' },
-  controlsRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
   controlBtn: {
     flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
     borderWidth: 1, borderRadius: 12, paddingVertical: 12,
   },
-  controlBtnPrimary: {},
-  controlBtnTxt: { fontSize: 13, fontWeight: '800' },
-  resetBtn: { marginTop: 14, minHeight: 44, borderWidth: 1, borderRadius: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
 });

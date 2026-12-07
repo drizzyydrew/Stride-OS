@@ -389,26 +389,19 @@ struct StrideStrengthLiveActivity: Widget {
           }
         }
         DynamicIslandExpandedRegion(.trailing) {
-          Text("\(context.state.setsCompleted)/\(context.state.totalSets)")
+          Text(context.state.exerciseNumber.map { "\($0)/\(context.state.totalSets)" } ?? "Lift")
             .font(.system(.title3, design: .rounded).weight(.heavy))
             .foregroundStyle(Color(red: 0.72, green: 0.75, blue: 0.64))
         }
         DynamicIslandExpandedRegion(.bottom) {
           HStack {
-            Text(formatStrengthElapsed(context.state.elapsedSeconds))
+            StrengthElapsedLabel(state: context.state)
               .font(.system(.body, design: .rounded).weight(.bold))
               .monospacedDigit()
               .foregroundStyle(.white)
             Spacer()
-            Button(intent: MarkSetCompleteIntent()) {
-              Label("Done", systemImage: "checkmark")
-                .font(.caption.weight(.bold))
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color(red: 0.56, green: 0.72, blue: 0.41).opacity(0.3), in: Capsule())
-            .foregroundStyle(Color(red: 0.56, green: 0.72, blue: 0.41))
+            StrengthSetAction(state: context.state, restExpired: context.isStale)
+              .padding(.horizontal, 4)
           }
         }
       } compactLeading: {
@@ -416,12 +409,12 @@ struct StrideStrengthLiveActivity: Widget {
           Image(systemName: "dumbbell.fill")
             .font(.caption2.weight(.bold))
             .foregroundStyle(Color(red: 0.72, green: 0.75, blue: 0.64))
-          Text("\(context.state.setsCompleted)/\(context.state.totalSets)")
+          Text(context.state.exerciseNumber.map { "\($0)/\(context.state.totalSets)" } ?? "Lift")
             .font(.caption.weight(.bold))
             .foregroundStyle(.white)
         }
       } compactTrailing: {
-        Text(formatStrengthElapsed(context.state.elapsedSeconds))
+        StrengthElapsedLabel(state: context.state)
           .font(.caption.weight(.bold))
           .monospacedDigit()
           .foregroundStyle(Color(red: 0.72, green: 0.75, blue: 0.64))
@@ -436,6 +429,7 @@ struct StrideStrengthLiveActivity: Widget {
 // Same 160pt Lock Screen budget as the run view: single header line with the
 // timer inline, one exercise row, one action row (~130pt total).
 private struct LockScreenStrengthView: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let context: ActivityViewContext<StrideStrengthActivityAttributes>
 
   var body: some View {
@@ -448,71 +442,55 @@ private struct LockScreenStrengthView: View {
           .foregroundStyle(context.state.isPaused ? Color(red: 0.91, green: 0.69, blue: 0.34) : .white)
           .lineLimit(1)
         Spacer(minLength: 4)
-        Text(formatStrengthElapsed(context.state.elapsedSeconds))
+        StrengthElapsedLabel(state: context.state)
           .font(.system(size: 22, weight: .heavy, design: .rounded))
           .monospacedDigit()
           .foregroundStyle(Color(red: 0.96, green: 0.95, blue: 0.90))
       }
 
-      // Current & next exercise + set progress
       HStack(spacing: 10) {
-        VStack(alignment: .leading, spacing: 1) {
-          Text("NOW")
-            .font(.system(size: 8, weight: .bold))
-            .foregroundStyle(Color(red: 0.66, green: 0.69, blue: 0.58))
+        if let deadline = context.state.restEndsAt, !context.state.isPaused, !context.isStale {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("REST")
+              .font(.system(size: 9, weight: .bold))
+              .foregroundStyle(.secondary)
+            let end = Date(timeIntervalSince1970: deadline)
+            Text(timerInterval: min(.now, end)...end, countsDown: true, showsHours: false)
+              .font(.system(size: 21, weight: .heavy, design: .rounded))
+              .monospacedDigit()
+              .foregroundStyle(.white)
+          }
+          .transition(.opacity)
+          Spacer()
+          Text(context.state.setId == nil ? "All sets logged" : "Next: " + context.state.currentExercise)
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+        } else {
           Text(context.state.currentExercise)
-            .font(.system(size: 13, weight: .bold))
+            .font(.system(size: 14, weight: .bold))
             .foregroundStyle(.white)
             .lineLimit(1)
+            .transition(.opacity)
+          Spacer()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-        if !context.state.nextExercise.isEmpty {
-          VStack(alignment: .leading, spacing: 1) {
-            Text("NEXT")
-              .font(.system(size: 8, weight: .bold))
-              .foregroundStyle(Color(red: 0.66, green: 0.69, blue: 0.58))
-            Text(context.state.nextExercise)
-              .font(.system(size: 13, weight: .semibold))
-              .foregroundStyle(Color(red: 0.82, green: 0.82, blue: 0.76))
-              .lineLimit(1)
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
+        if let exercise = context.isStale ? context.state.nextExerciseNumber : context.state.exerciseNumber {
+          Text("Exercise \(exercise)/\(context.state.totalSets)")
+            .font(.system(size: 11, weight: .heavy))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color(red: 0.72, green: 0.75, blue: 0.64).opacity(0.2), in: Capsule())
+            .foregroundStyle(Color(red: 0.72, green: 0.75, blue: 0.64))
         }
-
-        Text("\(context.state.setsCompleted)/\(context.state.totalSets)")
-          .font(.system(size: 12, weight: .heavy))
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4)
-          .background(Color(red: 0.72, green: 0.75, blue: 0.64).opacity(0.2), in: Capsule())
-          .foregroundStyle(Color(red: 0.72, green: 0.75, blue: 0.64))
       }
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: context.state.restEndsAt != nil && !context.isStale)
 
-      // Control buttons
-      HStack(spacing: 8) {
-        if context.state.isPaused {
-          Button(intent: ResumeStrengthIntent()) {
-            Label("Resume", systemImage: "play.fill")
-              .font(.subheadline.weight(.bold))
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 9)
-              .background(Color(red: 0.56, green: 0.72, blue: 0.41).opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
-              .foregroundStyle(Color(red: 0.56, green: 0.72, blue: 0.41))
+      if context.state.isFinishing != true, let instance = context.state.workoutInstanceId {
+        HStack(spacing: 8) {
+          if !context.state.isPaused {
+            StrengthSetAction(state: context.state, restExpired: context.isStale)
           }
-          .buttonStyle(.plain)
-        } else {
-          Button(intent: MarkSetCompleteIntent()) {
-            Label("Mark Complete", systemImage: "checkmark.circle.fill")
-              .font(.subheadline.weight(.bold))
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 9)
-              .background(Color(red: 0.56, green: 0.72, blue: 0.41).opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
-              .foregroundStyle(Color(red: 0.56, green: 0.72, blue: 0.41))
-          }
-          .buttonStyle(.plain)
-
-          Button(intent: PauseStrengthIntent()) {
-            Label("Pause", systemImage: "pause.fill")
+          Button(intent: StrengthStepIntent(workoutInstanceId: instance, action: context.state.isPaused ? "resume" : "pause")) {
+            Label(context.state.isPaused ? "Resume" : "Pause", systemImage: context.state.isPaused ? "play.fill" : "pause.fill")
               .font(.subheadline.weight(.bold))
               .frame(maxWidth: .infinity)
               .padding(.vertical, 9)
@@ -525,6 +503,50 @@ private struct LockScreenStrengthView: View {
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 12)
+  }
+}
+
+private struct StrengthElapsedLabel: View {
+  let state: StrideStrengthActivityAttributes.ContentState
+
+  var body: some View {
+    if !state.isPaused, let clockAt = state.clockAt {
+      Text(Date(timeIntervalSince1970: clockAt - Double(state.elapsedSeconds)), style: .timer)
+    } else {
+      Text(formatStrengthElapsed(state.elapsedSeconds))
+    }
+  }
+}
+
+private struct StrengthSetAction: View {
+  let state: StrideStrengthActivityAttributes.ContentState
+  let restExpired: Bool
+
+  var body: some View {
+    if !state.isPaused, let instance = state.workoutInstanceId {
+      if !restExpired, let exercise = state.restExerciseId, let set = state.restSetId {
+        action(instance: instance, exercise: exercise, set: set, operation: "skip_rest",
+          text: "Skip rest", symbol: "forward.end")
+      } else if let exercise = state.exerciseId, let set = state.setId, let index = state.setNumber, let count = state.setCount {
+        action(instance: instance, exercise: exercise, set: set, operation: "next",
+          text: "Next · Set \(index)/\(count)", symbol: "checkmark.circle.fill")
+        .accessibilityLabel("Complete set \(index) of \(count)")
+      }
+    }
+  }
+
+  private func action(instance: String, exercise: String, set: String, operation: String, text: String, symbol: String) -> some View {
+    Button(intent: StrengthStepIntent(workoutInstanceId: instance, exerciseId: exercise, setId: set, action: operation)) {
+      Label(text, systemImage: symbol)
+        .font(.subheadline.weight(.bold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 9)
+        .background(Color(red: 0.56, green: 0.72, blue: 0.41).opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+        .foregroundStyle(Color(red: 0.56, green: 0.72, blue: 0.41))
+    }
+    .buttonStyle(.plain)
   }
 }
 

@@ -175,18 +175,19 @@ function fatigueInsight(input: CoachingInput): CoachInsight | null {
 }
 
 function adherenceInsight(input: CoachingInput): CoachInsight | null {
-  const { adherenceRate, historyWeeks, currentWeek } = input;
-  if (historyWeeks < 2) return null; // not enough data
+  const { adherenceRate, historyWeeks, currentWeek, planProgress } = input;
+  if (planProgress ? planProgress.due < 2 : historyWeeks < 2) return null;
 
-  const conf = Math.min(85, 40 + historyWeeks * 6);
+  const conf = Math.min(85, 40 + (planProgress?.due ?? historyWeeks) * 6);
   const pct  = Math.round(adherenceRate * 100);
+  const window = planProgress ? 'so far this week' : `across ${historyWeeks} weeks`;
 
   if (adherenceRate >= 0.85) {
     return {
       id: 'adherence_strong', category: 'adherence', severity: 'positive',
       priority: priorityFor('positive', false, false), confidence: conf,
       title:  'Excellent training commitment',
-      body:   `${pct}% of planned sessions completed across ${historyWeeks} weeks. Consistency is your biggest competitive advantage.`,
+      body:   `${pct}% of planned sessions due ${window} are complete.`,
       why:    'Adherence above 85% is the single strongest predictor of training response. Consistent stimulus → consistent adaptation. The compounding effect of showing up for planned sessions outweighs any single "perfect" workout.',
       action: 'Keep the streak alive. When motivation is low, default to a short easy run rather than a full rest day — it maintains the habit loop.',
     };
@@ -197,7 +198,7 @@ function adherenceInsight(input: CoachingInput): CoachInsight | null {
       id: 'adherence_low', category: 'adherence', severity: 'warning',
       priority: priorityFor('warning', false, false), confidence: conf,
       title:  'Significant missed sessions',
-      body:   `Only ${pct}% of planned sessions completed over ${historyWeeks} weeks. Accumulated gaps are limiting fitness development.`,
+      body:   `${pct}% of planned sessions due ${window} are complete. Resume from the next scheduled session.`,
       why:    'Below 55% adherence, the training stimulus is too irregular to drive consistent adaptation. The aerobic system needs ~48–72h between stimuli to consolidate gains — with long gaps, you\'re repeatedly starting the adaptation curve from near-zero.',
       action: 'This week, aim to complete just 3 sessions at any intensity. Rebuilding the habit is more valuable than hitting any specific mileage target.',
     };
@@ -208,7 +209,7 @@ function adherenceInsight(input: CoachingInput): CoachInsight | null {
       id: 'adherence_fair', category: 'adherence', severity: 'caution',
       priority: priorityFor('caution', false, false), confidence: conf,
       title:  'Consistency slipping',
-      body:   `${pct}% session completion over ${historyWeeks} weeks. Missed sessions are creating gaps in your aerobic stimulus.`,
+      body:   `${pct}% of planned sessions due ${window} are complete.`,
       why:    'Aerobic fitness responds to frequency as much as volume. Skipping 30% of sessions — even replacing them with extra mileage on other days — reduces the number of separate adaptation signals your body receives each week.',
       action: `Week ${currentWeek}: commit to completing at least the 3 most important sessions (long run, threshold, easy run). Protect those days in your calendar now.`,
     };
@@ -567,16 +568,17 @@ function weekHeadline(input: CoachingInput, grade: WeekGrade): string {
 }
 
 function weekObservations(input: CoachingInput): string[] {
-  const { adherenceRate, recoveryScore, fatigueScore, acwr, longRunConsistency } = input;
+  const { adherenceRate, recoveryScore, fatigueScore, acwr, longRunConsistency, planProgress } = input;
 
   const obs: string[] = [];
 
   // Adherence
   const pct = Math.round(adherenceRate * 100);
-  obs.push(pct >= 80
-    ? `${pct}% of planned sessions completed — excellent commitment.`
-    : `${pct}% session completion — missed sessions are limiting adaptation.`,
-  );
+  if (planProgress) {
+    obs.push(planProgress.due ? `${planProgress.completed} of ${planProgress.due} sessions due this week are complete.` : 'No planned sessions are due yet.');
+  } else {
+    obs.push(pct >= 80 ? `${pct}% of planned sessions completed — excellent commitment.` : `${pct}% session completion — missed sessions are limiting adaptation.`);
+  }
 
   // Recovery/fatigue
   if (fatigueScore > 65) {
@@ -600,13 +602,13 @@ function weekObservations(input: CoachingInput): string[] {
 }
 
 function weekNextFocus(input: CoachingInput, grade: WeekGrade): string {
-  const { fatigueScore, adherenceRate, trainingPhase, acwr } = input;
+  const { fatigueScore, adherenceRate, trainingPhase, acwr, planProgress } = input;
 
   if (trainingPhase === 'taper') return 'Continue taper — resist adding mileage. Execute race-pace efforts only.';
   if (trainingPhase === 'deload') return 'Deload week: protect sleep, eat well, and let adaptation consolidate.';
   if (fatigueScore > 72) return 'Priority: recovery. Reduce volume 15–20% before pushing load again.';
   if (acwr > 1.3) return 'Hold weekly mileage flat — let the chronic base catch up to the acute load before building.';
-  if (adherenceRate < 0.60) return 'Focus on session completion over intensity — 3 easy completed > 1 perfect missed.';
+  if (planProgress?.due !== 0 && adherenceRate < 0.60) return 'Focus on the next scheduled session and build back into your routine.';
   if (grade === 'A' || grade === 'B') return 'Maintain current trajectory. Add volume conservatively (≤10%) and protect the long run slot.';
   return 'Improve sleep consistency and lock in next week\'s sessions before the week starts.';
 }
@@ -633,7 +635,7 @@ function generateWeeklySummary(
 function computeDimensions(input: CoachingInput): RaceReadinessDimensions {
   const {
     longRunConsistency, historyWeeks, easyProportion,
-    recoveryScore, fatigueScore, consistencyScore, adherenceRate,
+    recoveryScore, fatigueScore, consistencyScore, adherenceRate, planProgress,
     trainingPhase, fatigueSlope, weeksRemaining,
   } = input;
 
@@ -657,10 +659,9 @@ function computeDimensions(input: CoachingInput): RaceReadinessDimensions {
     recoveryScore * 0.60 + (100 - fatigueScore) * 0.40,
   ));
 
-  // Consistency: week-to-week variance (60%) + adherence (40%)
-  const consistency = Math.round(Math.min(100,
-    consistencyScore * 0.60 + adherenceRate * 40,
-  ));
+  const consistency = planProgress
+    ? planProgress.due ? Math.round((planProgress.completed / planProgress.due) * 100) : null
+    : Math.round(Math.min(100, consistencyScore * 0.60 + adherenceRate * 40));
 
   // Peaking: phase alignment (primary) + fatigue trajectory (modifier)
   const phaseBase =
@@ -685,11 +686,11 @@ function generateRaceReadiness(input: CoachingInput): RaceReadinessSummary {
 
   // Weighted overall score
   const overall = Math.round(
-    dims.aerobicBase * 0.35 +
+    (dims.aerobicBase * 0.35 +
     dims.speedWork   * 0.20 +
     dims.recovery    * 0.25 +
-    dims.consistency * 0.10 +
-    dims.peaking     * 0.10,
+    (dims.consistency ?? 0) * 0.10 +
+    dims.peaking     * 0.10) / (dims.consistency === null ? 0.90 : 1),
   );
 
   const label: RaceReadinessSummary['label'] =
@@ -699,7 +700,8 @@ function generateRaceReadiness(input: CoachingInput): RaceReadinessSummary {
     'not_ready';
 
   // Identify strongest and weakest dimensions for key insights
-  const dimEntries = Object.entries(dims) as [keyof RaceReadinessDimensions, number][];
+  const dimEntries = (Object.entries(dims) as [keyof RaceReadinessDimensions, number | null][])
+    .filter((entry): entry is [keyof RaceReadinessDimensions, number] => entry[1] !== null);
   const sorted     = [...dimEntries].sort(([, a], [, b]) => b - a);
   const strongest  = sorted[0]!;
   const weakest    = sorted[sorted.length - 1]!;
@@ -717,14 +719,14 @@ function generateRaceReadiness(input: CoachingInput): RaceReadinessSummary {
       strongest[0] === 'aerobicBase' ? 'long run consistency is building the endurance ceiling' :
       strongest[0] === 'speedWork'   ? 'quality session balance is strong' :
       strongest[0] === 'recovery'    ? 'physiological state is primed for performance' :
-      strongest[0] === 'consistency' ? 'regular training rhythm is compounding aerobic gains' :
+      strongest[0] === 'consistency' ? 'you are completing scheduled sessions this week' :
       'phase alignment is optimal for the race timeline'
     }.`,
     `${DIM_LABEL[weakest[0]]}: ${weakest[1]}/100 — ${
       weakest[0] === 'aerobicBase' ? 'increase long run adherence to build endurance capacity' :
       weakest[0] === 'speedWork'   ? 'add structured quality sessions to raise lactate threshold' :
       weakest[0] === 'recovery'    ? 'reduce fatigue before peak race fitness can express itself' :
-      weakest[0] === 'consistency' ? 'reduce week-to-week volume variance to make recovery more predictable' :
+      weakest[0] === 'consistency' ? 'start with the next planned workout and build a steady routine' :
       'align training phase with race proximity for optimal taper timing'
     }.`,
     input.weeksRemaining <= 3
@@ -745,6 +747,7 @@ function generateRaceReadiness(input: CoachingInput): RaceReadinessSummary {
     label,
     confidence:    conf,
     dimensions:    dims,
+    planProgress:  input.planProgress,
     summary,
     keyInsights,
   };

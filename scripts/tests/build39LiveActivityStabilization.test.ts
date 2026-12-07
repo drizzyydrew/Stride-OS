@@ -19,7 +19,8 @@ test('root reconciler owns identity-aware Live Activity commands after store hyd
   assert.match(rootReconciler, /runCommandMatches/);
   assert.match(rootReconciler, /outdoorCommandMatches/);
   assert.match(rootReconciler, /strengthCommandMatches/);
-  assert.match(rootReconciler, /requestCompletion/);
+  assert.match(rootReconciler, /startStrengthRuntime/);
+  assert.doesNotMatch(rootReconciler, /requestCompletion/);
   assert.doesNotMatch(presetSource, /startControlCommandPolling/);
   assert.doesNotMatch(trainingBlockSource, /startControlCommandPolling/);
   assert.doesNotMatch(outdoorSource, /startControlCommandPolling/);

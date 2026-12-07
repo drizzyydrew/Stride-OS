@@ -219,7 +219,8 @@ test('actual measurement Save preserves untouched defaults and stores precise ac
     assert.equal(weights.profilePowerMass(profiles.getState().getActiveProfile())?.bodyMassKg, kg);
   }
   const settings = readFileSync('app/(tabs)/settings/index.tsx', 'utf8');
-  assert.match(settings, /profile/);
+  const directory = readFileSync('src/components/settings/settingsDirectory.ts', 'utf8');
+  assert.match(directory, /settings\/profile/);
   assert.doesNotMatch(settings, /function commitWeight|setUserWeight|weightEditedRef/);
 });
 

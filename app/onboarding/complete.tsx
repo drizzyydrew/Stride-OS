@@ -4,18 +4,21 @@
 // with all data gathered across steps 1–8. Generates baseline calibration and
 // navigates to the main dashboard.
 
+import OnboardingProgress from '../../src/components/onboarding/OnboardingProgress';
+import { ONBOARDING_TOTAL_STEPS } from '../../src/store/onboardingStore';
 import { trainingGoalBlend } from '../../src/utils/trainingGoals';
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
+import Button from '../../src/components/ui/Button';
 import { profileAge } from '../../src/utils/profileMeasurements';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import FinishCelebration from '../../src/components/onboarding/FinishCelebration';
 import { captureOwnerLease, ownerLeaseIsCurrent } from '../../src/lib/localDataOwner';
 import { saveOnboardingIdentity } from '../../src/lib/profileIdentityEditing';
 import { onboardingIdentityForCompletion } from '../../src/utils/onboardingIdentity';
@@ -111,6 +114,8 @@ const STRENGTH_LABELS: Record<string, string> = {
 };
 
 export default function CompleteScreen() {
+  const { entry } = useLocalSearchParams<{ entry?: string }>();
+  const quickStart = entry === 'track';
   const pro = useProAccess();
   const { data, completeOnboarding } = useOnboardingStore();
   const {
@@ -134,6 +139,27 @@ export default function CompleteScreen() {
   const buildingRef = useRef(false);
   const [error, setError] = useState('');
   const [building, setBuilding] = useState(false);
+  const [showFinish, setShowFinish] = useState(false);
+  const entered = useRef(false);
+  const enterApp = useCallback(() => {
+    if (entered.current || !ownerLeaseIsCurrent(lease)) return;
+    entered.current = true;
+    router.replace(quickStart ? '/(tabs)/activity/start' : '/(tabs)/dashboard');
+  }, [lease, quickStart]);
+  useEffect(() => () => {
+    if (ownerLeaseIsCurrent(lease) && useOnboardingStore.getState().celebrating) useOnboardingStore.setState({ celebrating: false });
+  }, [lease]);
+
+  async function finishSetup() {
+    useOnboardingStore.setState({ celebrating: true });
+    try {
+      await completeOnboarding();
+      if (ownerLeaseIsCurrent(lease)) setShowFinish(true);
+    } catch (error) {
+      if (ownerLeaseIsCurrent(lease)) useOnboardingStore.setState({ celebrating: false, onboardingComplete: false });
+      throw error;
+    }
+  }
 
   const hasPR      = data.hasPR && data.prDistance !== null && data.prTimeSeconds > 0;
   const vdotCalc   = hasPR && data.prDistance
@@ -178,6 +204,15 @@ export default function CompleteScreen() {
       if (saved.status !== 'saved') { setError(saved.message); return; }
       const target = saved.target;
       if (!current() || useProfileStore.getState().getActiveProfile()?.createdAt !== target.createdAt) { setError('Your active profile changed. Reopen setup.'); return; }
+      if (quickStart) {
+        if (!useTrainingPlanStore.getState().initialized) {
+          await saveTrainingPlanChoice(currentLease!, { open: true }, current);
+        }
+        if (!current()) return;
+        await finishSetup();
+        return;
+      }
+
       // 2. Populate all onboarding fields on the same captured athlete.
       await updateProfile(target.athleteId, {
         age:                   resolvedAge,
@@ -269,10 +304,7 @@ export default function CompleteScreen() {
       }
 
       // 6. Mark onboarding complete — root layout will redirect to tabs
-      await completeOnboarding();
-      if (!current()) return;
-
-      router.replace(trainingChoice === 'open' ? { pathname: '/(tabs)/settings/membership', params: { source: 'onboarding' } } : '/(tabs)/dashboard');
+      await finishSetup();
     } catch {
       setError('Your training setup could not be saved. Keep this screen open and retry.');
     } finally {
@@ -280,6 +312,23 @@ export default function CompleteScreen() {
       setBuilding(false);
     }
   }
+
+  if (showFinish) return <FinishCelebration enter={enterApp} />;
+
+  if (quickStart) return (
+    <ScrollView style={s.root} contentContainerStyle={{ padding: spacing.xl, gap: spacing.md }}>
+      <Text accessibilityRole="header" style={{ color: colors.text, fontSize: 28, fontWeight: '700' }}>
+        Track your first workout
+      </Text>
+      <Text style={{ color: colors.textMuted, fontSize: 16, lineHeight: 24 }}>
+        Choose an activity and record at your own pace. You can set a training goal later.
+      </Text>
+      {error ? <Text accessibilityRole="alert" style={{ color: colors.critical }}>{error}</Text> : null}
+      <Button label="Choose an activity" busyLabel={building ? 'Saving setup…' : undefined}
+        onPress={() => { void handleBuild(); }} />
+      <Button label="Back" variant="secondary" disabled={building} onPress={() => router.back()} />
+    </ScrollView>
+  );
 
   return (
     <ScrollView
@@ -357,17 +406,12 @@ export default function CompleteScreen() {
 
       {error ? <Text accessibilityRole="alert" style={{ color: colors.critical }}>{error}</Text> : null}
 
-      {/* CTA */}
-      <Pressable
-        style={[s.cta, building && s.ctaDisabled]}
-        onPress={handleBuild}
-        disabled={building}
-      >
-        {building
-          ? <ActivityIndicator color={colors.bg} />
-          : <Text style={s.ctaTxt}>{pro.allowed ? 'Build My Training System' : 'Finish Setup'}</Text>
-        }
-      </Pressable>
+      <View style={{ gap: spacing.sm, marginBottom: spacing.md }}>
+        <OnboardingProgress step={ONBOARDING_TOTAL_STEPS - 1} total={ONBOARDING_TOTAL_STEPS - 1} />
+      </View>
+
+      <Button label={pro.allowed ? 'Build my training plan' : 'Finish setup'} onPress={handleBuild}
+        busyLabel={building ? pro.allowed ? 'Preparing your training plan…' : 'Saving your setup…' : undefined} />
 
       <Text style={s.disclaimer}>
         A StrideOS account is required to use the app.
@@ -477,20 +521,6 @@ const s = StyleSheet.create({
     color:    colors.textSubtle,
     fontSize: FontSize.sm,
     flex:     1,
-  },
-  cta: {
-    backgroundColor: colors.primary,
-    borderRadius:    12,
-    paddingVertical: spacing.lg,
-    alignItems:      'center',
-  },
-  ctaDisabled: {
-    opacity: 0.6,
-  },
-  ctaTxt: {
-    color:      colors.bg,
-    fontSize:   FontSize.base,
-    fontWeight: FontWeight.black,
   },
   disclaimer: {
     color:      colors.textMuted,

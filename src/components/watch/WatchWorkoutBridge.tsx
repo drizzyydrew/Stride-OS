@@ -11,7 +11,8 @@ import {
   type StrideWatchWorkoutStateEvent,
 } from '../../../modules/stride-watch-connectivity/src';
 import { updateOutdoorLiveActivity } from '../../lib/runLiveActivity';
-import { endStrengthLiveActivity, strengthLiveActivitySessionId, updateStrengthLiveActivity } from '../../lib/strengthLiveActivity';
+import { strengthLiveActivitySessionId, updateStrengthLiveActivity } from '../../lib/strengthLiveActivity';
+import { prepareStrengthFinish, releaseStrengthFinish } from '../../lib/strengthStepBridge';
 import { enqueueVoiceCue } from '../../lib/voiceCue';
 import { activeOutdoorElapsedSeconds, useActiveActivityStore, type ActiveOutdoorType } from '../../store/activeActivityStore';
 import { activeRunElapsedSeconds, useActiveRunStore } from '../../store/activeRunStore';
@@ -22,7 +23,8 @@ import { isFreshObservation } from '../../utils/outdoorTelemetry';
 import { useSettingsStore } from '../../store/settingsStore';
 import { watchRecordingForEvent } from '../../utils/watchRecordingEvidence';
 import { completeWatchActivityEnd } from '../../lib/outdoorCompletion';
-import { getLocalDataOwner } from '../../lib/localDataOwner';
+import { getLocalAccountSlots } from '../../lib/localAccountSlots';
+import { captureOwnerLease, ownerLeaseIsCurrent, getLocalDataOwner } from '../../lib/localDataOwner';
 
 const APPLE_WATCH_DEVICE = {
   id: 'apple_watch',
@@ -299,18 +301,17 @@ function handleWatchWorkoutState(event: StrideWatchWorkoutStateEvent): void {
   if (event.state === 'ended') {
     if (strengthKind) {
       const session = useActiveStrengthSessionStore.getState().session;
-      const id = session?.workoutInstanceId ?? eventWorkoutId(event);
-      if (!session || session.workoutInstanceId !== id) return;
-      if (!rememberCompletedWatchWorkout(id, event.timestamp)) return;
-      void endStrengthLiveActivity({
-        workoutInstanceId: session.workoutInstanceId,
-        sessionId: strengthLiveActivitySessionId(session),
-        sessionSource: session.source,
-      }).catch(() => undefined);
-      if (!useActiveStrengthSessionStore.getState().completionRequestedAt) {
-        useActiveStrengthSessionStore.getState().requestCompletion();
-      }
-      enqueueVoiceCue('Workout ended.', 'motivation');
+      const id = event.workoutInstanceId;
+      if (!session || !id || session.workoutInstanceId !== id) return;
+      if (completedWatchWorkoutEvents.has(id)) return;
+      const owner = captureOwnerLease();
+      void prepareStrengthFinish(id).then(() => {
+        if (!ownerLeaseIsCurrent(owner)) return;
+        const current = useActiveStrengthSessionStore.getState();
+        if (current.session?.workoutInstanceId !== id || !rememberCompletedWatchWorkout(id, event.timestamp)) return;
+        if (!current.completionRequestedAt) current.requestCompletion();
+        enqueueVoiceCue('Workout ended.', 'motivation');
+      }).catch(() => { void releaseStrengthFinish(id).catch(() => undefined); });
     }
   }
 }
@@ -327,6 +328,16 @@ export default function WatchWorkoutBridge() {
 
     // The native buffer flushes on the first observer: End must already have its listener.
     const workoutStateSub = addStrideWatchWorkoutStateListener(event => {
+      if (event.state !== 'idle' && getLocalAccountSlots().slots.length > 1) {
+        // The paired watch can deliver events from before a phone account
+        // change. Admit only exact IDs opened by the current profile.
+        const id = event.workoutInstanceId;
+        const run = useActiveRunStore.getState();
+        const outdoor = useActiveActivityStore.getState();
+        const strength = useActiveStrengthSessionStore.getState().session;
+        if (!id || !((run.isActive && run.workoutInstanceId === id)
+          || (outdoor.isActive && outdoor.workoutInstanceId === id) || strength?.workoutInstanceId === id)) return;
+      }
       if (event.state === 'ended' || event.state === 'idle') {
         markDeviceDisconnected(APPLE_WATCH_DEVICE.id, event.timestamp);
       } else {

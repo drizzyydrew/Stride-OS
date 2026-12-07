@@ -184,11 +184,12 @@ test('saved profile mass automatically drives cycling estimation and workout con
   assert.doesNotMatch(source, /confirmedCyclingMass|accessibilityRole="checkbox"/);
   const controls = openings('TouchableOpacity');
   const start = controls.find(node => attribute(node, 'style')?.initializer?.getText(ast).includes('s.startButton'))!;
-  const sessionControls = openings('TouchableOpacity', sessionAst);
+  const sessionControls = openings('Button', sessionAst);
   const pause = sessionControls.find(node => attribute(node, 'accessibilityLabel')?.initializer?.getText().includes("'Resume activity'"))!;
   const complete = sessionControls.find(node => attribute(node, 'onPress')?.initializer?.getText() === '{props.onFinish}')!;
   context.props = { paused: false };
-  for (const node of [start, pause, complete]) assert.equal(attributeValue(node, 'accessibilityRole', context), 'button');
+  assert.equal(attributeValue(start, 'accessibilityRole', context), 'button');
+  assert.match(readFileSync('src/components/ui/Button.tsx', 'utf8'), /accessibilityRole="button"/);
   assert.equal(attributeValue(start, 'accessibilityLabel', context), 'Start Cycle');
   assert.equal(attributeValue(pause, 'accessibilityLabel', context), 'Pause activity');
   context.props.paused = true;

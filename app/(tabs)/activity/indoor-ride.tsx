@@ -1,3 +1,5 @@
+import Button from '../../../src/components/ui/Button';
+import { captureOwnerLease, ownerLeaseIsCurrent } from '../../../src/lib/localDataOwner';
 import Modal from '../../../src/components/ui/RecoverableModal';
 // ─── Indoor Cycling: Live Screen ──────────────────────────────────────────
 //
@@ -9,8 +11,8 @@ import Modal from '../../../src/components/ui/RecoverableModal';
 // or power. It is either what the athlete entered from the bike/trainer's
 // own display, or it is honestly absent. See src/utils/indoorRide.ts.
 
-import { useEffect, useMemo, useState } from 'react';
-import { Pressable, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import SafeAreaView from '../../../src/components/layout/PageSafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
@@ -29,7 +31,7 @@ import { useSettingsStore } from '../../../src/store/settingsStore';
 import { useCalibration } from '../../../src/store/profileStore';
 import { useWeekPlan } from '../../../src/hooks/useWeekPlan';
 import { useScheduledSessions } from '../../../src/hooks/useScheduledSessions';
-import { getLatestHeartRateSample } from '../../../src/lib/healthKit';
+import { selectLiveTelemetry } from '../../../src/utils/outdoorTelemetry';
 import {
   endOutdoorLiveActivity,
   startOutdoorLiveActivity,
@@ -52,7 +54,7 @@ import { buildIndoorRideActivityDraft } from '../../../src/utils/indoorRide';
 import { summarizeIndoorHeartRate } from '../../../src/utils/indoorHeartRate';
 import { clampStepIndex, flattenWorkoutSteps, totalRemainingMinutes } from '../../../src/utils/workoutSteps';
 import { zoneStatusForHeartRate } from '../../../src/utils/heartRateZones';
-import { selectLatestLiveMetric, selectLiveHeartRate, useLiveSensorStore } from '../../../src/store/liveSensorStore';
+import { selectLatestLiveMetric, useLiveSensorStore } from '../../../src/store/liveSensorStore';
 import { milesToKm } from '../../../src/utils/units';
 
 const DISTANCE_UNAVAILABLE_COPY =
@@ -69,7 +71,9 @@ export default function IndoorRideScreen() {
   const params = useLocalSearchParams<{ scheduledSessionId?: string }>();
 
   const ride = useActiveIndoorRideStore();
-  const addActivity = useActivityStore(state => state.addActivity);
+  const addActivityAndPersist = useActivityStore(state => state.addActivityAndPersist);
+  const finishInFlight = useRef(false);
+  const [savingWorkout, setSavingWorkout] = useState(false);
   const healthKitEnabled = useIntegrationsStore(state => state.healthKitEnabled);
   const calibration = useCalibration();
   const { units } = useSettingsStore();
@@ -95,6 +99,11 @@ export default function IndoorRideScreen() {
   const stepIndex = clampStepIndex(steps, ride.currentIntervalIndex);
   const currentStep = steps[stepIndex] ?? null;
   const remainingMinutes = steps.length ? totalRemainingMinutes(steps, stepIndex) : null;
+  const liveHeartRate = ride.isActive && !ride.isPaused && ride.startedAt != null
+    ? selectLiveTelemetry({ rawHeartRateSamples: ride.heartRateSamples.slice(-12), cadenceSamples: [], powerSamples: [] },
+      ride.startedAt, Date.now()).heartRateSample
+    : undefined;
+  const liveHeartRateBpm = liveHeartRate ? Math.round(liveHeartRate.bpm) : null;
 
   useEffect(() => {
     if (!ride.isActive || ride.isPaused || !ride.startedAt) return;
@@ -128,25 +137,14 @@ export default function IndoorRideScreen() {
       elapsedSeconds,
       distanceMiles: miles,
       averageSpeedMph: miles > 0 && elapsedSeconds > 0 ? miles / (elapsedSeconds / 3600) : 0,
-      heartRateBpm: ride.heartRateBpm,
+      heartRateBpm: liveHeartRateBpm,
       isPaused: ride.isPaused,
       currentInterval: currentStep?.label,
       cueText: ride.equipmentDistance == null ? 'Distance unavailable until entered from equipment.' : 'Equipment distance',
     }).catch(() => undefined);
-  }, [currentStep?.label, elapsedSeconds, ride.equipmentDistance, ride.heartRateBpm, ride.isActive, ride.isPaused, ride.workoutInstanceId]);
+  }, [currentStep?.label, elapsedSeconds, ride.equipmentDistance, liveHeartRateBpm, ride.isActive, ride.isPaused, ride.workoutInstanceId]);
 
-  // Live heart rate: Apple Watch (via WatchWorkoutBridge) or a Bluetooth strap
-  // first, since this screen already starts a watch cycling workout; Apple
-  // Health is the fallback when no live source is streaming.
-  const liveSensorReadings = useLiveSensorStore(s => s.readings);
-  const liveHeartRate = useMemo(() => selectLiveHeartRate(liveSensorReadings, Date.now()), [liveSensorReadings]);
-  const liveHeartRateBpm = !liveHeartRate.stale && typeof liveHeartRate.value === 'number' ? Math.round(liveHeartRate.value) : null;
-
-  useEffect(() => {
-    if (!ride.isActive || ride.isPaused || liveHeartRateBpm == null) return;
-    ride.setHeartRateBpm(liveHeartRateBpm);
-  }, [liveHeartRateBpm, ride.isActive, ride.isPaused]);
-
+  const liveSensorReadings = useLiveSensorStore(state => state.readings);
   // Power only ever comes from a real device: a live Bluetooth power meter
   // when connected, otherwise what the athlete reads off the bike display.
   const livePower = useMemo(() => selectLatestLiveMetric(liveSensorReadings, 'power', Date.now()), [liveSensorReadings]);
@@ -156,29 +154,8 @@ export default function IndoorRideScreen() {
     ride.setPowerWatts(livePowerWatts);
   }, [livePowerWatts, ride.isActive, ride.isPaused]);
 
-  useEffect(() => {
-    let cancelled = false;
-    async function refreshHeartRate() {
-      if (!ride.isActive || ride.isPaused) {
-        if (!cancelled) ride.setHeartRateBpm(null);
-        return;
-      }
-      // A live source is streaming; don't overwrite it with an older sample.
-      if (liveHeartRateBpm != null) return;
-      if (!healthKitEnabled || Platform.OS !== 'ios') return;
-      const latest = await getLatestHeartRateSample().catch(() => null);
-      if (!cancelled) ride.setHeartRateBpm(latest?.bpm ?? null, latest?.sampledAt);
-    }
-    refreshHeartRate();
-    const timer = setInterval(refreshHeartRate, 10_000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [ride.isActive, ride.isPaused, healthKitEnabled, liveHeartRateBpm != null]);
-
   const targetZone = 2;
-  const zoneStatus = zoneStatusForHeartRate(ride.heartRateBpm, targetZone, calibration?.hrZones);
+  const zoneStatus = zoneStatusForHeartRate(liveHeartRateBpm, targetZone, calibration?.hrZones);
   const zoneToneColor = zoneStatus.tone === 'in'
     ? C.positive
     : zoneStatus.tone === 'near'
@@ -300,12 +277,18 @@ export default function IndoorRideScreen() {
   async function saveAndFinish() {
     const state = useActiveIndoorRideStore.getState();
     if (!state.isActive) return;
-    const elapsed = activeIndoorRideElapsedSeconds(state);
-    const startedAtMs = state.startedAt ?? Date.now() - elapsed * 1000;
+    const endedAtMs = state.completionRequestedAt ?? Date.now();
+    const elapsed = activeIndoorRideElapsedSeconds(state, endedAtMs);
+    const startedAtMs = state.startedAt ?? endedAtMs - elapsed * 1000;
+    const recordingPauses = state.pausedAt == null ? state.recordingPauses
+      : [...state.recordingPauses, { startTime: state.pausedAt, endTime: endedAtMs }];
+    const samples = state.heartRateSamples.filter(sample => sample.timestamp >= startedAtMs && sample.timestamp <= endedAtMs
+      && !recordingPauses.some(pause => sample.timestamp >= pause.startTime && sample.timestamp < pause.endTime));
     const heartRateSummary = summarizeIndoorHeartRate({
-      samples: state.heartRateSamples,
+      samples,
       startedAtMs,
-      endedAtMs: startedAtMs + elapsed * 1000,
+      endedAtMs,
+      pausedIntervals: recordingPauses,
       zones: calibration?.hrZones?.filter((zone): zone is typeof zone & { zone: 1 | 2 | 3 | 4 | 5 } =>
         zone.zone >= 1 && zone.zone <= 5,
       ),
@@ -314,6 +297,9 @@ export default function IndoorRideScreen() {
     const draft = buildIndoorRideActivityDraft({
       startedAtMs,
       elapsedSeconds: elapsed,
+      endedAtMs,
+      rawHeartRateSamples: samples,
+      recordingPauses,
       scheduledSessionId: state.scheduledSessionId,
       associatedTrainingBlockId: scheduledSession?.trainingBlockId,
       associatedGoalId: scheduledSession?.goalPlanId,
@@ -328,24 +314,45 @@ export default function IndoorRideScreen() {
       rpe: state.rpe,
       equipmentDistance: state.equipmentDistance,
     });
-    await endOutdoorLiveActivity({
-      sessionId: state.workoutInstanceId ?? '',
-      workoutInstanceId: state.workoutInstanceId ?? undefined,
-      sessionSource: 'outdoor',
-      activityName: 'Indoor Ride',
-      activityType: 'indoor_cycling',
-      elapsedSeconds: elapsed,
-      distanceMiles: state.equipmentDistance
-        ? (state.equipmentDistance.unit === 'mi' ? state.equipmentDistance.value : state.equipmentDistance.value / 1.609344)
-        : 0,
-      averageSpeedMph: 0,
-      heartRateBpm: state.heartRateBpm,
-      isPaused: false,
-    }).catch(() => undefined);
-    await endStrideWatchWorkout().catch(() => undefined);
-    const activityId = addActivity(draft);
-    ride.finishRide();
-    router.replace({ pathname: '/(tabs)/activity/[activityId]', params: { activityId } } as never);
+    if (finishInFlight.current) return;
+    const lease = captureOwnerLease();
+    if (!lease || !state.workoutInstanceId) {
+      Alert.alert('Ride kept', 'Confirm the recording owner and retry Finish.');
+      return;
+    }
+    const workoutInstanceId = state.workoutInstanceId;
+    const isCurrent = () => ownerLeaseIsCurrent(lease) && useActiveIndoorRideStore.getState().workoutInstanceId === workoutInstanceId;
+    finishInFlight.current = true;
+    setSavingWorkout(true);
+    try {
+      const activityId = await addActivityAndPersist({ ...draft, workoutInstanceId, id: 'activity_' + workoutInstanceId }, lease,
+        { isCurrent, onlyIfMissing: true });
+      if (!isCurrent()) return;
+      await endOutdoorLiveActivity({
+        sessionId: state.workoutInstanceId ?? '',
+        workoutInstanceId: state.workoutInstanceId ?? undefined,
+        sessionSource: 'outdoor',
+        activityName: 'Indoor Ride',
+        activityType: 'indoor_cycling',
+        elapsedSeconds: elapsed,
+        distanceMiles: state.equipmentDistance
+          ? (state.equipmentDistance.unit === 'mi' ? state.equipmentDistance.value : state.equipmentDistance.value / 1.609344)
+          : 0,
+        averageSpeedMph: 0,
+        heartRateBpm: liveHeartRateBpm,
+        isPaused: false,
+      }).catch(() => undefined);
+      if (!isCurrent()) return;
+      await endStrideWatchWorkout().catch(() => undefined);
+      if (!isCurrent()) return;
+      ride.finishRide();
+      router.replace({ pathname: '/(tabs)/activity/[activityId]', params: { activityId, justSaved: 'new' } });
+    } catch (error) {
+      if (isCurrent()) Alert.alert('Ride kept', error instanceof Error ? error.message : 'Retry Finish to confirm the save.');
+    } finally {
+      finishInFlight.current = false;
+      setSavingWorkout(false);
+    }
   }
 
   function cancel() {
@@ -365,7 +372,7 @@ export default function IndoorRideScreen() {
             elapsedSeconds: activeIndoorRideElapsedSeconds(state),
             distanceMiles: 0,
             averageSpeedMph: 0,
-            heartRateBpm: state.heartRateBpm,
+            heartRateBpm: liveHeartRateBpm,
             isPaused: false,
           }).catch(() => undefined).finally(() => ride.cancelRide());
           void endStrideWatchWorkout().catch(() => undefined);
@@ -470,11 +477,11 @@ export default function IndoorRideScreen() {
         <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
           <Text style={[s.label, { color: C.textDim }]}>HEART RATE</Text>
           <Text style={[s.metricValue, { color: C.text }]}>
-            {ride.heartRateBpm ? `${ride.heartRateBpm} bpm` : healthKitEnabled ? 'Waiting...' : 'Not connected'}
+            {liveHeartRateBpm ? `${liveHeartRateBpm} bpm` : healthKitEnabled ? 'Waiting...' : 'Not connected'}
           </Text>
           <Text style={[s.helper, { color: zoneToneColor, marginTop: 2 }]}>
-            {ride.heartRateBpm
-              ? `${zoneStatus.label} · ${zoneStatus.detail}${liveHeartRate.source === 'apple_watch' ? ' · Apple Watch live' : liveHeartRateBpm != null ? ' · Sensor live' : ' · Apple Health'}`
+            {liveHeartRateBpm
+              ? `${zoneStatus.label} · ${zoneStatus.detail}${liveHeartRate?.source === 'apple_watch' ? ' · Apple Watch' : liveHeartRate?.source === 'heart_rate_monitor' ? ' · Heart-rate monitor' : ' · Apple Health'}`
               : 'Open StrideOS on Apple Watch or enable Apple Health for live heart rate.'}
           </Text>
         </View>
@@ -495,9 +502,9 @@ export default function IndoorRideScreen() {
           </TouchableOpacity>
         </View>
 
-        {ride.heartRateBpm ? (
+        {liveHeartRateBpm ? (
           <View style={[s.statusChip, { backgroundColor: zoneToneColor + '22', borderColor: zoneToneColor }]}>
-            <Text style={[s.statusChipText, { color: C.text }]}>{ride.heartRateBpm} bpm · {zoneStatus.label} · {zoneStatus.detail}</Text>
+            <Text style={[s.statusChipText, { color: C.text }]}>{liveHeartRateBpm} bpm · {zoneStatus.label} · {zoneStatus.detail}</Text>
           </View>
         ) : healthKitEnabled ? (
           <Text style={[s.helper, { color: C.textMuted }]}>Waiting for a heart-rate reading…</Text>
@@ -558,10 +565,8 @@ export default function IndoorRideScreen() {
           <Ionicons name={ride.isPaused ? 'play' : 'pause'} size={22} color={C.text} />
           <Text style={[s.controlText, { color: C.text }]}>{ride.isPaused ? 'Resume' : 'Pause'}</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={finish} style={[s.control, { backgroundColor: C.primary }]}>
-          <Ionicons name="stop" size={22} color={C.onPrimary} />
-          <Text style={[s.controlText, { color: C.onPrimary }]}>Finish</Text>
-        </TouchableOpacity>
+        <Button size="live" label="Finish ride" icon="stop-circle-outline" onPress={finish}
+          busyLabel={savingWorkout ? 'Saving workout…' : undefined} style={{ flex: 1 }} />
       </View>
       <TouchableOpacity onPress={cancel} style={s.cancelLink} accessibilityRole="button" accessibilityLabel="Cancel ride without saving">
         <Text style={[s.cancelLinkText, { color: C.textMuted }]}>Cancel ride without saving</Text>

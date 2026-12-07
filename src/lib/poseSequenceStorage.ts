@@ -11,18 +11,14 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import type { PoseSequenceResult } from 'stride-pose';
 
-import { resolveDocumentUri, toRelativeDocumentPath } from './mediaPaths';
+import { documentRoot, resolveDocumentUri, toRelativeDocumentPath } from './mediaPaths';
 
-const POSE_SEQUENCE_DIR = `${FileSystem.documentDirectory}movement-pose/`;
-
-function uriFor(analysisId: string): string {
-  return `${POSE_SEQUENCE_DIR}${analysisId}.json`;
-}
 
 /** Writes the full pose sequence to disk and returns its URI. */
 export async function savePoseSequence(analysisId: string, result: PoseSequenceResult): Promise<string> {
+  const POSE_SEQUENCE_DIR = `${documentRoot()}movement-pose/`;
   await FileSystem.makeDirectoryAsync(POSE_SEQUENCE_DIR, { intermediates: true }).catch(() => {});
-  const uri = uriFor(analysisId);
+  const uri = `${POSE_SEQUENCE_DIR}${analysisId}.json`;
   await FileSystem.writeAsStringAsync(uri, JSON.stringify(result));
   return toRelativeDocumentPath(uri) ?? uri;
 }
@@ -33,7 +29,8 @@ export async function savePoseSequence(analysisId: string, result: PoseSequenceR
 export async function loadPoseSequence(uri: string | undefined | null): Promise<PoseSequenceResult | null> {
   if (!uri) return null;
   try {
-    const resolvedUri = resolveDocumentUri(uri) ?? uri;
+    const resolvedUri = resolveDocumentUri(uri);
+    if (!resolvedUri) return null;
     const info = await FileSystem.getInfoAsync(resolvedUri);
     if (!info.exists) return null;
     const raw = await FileSystem.readAsStringAsync(resolvedUri);
@@ -47,6 +44,6 @@ export async function loadPoseSequence(uri: string | undefined | null): Promise<
 export async function deletePoseSequence(uri: string | undefined | null): Promise<void> {
   if (!uri) return;
   const resolvedUri = resolveDocumentUri(uri);
-  if (!resolvedUri?.startsWith(POSE_SEQUENCE_DIR)) return;
+  if (!resolvedUri?.startsWith(`${documentRoot()}movement-pose/`)) return;
   await FileSystem.deleteAsync(resolvedUri, { idempotent: true }).catch(() => {});
 }

@@ -1,5 +1,6 @@
 import Modal from '../ui/RecoverableModal';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { notificationAsync, NotificationFeedbackType } from 'expo-haptics';
 import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Animated, {
@@ -8,8 +9,6 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
-  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 
@@ -24,7 +23,6 @@ import { racePrNotificationIsCurrent } from '../../utils/racePrAwards';
 import { formatRaceTime } from '../../utils/calibrationEngine';
 
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
-const EASE_IN_OUT = Easing.bezier(0.77, 0, 0.175, 1);
 
 export default function AchievementUnlockModal() {
   const C = useColors();
@@ -40,8 +38,8 @@ export default function AchievementUnlockModal() {
   const currentRaceEvent = !raceEvent || racePrNotificationIsCurrent(raceEvent, profile?.racePRs ?? [], accountId, athleteId);
   const reduceMotion = useReducedMotion();
   const opacity = useSharedValue(0);
-  const scale = useSharedValue(0.96);
-  const floatY = useSharedValue(0);
+  const scale = useSharedValue(0.94);
+  const lastRevealed = useRef<string | null>(null);
 
   const definition = nextAward
     ? ACHIEVEMENT_SYSTEM_REGISTRY.find(item => item.id === nextAward.id)
@@ -51,34 +49,33 @@ export default function AchievementUnlockModal() {
     if (raceEvent && !currentRaceEvent) dismissRacePrUnlock(raceEvent.eventKey);
   }, [currentRaceEvent, dismissRacePrUnlock, raceEvent]);
 
+  const awardKey = nextAward && definition && currentRaceEvent
+    ? raceEvent?.eventKey ?? `${nextAward.id}:${nextAward.awardedAt}`
+    : null;
+
   useEffect(() => {
-    if (!nextAward) return undefined;
-    opacity.value = 0;
-    scale.value = reduceMotion ? 1 : 0.96;
-    floatY.value = 0;
-    opacity.value = withTiming(1, { duration: 260, easing: EASE_OUT });
-    scale.value = withTiming(1, { duration: 520, easing: EASE_OUT });
+    if (!awardKey) return;
+    opacity.value = reduceMotion ? 1 : 0;
+    scale.value = reduceMotion ? 1 : 0.94;
     if (!reduceMotion) {
-      floatY.value = withRepeat(
-        withSequence(
-          withTiming(-9, { duration: 1050, easing: EASE_IN_OUT }),
-          withTiming(0, { duration: 1050, easing: EASE_IN_OUT }),
-        ),
-        -1,
-        true,
-      );
+      opacity.value = withTiming(1, { duration: 220, easing: EASE_OUT });
+      scale.value = withTiming(1, { duration: 360, easing: EASE_OUT });
+    }
+    if (lastRevealed.current !== awardKey) {
+      lastRevealed.current = awardKey;
+      if (useSettingsStore.getState().workoutHapticsEnabled) {
+        void notificationAsync(NotificationFeedbackType.Success).catch(() => undefined);
+      }
     }
     return () => {
-      cancelAnimation(floatY);
+      cancelAnimation(opacity);
+      cancelAnimation(scale);
     };
-  }, [floatY, nextAward, opacity, reduceMotion, scale]);
+  }, [awardKey, opacity, reduceMotion, scale]);
 
-  const cardStyle = useAnimatedStyle(() => ({
+  const artStyle = useAnimatedStyle(() => ({
     opacity: opacity.value,
-    transform: [
-      { translateY: floatY.value },
-      { scale: scale.value },
-    ],
+    transform: [{ scale: scale.value }],
   }));
 
   if (!nextAward || !definition || !currentRaceEvent) return null;
@@ -90,20 +87,21 @@ export default function AchievementUnlockModal() {
     <Modal
       visible
       transparent
-      animationType="fade"
+      animationType={reduceMotion ? 'none' : 'fade'}
       onRequestClose={dismissNextUnlock}
     >
       <View style={s.backdrop} accessibilityViewIsModal>
         <Pressable style={StyleSheet.absoluteFill} onPress={dismissNextUnlock} accessibilityLabel="Close achievement unlock" />
-        <Animated.View style={[s.card, { backgroundColor: C.card, borderColor: C.primary }, cardStyle]}>
+        <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
           <Text style={[s.eyebrow, { color: C.primary }]}>{raceEvent ? 'NEW PERSONAL BEST' : 'NEW BADGE UNLOCKED'}</Text>
           <Text style={[s.title, { color: C.text }]} numberOfLines={2} adjustsFontSizeToFit>{title}</Text>
           <Text style={[s.copy, { color: C.textMuted }]}>{raceEvent
             ? raceEvent.previousTimeSeconds === undefined ? 'Your first recorded best at this distance.'
               : `${formatRaceTime(raceEvent.previousTimeSeconds - raceEvent.timeSeconds)} faster than your previous best.`
-            : 'New base unlocked.'}</Text>
+            : definition.description}</Text>
+          {!raceEvent && <Text style={[s.family, { color: C.text }]}>+25 lifetime points</Text>}
           {raceEvent ? <Text selectable style={[s.recordTime, { color: C.text }]}>{formatRaceTime(raceEvent.timeSeconds)}</Text> : null}
-          <View style={s.badgeWrap}>
+          <Animated.View style={[s.badgeWrap, artStyle]}>
             <AchievementBadge
               id={definition.id}
               category={definition.category}
@@ -111,7 +109,7 @@ export default function AchievementUnlockModal() {
               size="large"
               unitSystem={units}
             />
-          </View>
+          </Animated.View>
           <Text style={[s.family, { color: C.textDim }]}>{family.toUpperCase()}</Text>
           <View style={s.actions}>
             <TouchableOpacity
@@ -127,7 +125,7 @@ export default function AchievementUnlockModal() {
               onPress={() => {
                 const id = definition.id;
                 dismissNextUnlock();
-                router.push({ pathname: '/(tabs)/more/achievement-detail', params: { id } } as never);
+                router.push({ pathname: '/(tabs)/more/achievement-detail', params: { id, share: '1' } } as never);
               }}
               accessibilityRole="button"
               accessibilityLabel={`Share ${title}`}
@@ -135,7 +133,7 @@ export default function AchievementUnlockModal() {
               <Text style={[s.primaryText, { color: C.onPrimary }]}>Share</Text>
             </TouchableOpacity>
           </View>
-        </Animated.View>
+        </View>
       </View>
     </Modal>
   );

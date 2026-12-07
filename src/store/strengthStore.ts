@@ -40,7 +40,7 @@ const strengthStorage: typeof strengthJSONStorage = strengthJSONStorage && {
 type StrengthLogEdits = Partial<Pick<StrengthLogRecord,
   'actualDuration' | 'overallRpe' | 'notes' | 'exercises'>>;
 
-type ManualStrengthEntry = {
+type ManualStrengthEntry = Partial<import('../types/activity').RecordedWorkoutHeartRate> & {
   workoutInstanceId?: string;
   templateId?: string;
   completionKey:   string;
@@ -99,6 +99,13 @@ type StrengthStore = {
 function migrateStrengthRecord(r: Partial<StrengthLogRecord>): StrengthLogRecord {
   return {
     templateId: typeof r.templateId==='string'?r.templateId:undefined,
+    workoutInstanceId: r.workoutInstanceId,
+    completionKey: r.completionKey,
+    recordedStartTime: r.recordedStartTime,
+    recordedEndTime: r.recordedEndTime,
+    activeDurationSeconds: r.activeDurationSeconds,
+    rawHeartRateSamples: r.rawHeartRateSamples,
+    recordingPauses: r.recordingPauses,
     id:              r.id              ?? '',
     sessionId:       r.sessionId       ?? '',
     scheduledSessionId: r.scheduledSessionId,
@@ -278,6 +285,11 @@ export const useStrengthStore = create<StrengthStore>()(
           templateId:      entry.templateId,
           ...((entry.workoutInstanceId || /^(training_block_|preset_|custom_)/.test(entry.completionKey)) ? { id: entry.completionKey } : newPerformanceIdentity(entry.completionKey, 'strength', useActivityStore.getState().deletedActivities)),
           workoutInstanceId: entry.workoutInstanceId,
+          recordedStartTime: entry.recordedStartTime,
+          recordedEndTime: entry.recordedEndTime,
+          activeDurationSeconds: entry.activeDurationSeconds,
+          rawHeartRateSamples: entry.rawHeartRateSamples,
+          recordingPauses: entry.recordingPauses,
           sessionId:       entry.completionKey,
           scheduledSessionId: entry.scheduledSessionId,
           sessionType:     entry.sessionType,
@@ -347,7 +359,7 @@ export const useStrengthStore = create<StrengthStore>()(
 
 /** Keep the active draft until both strength history and its Activity project
  * have survived local readback. Retry uses the same completion identity. */
-export function confirmStrengthCompletionSaved(completionKey: string, lease: OwnerLease): Promise<void> {
+export function confirmStrengthCompletionSaved(completionKey: string, lease: OwnerLease): Promise<string> {
   const write = confirmedStrengthWrites.catch(() => undefined).then(async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
       if (!ownerLeaseIsCurrent(lease) || !useStrengthStore.persist.hasHydrated()) throw new Error('Strength history is not ready for this account');
@@ -360,9 +372,9 @@ export function confirmStrengthCompletionSaved(completionKey: string, lease: Own
       if (!ownerLeaseIsCurrent(lease)) throw new Error('Account changed while saving the workout');
       const saved = await storage.getItemOnce('strength-store');
       if (!ownerLeaseIsCurrent(lease) || saved !== encoded) throw new Error('Workout saving could not be confirmed. Your active workout was kept; retry Finish.');
-      await useActivityStore.getState().addActivityAndPersist(activityFromStrengthRecord(record, false), lease, { onlyIfMissing: true });
+      const activityId = await useActivityStore.getState().addActivityAndPersist(activityFromStrengthRecord(record, false), lease, { onlyIfMissing: true });
       if (!ownerLeaseIsCurrent(lease)) throw new Error('Account changed while saving the workout');
-      if (useStrengthStore.getState().history === state.history && useStrengthStore.getState().completedSessions === state.completedSessions) return;
+      if (useStrengthStore.getState().history === state.history && useStrengthStore.getState().completedSessions === state.completedSessions) return activityId;
     }
     throw new Error('Strength history changed while saving. Your active workout was kept; retry Finish.');
   });

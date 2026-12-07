@@ -1,3 +1,4 @@
+import DisclosureBody from '../ui/DisclosureBody';
 // ─── Assessment Card ──────────────────────────────────────────────────────────
 //
 // UI for a single movement/strength field test.
@@ -199,7 +200,7 @@ export default function AssessmentCard({ def, latestResult, onSave }: Assessment
 
       {/* Expanded details */}
       {expanded && (
-        <View style={s.expandedBody}>
+        <DisclosureBody open><View style={s.expandedBody}>
           {/* Instructions */}
           <Text style={s.expandLabel}>INSTRUCTIONS</Text>
           {def.instructions.map((step, i) => (
@@ -244,7 +245,7 @@ export default function AssessmentCard({ def, latestResult, onSave }: Assessment
               <Text style={s.interpretTxt}>{latestResult.interpretation}</Text>
             </View>
           )}
-        </View>
+        </View></DisclosureBody>
       )}
     </View>
   );

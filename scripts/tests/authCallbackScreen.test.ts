@@ -4,7 +4,7 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
-type Completion = { handled: boolean; recovery: boolean; error: string | null };
+type Completion = import('../../src/lib/authRedirect').AuthCompletionResult;
 type Element = { type: string; props: Record<string, any>; children: any[] };
 const success = (recovery = true): Completion => ({ handled: true, recovery, error: null });
 const rawReset = (id: string) => `strideos://auth/callback#access_token=synthetic-${id}&refresh_token=synthetic-${id}&type=recovery`;
@@ -264,6 +264,18 @@ test('coordinator errors and rejected completion show failure without navigation
   }
 });
 
+test('a verified account with a local owner conflict is shown as verified and stays outside training', async () => {
+  const ui = screen({ incoming: rawReset('conflict'), complete: async () => ({
+    handled: true, recovery: false, error: 'Local owner conflict', accessIssue: 'owner-conflict',
+  }) });
+  ui.render(); await ui.settle();
+  assert.match(ui.text(), /Account verified/);
+  assert.match(ui.text(), /Sign back into the previous account and sign out/);
+  assert.doesNotMatch(ui.text(), /Sign-in link failed/);
+  assert.deepEqual(ui.navigation, []);
+  ui.back(); assert.deepEqual(ui.navigation, ['/auth/sign-in']);
+});
+
 test('rejected initial URL lookup reaches a bounded visible error', async () => {
   const ui = screen({ initial: async () => { throw new Error('private-native-error'); } });
   ui.render(); await ui.settle(); assert.match(ui.text(), /could not finish/);
@@ -358,7 +370,7 @@ test('a stale pending initial URL must not supersede a newer live reset attempt'
   completion.resolve(success()); await ui.settle(); assert.deepEqual(ui.navigation, ['/auth/new-password']);
 });
 
-function gate(initial: { access: boolean; loading: boolean; onboarding: boolean; segments: string[] }) {
+function gate(initial: { access: boolean; loading: boolean; onboarding: boolean; celebrating?: boolean; segments: string[] }) {
   const ui = runtime(), navigation: string[] = [];
   let state = initial;
   const mod = { exports: {} as any };
@@ -366,7 +378,7 @@ function gate(initial: { access: boolean; loading: boolean; onboarding: boolean;
   runInNewContext(transpile(`${declaration('app/_layout.tsx', 'NavigationGate')}\nmodule.exports = NavigationGate;`), {
     module: mod, exports: mod.exports, useEffect: ui.hooks.useEffect,
     useAuthStore: (selector: any) => selector({ canAccessLocalData: state.access, loading: state.loading }),
-    useOnboardingStore: (selector: any) => selector({ onboardingComplete: state.onboarding }),
+    useOnboardingStore: (selector: any) => selector({ onboardingComplete: state.onboarding, celebrating: state.celebrating }),
     useSegments: () => state.segments,
     router: { replace: (path: string) => navigation.push(path) },
   }, { filename: 'app/_layout.tsx:NavigationGate' });
@@ -380,6 +392,14 @@ test('real NavigationGate preserves callback and new-password across loading, ac
     ui.render(); ui.update({ loading: false }); ui.update({ access: true }); ui.update({ onboarding: true });
     assert.deepEqual(ui.navigation, [], `${route} must remain mounted throughout recovery acceptance`);
   }
+});
+
+test('completion keeps the native celebration mounted before entering tabs', () => {
+  const ui = gate({ access: true, loading: false, onboarding: true, celebrating: true, segments: ['onboarding', 'complete'] });
+  ui.render();
+  assert.deepEqual(ui.navigation, []);
+  ui.update({ segments: ['(tabs)', 'dashboard'], celebrating: false });
+  assert.deepEqual(ui.navigation, []);
 });
 
 test('real NavigationGate retains signed-out, onboarding, dashboard and loading behavior for ordinary routes', () => {

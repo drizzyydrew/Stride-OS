@@ -48,7 +48,7 @@ test('users without the legacy reminder retain their configured notification pre
 test('Morning Reminder is removed from Today and controlled from Notifications settings', () => {
   const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8');
   const today = read('app/(tabs)/dashboard/index.tsx');
-  const settings = read('app/(tabs)/settings/index.tsx');
+  const settings = read('app/(tabs)/settings/details.tsx');
   const notifications = read('src/lib/notifications.ts');
   const rootLayout = read('app/_layout.tsx');
   assert.doesNotMatch(today, /MORNING REMINDER|Daily readiness nudge at 5:00 AM/);

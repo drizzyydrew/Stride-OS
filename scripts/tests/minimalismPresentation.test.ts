@@ -60,10 +60,12 @@ test('lifecycle errors and Retry stay outside disclosure, including backup error
 
 test('profile fields and privacy switches remain visible while explanatory history/local details are disclosed', () => {
   const changes: unknown[] = [];
-  const render = runInNewContext(sourceFunction('src/components/profile/profile-identity-fields.tsx', 'ProfileIdentityFields'), { ...base, s: { copy: {} } });
-  const tree = render({ draft: { firstName: 'A', lastName: 'B', username: 'runner', showName: false, showUsername: true }, onChange: (patch: unknown) => changes.push(patch), disabled: false });
+  const render = runInNewContext(sourceFunction('src/components/profile/profile-identity-fields.tsx', 'ProfileIdentityFields'), { ...base, s: { copy: {}, section: {} } });
+  const tree = render({ draft: { firstName: 'A', lastName: 'B', username: 'runner', showName: false, showUsername: true }, onChange: (patch: unknown) => changes.push(patch), disabled: false, grouped: true });
   const visible = nodes(tree);
   assert.deepEqual(visible.filter(node => node.type === 'IdentityField').map(node => node.props.label), ['First name', 'Last name', 'Username']);
+  const fieldOrder = visible.filter(node => node.type === 'IdentityField' || node.type === 'Switch');
+  assert.deepEqual(fieldOrder.map(node => node.props.label), ['First name', 'Last name', 'Username', 'Show my name', 'Show my username']);
   const switches = visible.filter(node => node.type === 'Switch');
   assert.deepEqual(switches.map(node => node.props.label), ['Show my name', 'Show my username']);
   switches[0].props.onValueChange(true);

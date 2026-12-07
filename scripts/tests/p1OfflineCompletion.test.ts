@@ -1,3 +1,4 @@
+import { originalAccountSlots } from './helpers/originalAccountSlots';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
@@ -99,7 +100,7 @@ test('actual cold-navigation Stop uses persisted time and reports the durable fi
   let nativeEnd: any;
   let finished = false;
   const context: Record<string, any> = {
-    environment: 'outdoor', stopInFlightRef: { current: false },
+    environment: 'outdoor', stopInFlightRef: { current: false }, setSavingRun() {},
     useActiveRunStore: { getState: () => state },
     capturedRunTelemetryMetrics,
     activeRunElapsedSeconds: (saved: typeof state, endedAt: number) => elapsedSecondsExcludingPause({
@@ -112,6 +113,7 @@ test('actual cold-navigation Stop uses persisted time and reports the durable fi
       assert.deepEqual(events, ['freeze'], 'the actual phone handler freezes before awaiting history');
       events.push('save');
       submitted = entry;
+      return 'saved-cold-run';
     },
     // A preceding failed write already journaled a shorter first-End snapshot.
     useWorkoutStore: { getState: () => ({ history: [{ workoutInstanceId: 'cold-run',
@@ -212,7 +214,7 @@ for (const handler of ['training-save', 'training-short-discard', 'tracking-save
       });
       let discard: (() => Promise<void>) | undefined;
       const context: Record<string, any> = {
-        environment: 'outdoor', stopInFlightRef: { current: false }, finishInFlightRef: { current: false },
+        environment: 'outdoor', stopInFlightRef: { current: false }, setSavingRun() {}, finishInFlightRef: { current: false },
         capturedRunTelemetryMetrics,
         useActiveRunStore: { getState: () => state }, activeRunElapsedSeconds: (snapshot: typeof state) => {
           if (requiresFreeze) assert.equal(snapshot.isPaused, true, 'elapsed time is read from the post-freeze snapshot');
@@ -221,14 +223,20 @@ for (const handler of ['training-save', 'training-short-discard', 'tracking-save
         captureOwnerLease: () => ({ ownerUserId: 'A', generation: 1 }), ownerLeaseIsCurrent: () => ownerCurrent,
         liveRunCompletionKey: () => 'run_old-recording', runCompletionKey: () => 'run_old-recording',
         todayPlannedSession: null, runMode: 'quick', selectedRoute: null,
-        saveLiveRun: (entry: any) => persistRecording('save', entry), useWorkoutStore: { getState: () => ({ history: [],
+        saveLiveRun: async (entry: any) => { await persistRecording('save', entry); return 'exact-saved-id'; }, useWorkoutStore: { getState: () => ({ history: [],
           discardRunEnd: (entry: any) => persistRecording('discard', entry) }) },
         currentWeek: 1, fatigueScore: 0, recoveryScore: 0, setFatigueScore() {}, setRecentEasyLoad() {},
         liveActivitySnapshot: {}, endRunLiveActivity: async () => {}, formatPace: () => '8:00',
         endStrideWatchRun: async () => {}, setWatchStatus() {}, stopLocationTrackingWhen: gps.stopLocationTrackingWhen,
         clearVoiceCueQueue() {}, imp: true, speakCue() {}, enqueueVoiceCue() {}, finishRun: () => { clears += 1; }, cancelRun: () => { clears += 1; },
         setElapsed() {}, setRouteSegmentIndex() {}, maxRouteProgressRef: { current: 0 },
-        segmentStartRef: { current: null }, onFinished: undefined, router: { back: () => { navigations += 1; } },
+        segmentStartRef: { current: null }, onFinished: undefined, router: {
+          back: () => { navigations += 1; },
+          replace: (route: { params: { activityId: string } }) => {
+            assert.equal(route.params.activityId, 'exact-saved-id');
+            navigations += 1;
+          },
+        },
         Alert: { alert: (title: string, _message: string, actions?: any[]) => {
           assert.notEqual(title, 'Run not yet saved');
           discard = actions?.find(action => action.text === 'Discard')?.onPress;
@@ -283,7 +291,7 @@ for (const fail of [false, true]) {
     const events: string[] = [];
     const state = { workoutInstanceId: 'indoor-sheet', startTime: 100_000 };
     const context: Record<string, any> = {
-      stopInFlightRef: { current: false }, setShowTreadmillCompletion() {},
+      stopInFlightRef: { current: false }, setShowTreadmillCompletion() {}, setSavingRun() {},
       treadmillCompletionRef: { current: { ...state, startedAt: state.startTime, endedAt: 160_000, movingSeconds: 60 } },
       useActiveRunStore: { getState: () => state }, captureOwnerLease: () => ({ ownerUserId: 'A', generation: 1 }),
       capturedRunTelemetryMetrics,
@@ -328,25 +336,26 @@ test('actual confirmed indoor Save retains End-bounded telemetry without changin
     let saved: any;
     const events: string[] = [];
     const context: Record<string, any> = {
-      stopInFlightRef: { current: false }, setShowTreadmillCompletion() {},
+      stopInFlightRef: { current: false }, setShowTreadmillCompletion() {}, setSavingRun() {},
       treadmillCompletionRef: { current: { workoutInstanceId: state.workoutInstanceId, startedAt, endedAt, movingSeconds: 600 } },
       useActiveRunStore: { getState: () => state }, capturedRunTelemetryMetrics,
       captureOwnerLease: () => ({ ownerUserId: 'A', generation: 1 }), ownerLeaseIsCurrent: () => true,
       liveRunCompletionKey: () => 'run_confirmed-indoor', todayPlannedSession: null, runMode: 'quick',
       safePaceSecPerMile, paceSecPerMileToSecPerKm,
-      saveLiveRun: async (entry: any) => { saved = entry; events.push('save'); },
+      saveLiveRun: async (entry: any) => { saved = entry; events.push('save'); return 'exact-saved-id'; },
       useWorkoutStore: { getState: () => ({ history: [] }) },
       currentWeek: 1, fatigueScore: 0, recoveryScore: 70, setFatigueScore() {}, setRecentEasyLoad() {},
       liveActivitySnapshot: {}, endRunLiveActivity: async () => { events.push('native'); },
       endStrideWatchRun: async () => { events.push('watch'); }, setWatchStatus() {}, clearVoiceCueQueue() {}, imp: true, speakCue() {},
-      finishRun: () => { events.push('finish'); }, setElapsed() {}, onFinished: undefined,
-      Alert: { alert: (title: string) => { assert.equal(title, 'Run saved'); } }, console,
+      finishRun: () => { events.push('finish'); }, setElapsed() {},
+      onFinished: (activityId: string) => { assert.equal(activityId, 'exact-saved-id'); events.push('receipt'); },
+      Alert: { alert: (title: string) => { assert.fail(title); } }, console,
     };
     vm.runInNewContext(ts.transpileModule(`${handler.getText(source)}\nglobalThis.invoke = completeIndoorRun;`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText, context);
     await context.invoke({ distanceMiles: 2, distanceSource, originalEstimatedDistanceMiles: 1.25 });
-    assert.deepEqual(events, ['save', 'native', 'watch', 'finish']);
+    assert.deepEqual(events, ['save', 'native', 'watch', 'finish', 'receipt']);
     assertPhoneEndTelemetry(saved.activityMetrics, startedAt, endedAt);
     assert.equal(saved.distanceMiles, 2, 'the sheet result, not telemetry, remains authoritative');
     assert.equal(saved.distanceSource, distanceSource);
@@ -550,7 +559,7 @@ test('actual Training Run freeze rejects post-failure backdated sensor arrivals 
 
 function authHarness(options: { cachedId?: string | null; sessionError?: unknown; storage?: ReturnType<typeof memoryStorage>;
   hasExistingData?: boolean; cachedReadFails?: boolean; recover?: () => Promise<void>;
-  credentials?: () => Promise<void>; apple?: () => Promise<unknown>; browser?: () => Promise<unknown> } = {}) {
+  credentials?: () => Promise<void>; apple?: () => Promise<unknown>; browser?: () => Promise<unknown>; switchTo?: (id: string) => Promise<void> } = {}) {
   const storage = options.storage ?? memoryStorage();
   const owner = new LocalDataOwner(storage);
   const sessionFor = (id: string) => ({ user: { id }, access_token: 'synthetic-access', refresh_token: 'synthetic-refresh', expires_at: 1 });
@@ -578,6 +587,11 @@ function authHarness(options: { cachedId?: string | null; sessionError?: unknown
     signInWithOAuth: async () => ({ data: { url: 'https://example.test/auth' }, error: null }),
   } };
   const exported = loadSource('src/store/authStore.ts', {
+    '../lib/localAccountSlots': originalAccountSlots(),
+    '../lib/switchLocalAccount': { switchToVerifiedAccount: async (session: { user: { id: string } }) => {
+      await options.switchTo?.(session.user.id);
+    } },
+    'react-native': { Platform: { OS: 'ios' } },
     '@supabase/supabase-js': { createClient: () => client, isAuthRetryableFetchError: (error: any) => error?.name === 'AuthRetryableFetchError' },
     'expo-apple-authentication': { signInAsync: async ({ state }: { state: string }) => ({
       ...await options.apple?.() as object, authorizationCode: 'synthetic-apple-code', state,
@@ -679,16 +693,18 @@ test('actual auth distinguishes invalid refresh and inaccessible storage from of
   assert.equal(locked.store.getState().canAccessLocalData, false);
 });
 
-test('actual offline logout clears credentials and its durable fence blocks restart or B adoption', async () => {
+test('actual offline logout stays fenced after restart and a verified second account cannot adopt the mounted profile', async () => {
   const harness = authHarness();
   await harness.store.getState().initialize();
   await harness.store.getState().signOut();
   assert.equal(harness.clearCalls(), 1);
   assert.equal(harness.store.getState().canAccessLocalData, false);
-  const restarted = authHarness({ storage: harness.storage, cachedId: 'A' });
+  const switched: string[] = [];
+  const restarted = authHarness({ storage: harness.storage, cachedId: 'A', switchTo: async id => { switched.push(id); } });
   await restarted.store.getState().initialize();
   assert.equal(restarted.store.getState().canAccessLocalData, false);
-  assert.match(await restarted.store.getState().signIn('B', 'synthetic'), /another account/);
+  assert.equal(await restarted.store.getState().signIn('B', 'synthetic'), null);
+  assert.deepEqual(switched, ['b']);
   assert.equal(restarted.store.getState().canAccessLocalData, false);
   assert.equal(restarted.store.getState().user, null);
   assert.equal(restarted.store.getState().session, null);
@@ -703,6 +719,7 @@ test('SDK storage establishes ownership before a new login can replace the legac
   secure.values.set(key, JSON.stringify(session('A')));
   let adapter: any;
   const exported = loadSource('src/lib/supabase.ts', {
+    './localAccountSlots': originalAccountSlots({ ...local, getAllKeys: async () => [...local.values.keys()] }),
     'react-native': { Platform: { OS: 'ios' }, AppState: { addEventListener: () => ({ remove: () => {} }) } },
     'expo-secure-store': { getItemAsync: secure.getItem, setItemAsync: secure.setItem, deleteItemAsync: secure.removeItem },
     '@react-native-async-storage/async-storage': { ...local, getAllKeys: async () => [...local.values.keys()] },
@@ -736,6 +753,7 @@ test('real credential queue binds storage to active A, never queued current B, i
     const key = 'sb-example-auth-token';
     let adapter: any;
     const exported = loadSource('src/lib/supabase.ts', {
+      './localAccountSlots': originalAccountSlots({ ...local, getAllKeys: async () => [...local.values.keys()] }),
       'react-native': { Platform: { OS: 'ios' }, AppState: { addEventListener: () => ({ remove() {} }) } },
       'expo-secure-store': { getItemAsync: secure.getItem, setItemAsync: secure.setItem, deleteItemAsync: secure.removeItem },
       '@react-native-async-storage/async-storage': { ...local, getAllKeys: async () => [] },
@@ -789,6 +807,7 @@ test('actual ownership discovery allows startup preferences but quarantines read
     stravaConnected: false, stravaTokenExpiry: null } }));
   local.values.set('readiness-store', JSON.stringify({ state: { schemaVersion: 1, history: [], todayReadiness: null, reminderEnabled: false } }));
   const exported = loadSource('src/lib/supabase.ts', {
+    './localAccountSlots': originalAccountSlots({ ...local, getAllKeys: async () => [...local.values.keys()] }),
     'react-native': { Platform: { OS: 'ios' }, AppState: {} },
     'expo-secure-store': { getItemAsync: secure.getItem, setItemAsync: secure.setItem }, '@supabase/supabase-js': {},
     '@react-native-async-storage/async-storage': { ...local, getAllKeys: async () => [...local.values.keys()] },

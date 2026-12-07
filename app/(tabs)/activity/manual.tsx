@@ -17,6 +17,7 @@ import SafeAreaView from '../../../src/components/layout/PageSafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
 
 import ScreenHeader from '../../../src/components/layout/ScreenHeader';
+import Button from '../../../src/components/ui/Button';
 import StrideDateField from '../../../src/components/ui/StrideDateField';
 import { useActivityStore } from '../../../src/store/activityStore';
 import { useRecalculationStore } from '../../../src/store/recalculationStore';
@@ -40,6 +41,7 @@ import {
 import { displayLabel } from '../../../src/utils/displayLabels';
 import { categoryFromActivityType, categoryFromScheduledType, classifySubstitution } from '../../../src/utils/substitution';
 import { formatPrescriptionWithSets } from '../../../src/utils/prescriptionFormat';
+import { captureOwnerLease } from '../../../src/lib/localDataOwner';
 import { runRecalculation } from '../../../src/lib/recalculation';
 import { dateOnlyToLocalTimestamp, timestampToDateOnly, todayDateOnly } from '../../../src/utils/dateOnly';
 import { elevationInputText, hasRecordedEvidence, mergeManualActivityEdit, parseElevationInput } from '../../../src/utils/manualActivityEdit';
@@ -122,7 +124,10 @@ export default function ManualActivityScreen() {
   const weekPlan = useWeekPlan();
   const scheduled = useScheduledSessions(weekPlan);
   const activities = useActivityStore(state => state.activities);
-  const addActivity = useActivityStore(state => state.addActivity);
+  const addActivityAndPersist = useActivityStore(state => state.addActivityAndPersist);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const draftId = useRef('activity_manual_' + Date.now() + '_' + Math.random().toString(36).slice(2));
   const updateActivity = useActivityStore(state => state.updateActivity);
   const units = useSettingsStore(state => state.units);
   const profile = useActiveProfile();
@@ -296,7 +301,7 @@ export default function ManualActivityScreen() {
     }
   }
 
-  function commitSave(options: { unlinkSchedule?: boolean; classification?: ReturnType<typeof classifySubstitution>['classification'] } = {}) {
+  async function commitSave(options: { unlinkSchedule?: boolean; classification?: ReturnType<typeof classifySubstitution>['classification'] } = {}) {
     const elevation = parseElevationInput(elevationGain, elevationUnits);
     if (elevation.error) { Alert.alert('Check elevation gain', elevation.error); return; }
     const minutes = numeric(durationMinutes) ?? 1;
@@ -363,6 +368,14 @@ export default function ManualActivityScreen() {
       },
     };
     completedDraft.raceResult = completedActivityRaceResult(completedDraft);
+    if (savingRef.current) return;
+    const lease = captureOwnerLease();
+    if (!lease) {
+      Alert.alert('Unable to save activity', 'Unlock your account and retry. Your entries are still here.');
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
     let activityId: string;
     try {
       if (prefillActivity) {
@@ -377,19 +390,24 @@ export default function ManualActivityScreen() {
         if (options.unlinkSchedule) { edited.scheduled = false; edited.scheduledSessionId = undefined; edited.associatedTrainingBlockId = undefined; edited.associatedGoalId = undefined; }
         edited.metrics = withAutomaticActivityPower({ ...latest, ...edited, id: latest.id, trainingLoad: latest.trainingLoad }, profile);
         updateActivity(latest.id, edited);
+        await useActivityStore.getState().awaitPersistence(lease);
         activityId = latest.id;
       } else {
         completedDraft.metrics = withAutomaticClimbingWork(completedDraft, profile);
-        activityId = addActivity(completedDraft);
+        activityId = await addActivityAndPersist({ ...completedDraft, id: draftId.current }, lease);
       }
     } catch (error) {
-      Alert.alert('Activity not saved', error instanceof Error ? error.message : 'Please try again.');
+      Alert.alert('Save couldn’t be confirmed', (error instanceof Error ? error.message : 'Please try again.') + ' Your entries are still here.');
       return;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-    router.replace({ pathname: '/(tabs)/activity/[activityId]', params: { activityId } } as never);
+    router.replace({ pathname: '/(tabs)/activity/[activityId]', params: { activityId, justSaved: prefillActivity ? 'edited' : 'new' } } as never);
   }
 
   function save() {
+    if (savingRef.current) return;
     if (!categoryMismatch || !scheduledCategory) {
       commitSave();
       return;
@@ -421,6 +439,7 @@ export default function ManualActivityScreen() {
   }
 
   function handleBack() {
+    if (savingRef.current) return;
     if (!hasUnsavedChanges) {
       router.back();
       return;
@@ -444,9 +463,9 @@ export default function ManualActivityScreen() {
           title={scheduledSession ? 'Complete Workout' : prefillActivity ? 'Edit Activity' : 'Log Activity'}
           onBack={handleBack}
           right={(
-            <TouchableOpacity onPress={save} style={[s.saveButton, { backgroundColor: C.primary }]}>
-              <Text style={[s.saveText, { color: C.onPrimary }]}>{prefillActivity ? 'Save Changes' : 'Save'}</Text>
-            </TouchableOpacity>
+            <Button label={prefillActivity ? 'Save changes' : 'Save'} size="sm" onPress={save}
+              busyLabel={saving ? 'Saving…' : undefined}
+              accessibilityLabel={prefillActivity ? 'Save activity changes' : 'Save activity'} />
           )}
         />
         <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
@@ -697,15 +716,9 @@ export default function ManualActivityScreen() {
             </View>
             <Ionicons name="chevron-forward" size={18} color={C.textMuted} />
           </TouchableOpacity>
-          <TouchableOpacity
-            onPress={save}
-            activeOpacity={0.82}
-            style={[s.bottomSaveButton, { backgroundColor: C.primary }]}
-            accessibilityRole="button"
+          <Button label={prefillActivity ? 'Save changes' : 'Save workout'} onPress={save}
             accessibilityLabel={prefillActivity ? 'Save activity changes' : 'Save activity'}
-          >
-            <Text style={[s.bottomSaveText, { color: C.onPrimary }]}>{prefillActivity ? 'Save Changes' : 'Save'}</Text>
-          </TouchableOpacity>
+            busyLabel={saving ? 'Saving workout…' : undefined} style={{ marginTop: 16 }} />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -733,8 +746,6 @@ function Field({ label, value, onChange, suffix, optional }: {
 
 const s = StyleSheet.create({
   safe: { flex: 1 },
-  saveButton: { minWidth: 70, minHeight: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-  saveText: { fontSize: 13, fontWeight: '900' },
   content: { paddingHorizontal: 18, paddingBottom: 120 },
   label: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, marginBottom: 9, marginTop: 10 },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
@@ -763,6 +774,4 @@ const s = StyleSheet.create({
   shoeImage: { width: '100%', height: '100%' },
   refreshPlanButton: { minHeight: 70, borderWidth: 1, borderRadius: 16, padding: 13, flexDirection: 'row', gap: 12, alignItems: 'center', marginTop: 14 },
   refreshIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  bottomSaveButton: { minHeight: 50, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginTop: 16 },
-  bottomSaveText: { fontSize: 14, fontWeight: '900' },
 });

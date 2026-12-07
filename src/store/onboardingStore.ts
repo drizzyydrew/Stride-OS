@@ -34,6 +34,14 @@ export type OnboardingData = {
   showName?: boolean;
   showUsername?: boolean;
   identityConfigured?: boolean;
+  phoneNumber?: string;
+  discoverySource?: string;
+  discoveryReason?: string;
+  discoveryGender?: string;
+  profileChecklistDismissed?: boolean;
+  profileChecklistSharedActivity?: boolean;
+  profileChecklistSharedInvite?: boolean;
+  profileChecklistRestoredHealth?: boolean;
 
   // Step 2: Goal
   primaryGoal:     GoalType;
@@ -131,10 +139,11 @@ const DEFAULT_DATA: OnboardingData = {
 
 // ─── Store shape ──────────────────────────────────────────────────────────────
 
-export const ONBOARDING_TOTAL_STEPS = 12;  // Welcome + identity + 10 existing steps
+export const ONBOARDING_TOTAL_STEPS = 14;  // Welcome, identity, discovery, photo, and training setup
 
 type OnboardingStore = {
   onboardingComplete: boolean;
+  celebrating: boolean;
   currentStep:        number;
   data:               OnboardingData;
 
@@ -165,6 +174,7 @@ export const useOnboardingStore = create<OnboardingStore>()(
   persist(
     (set, get) => ({
       onboardingComplete: false,
+      celebrating: false,
       currentStep:        0,
       data:               DEFAULT_DATA,
 
@@ -201,10 +211,11 @@ export const useOnboardingStore = create<OnboardingStore>()(
         set({ onboardingComplete: true, currentStep: ONBOARDING_TOTAL_STEPS }),
 
       resetOnboarding: () =>
-        set({ onboardingComplete: false, currentStep: 0, data: DEFAULT_DATA }),
+        set({ onboardingComplete: false, celebrating: false, currentStep: 0, data: DEFAULT_DATA }),
     }),
     {
       name:    'onboarding-store',
+      partialize: ({ onboardingComplete, currentStep, data }) => ({ onboardingComplete, currentStep, data }),
       storage: onboardingStorage,
       version: 1,
       migrate: (persisted) => {

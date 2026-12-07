@@ -74,7 +74,7 @@ test('every persisted store uses the guarded storage', () => {
       assert.doesNotMatch(source, /AsyncStorage/);
     } else assert.match(source, /createAppJSONStorage\(\)/, store);
   }
-  assert.match(read('src/store/persistStorage.ts'), /createHydrationSafeStorage\(AsyncStorage\)/);
+  assert.match(read('src/store/persistStorage.ts'), /createHydrationSafeStorage\(accountAsyncStorage\)/);
 });
 
 test('sign-out keeps local history; sign-in merges (never replaces)', () => {

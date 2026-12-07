@@ -140,6 +140,14 @@ export type HeartRateSample = {
   source: Extract<TelemetrySource, 'healthkit' | 'apple_watch' | 'heart_rate_monitor'>;
 };
 
+export type RecordedWorkoutHeartRate = {
+  recordedStartTime: number;
+  recordedEndTime: number;
+  activeDurationSeconds: number;
+  rawHeartRateSamples?: HeartRateSample[];
+  recordingPauses?: { startTime: number; endTime: number }[];
+};
+
 // Observation timestamps are Unix milliseconds, not receipt times.
 export type CadenceSample = { timestamp: number; source: TelemetrySource } & (
   | { kind: 'steps'; cadenceSpm: number; cadenceRpm?: never }
@@ -352,6 +360,8 @@ export type ActivityRaceResult = {
 };
 
 export type Activity = {
+  /** Points snapshot set when StrideOS first logs the workout. */
+  trainingReward?: import('../utils/trainingRewards').TrainingReward;
   raceLink?: RaceActivityLink;
   /** Monotonic edit/tombstone revision; stale completion projections cannot relink an activity. */
   raceLinkUpdatedAt?: number;

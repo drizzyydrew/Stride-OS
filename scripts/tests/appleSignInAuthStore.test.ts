@@ -1,3 +1,4 @@
+import { originalAccountSlots } from './helpers/originalAccountSlots';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -53,11 +54,13 @@ async function harness(existingOwner: string | null = null) {
   } };
   const file=resolve('src/store/authStore.ts'), mod={exports:{}}, native=createRequire(file);
   const mocks: Record<string,unknown> = {
+    'react-native': { Platform: { OS: 'ios' } },
+    '../lib/localAccountSlots': originalAccountSlots(),
     '@supabase/supabase-js': {isAuthRetryableFetchError:()=>false,createClient:(_url:string,_key:string,options:unknown)=>{
       assert.deepEqual(JSON.parse(JSON.stringify(options)),{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});return transient;
     }},
     '../lib/appleSignInFlow':flow,
-    '../lib/localDataOwner':{localAccessReason:()=>null, localAccessReasonUnused:null},
+    '../lib/localDataOwner':{localAccessReason:()=>null, localOwnerAccessAllowed:()=>true},
     '../lib/supabase': {
       localDataOwner:owner, initializeLocalOwnership:()=>owner.initialize(existingOwner,async()=>!!existingOwner), readCachedSupabaseSession:async()=>cache,
       clearCachedSupabaseSession:async()=>{clearCount++;cache=null;},getSupabaseAvailability:()=>({status:'available',client}),

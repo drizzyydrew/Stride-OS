@@ -10,9 +10,10 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 
+import { TrailAuthCover } from '../../src/components/auth/TrailAuthCover';
 import { SocialAuthButtons } from '../../src/components/auth/SocialAuthButtons';
 import { authInputProps, resetEmailFromParam } from '../../src/lib/authInput';
 import { signInErrorMessage } from '../../src/lib/signInError';
@@ -27,6 +28,8 @@ export default function SignInScreen() {
   const resendConfirmation = useAuthStore(s => s.resendConfirmation);
   const localAccessReason = useAuthStore(s => s.localAccessReason);
 
+  const params = useLocalSearchParams<{ form?: string }>();
+  const [showForm, setShowForm] = useState(false);
   const [email,    setEmail]    = useState('');
   const [password, setPassword] = useState('');
   const [error,    setError]    = useState<string | null>(null);
@@ -66,6 +69,10 @@ export default function SignInScreen() {
     } else {
       setNotice('Confirmation email sent. Open the link on this iPhone, then come back to sign in.');
     }
+  }
+
+  if (!showForm && params.form !== '1') {
+    return <TrailAuthCover signIn={() => setShowForm(true)} signUp={() => router.push('/auth/sign-up')} />;
   }
 
   return (

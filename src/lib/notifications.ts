@@ -7,15 +7,20 @@ import {
 } from '../utils/notificationSchedule';
 
 const NOTIFICATIONS_SUPPORTED = Platform.OS !== 'web';
+const STRENGTH_REST_NOTIFICATION_ID = 'StrideOS.strengthRest';
 
 if (NOTIFICATIONS_SUPPORTED) {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldPlaySound: false,
-      shouldSetBadge: false,
-      shouldShowBanner: true,
-      shouldShowList: true,
-    }),
+    handleNotification: async notification => {
+      // The app plays its own rest haptic while in the foreground.
+      const show = notification.request.identifier !== STRENGTH_REST_NOTIFICATION_ID;
+      return {
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+        shouldShowBanner: show,
+        shouldShowList: show,
+      };
+    },
   });
 }
 

@@ -8,7 +8,7 @@ import { isAutoPauseEnabled } from '../../utils/autoPause';
 import { setActivityAutoPauseEnabled } from '../../utils/autoPauseSettings';
 
 /** Behavior control, deliberately separate from spoken pause announcements. */
-export default function RunningAutoPauseControl({ paused = false }: { paused?: boolean }) {
+export default function RunningAutoPauseControl({ paused = false, compact = false }: { paused?: boolean; compact?: boolean }) {
   const C = useColors();
   const theme = useThemeMode();
   const mode = useSettingsStore(state => state.autoPauseMode);
@@ -43,6 +43,7 @@ export default function RunningAutoPauseControl({ paused = false }: { paused?: b
       <Switch label="Auto-pause runs" value={enabled} disabled={saving || !ready}
         onValueChange={next => { void change(next); }} />
     </Host>
+    {!compact ? <>
     <Text style={{ fontSize: 12, lineHeight: 17, color: C.textMuted }}>
       {!ready ? 'Loading your auto-pause preference…'
         : paused ? 'Turning auto-pause off leaves this run paused until you tap Resume Run.'
@@ -50,6 +51,7 @@ export default function RunningAutoPauseControl({ paused = false }: { paused?: b
           : 'Keeps recording when you stop moving. You can still pause manually.'}
     </Text>
     <Text style={{ fontSize: 12, lineHeight: 17, color: C.textMuted }}>Applies to GPS runs in Running and Activity, including future runs.</Text>
+    </> : null}
     {error ? <Text accessibilityRole="alert" style={{ color: C.critical, fontSize: 12 }}>{error}</Text> : null}
   </View>;
 }

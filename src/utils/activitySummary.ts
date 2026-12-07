@@ -103,11 +103,20 @@ function hrZoneSummary(metrics: ActivityMetrics): string | null {
   return entries.length ? entries.join(' - ') : null;
 }
 
+function performedStrengthExercises(strength: ActivityMetrics['strength']) {
+  const exercises = strength?.exercises;
+  return exercises?.length
+    ? exercises.filter(exercise => !exercise.skipped && exercise.sets.some(set => set.completed))
+    : undefined;
+}
+
 function strengthExerciseSummary(metrics: ActivityMetrics, units: UnitSystem): ActivitySummaryMetric[] {
   const strength = metrics.strength;
   if (!strength) return [];
   const out: ActivitySummaryMetric[] = [];
-  pushMetric(out, metric('Exercises', strength.exerciseCount ? String(strength.exerciseCount) : null));
+  const performed = performedStrengthExercises(strength);
+  const exerciseCount = performed?.length ?? strength.exerciseCount;
+  pushMetric(out, metric('Exercises', exerciseCount ? String(exerciseCount) : null));
   pushMetric(out, metric('Sets', strength.sets ? String(strength.sets) : null));
   pushMetric(out, metric('Reps', strength.reps ? String(strength.reps) : null));
   pushMetric(out, metric('External load', strength.externalLoadVolumeLb ? formatExerciseWeightLb(Math.round(strength.externalLoadVolumeLb), units) : null));
@@ -115,8 +124,8 @@ function strengthExerciseSummary(metrics: ActivityMetrics, units: UnitSystem): A
   pushMetric(out, metric('Bodyweight sets', strength.bodyweightSetsCount ? String(strength.bodyweightSetsCount) : null));
   pushMetric(out, metric('Holds', strength.totalHoldSeconds ? formatDuration(strength.totalHoldSeconds) : null));
   pushMetric(out, metric('Avg strength RPE', strength.averageRpe ? `${strength.averageRpe.toFixed(1)}/10` : null, 'detail', 'health'));
-  if (strength.exercises?.length) {
-    pushMetric(out, metric('Exercise list', strength.exercises.map(item => item.name).slice(0, 5).join(', '), 'detail', 'private'));
+  if (performed?.length) {
+    pushMetric(out, metric('Exercise list', performed.map(item => item.name).slice(0, 5).join(', '), 'detail', 'private'));
   }
   return out;
 }
@@ -145,7 +154,8 @@ export function buildActivitySummary(
     pushMetric(primary, metric('Average pace', averagePace(metrics, units), 'primary'));
   }
   if (activity.activityType === 'strength') {
-    pushMetric(primary, metric('Exercises', metrics.strength?.exerciseCount ? String(metrics.strength.exerciseCount) : null, 'primary'));
+    const exerciseCount = performedStrengthExercises(metrics.strength)?.length ?? metrics.strength?.exerciseCount;
+    pushMetric(primary, metric('Exercises', exerciseCount ? String(exerciseCount) : null, 'primary'));
     pushMetric(primary, metric('Sets', metrics.strength?.sets ? String(metrics.strength.sets) : null, 'primary'));
   }
   if (dataRich) pushMetric(primary, metric('Average HR', metrics.averageHeartRateBpm ? `${Math.round(metrics.averageHeartRateBpm)} bpm` : null, 'primary', 'health'));

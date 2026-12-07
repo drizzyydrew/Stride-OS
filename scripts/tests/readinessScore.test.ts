@@ -11,6 +11,7 @@ import {
   READINESS_WEIGHTS,
   readinessChoiceContribution,
 } from '../../src/utils/readinessScore';
+import { formatReadinessAnswer, READINESS_SCALES, readinessDraftFromInputs, readinessInputsFromDraft } from '../../src/utils/readinessCheckInAnswers';
 import { migrateReadinessState } from '../../src/utils/readinessMigration';
 import type { DailyReadiness, ReadinessInputs } from '../../src/types/readiness';
 
@@ -193,4 +194,30 @@ test('v3 readiness migration flips the old stress direction for current entries'
   assert.equal(migrated.todayReadiness?.schemaVersion, 4);
   assert.equal(migrated.todayReadiness?.stress, 5);
   assert.equal(migrated.todayReadiness?.details.stressContribution, 100);
+});
+
+test('slider answers round-trip half hours, zeros and all eleven rating values', () => {
+  assert.deepEqual(READINESS_SCALES.sleep, {
+    label: 'Sleep duration', max: 12, step: 0.5, initial: 8, anchors: ['0 Hours', '6 Hours', '12 Hours'],
+  });
+  assert.equal(formatReadinessAnswer('sleep', 7.5), '7.5 Hours');
+  assert.equal(formatReadinessAnswer('sleep', 0), '0 Hours');
+  assert.equal(readinessInputsFromDraft({ sleep: 8 }, ''), null);
+  for (let rating = 0; rating <= 10; rating += 1) {
+    const draft = { sleep: rating === 0 ? 0 : 7.5, sleepQuality: rating, body: rating, energy: rating, stress: rating };
+    const result = readinessInputsFromDraft(draft, 'limited_time');
+    assert.ok(result);
+    assert.equal(result.stress, Math.round(5 - rating * 0.4));
+    assert.deepEqual(readinessDraftFromInputs(result), draft);
+  }
+});
+
+test('editing a legacy check-in preserves a sleep value off the new slider and reverses stress for display', () => {
+  const legacy = { ...steady, sleepHours: 13, sleepMinutes: 23, stress: 1 };
+  const draft = readinessDraftFromInputs(legacy);
+  assert.equal(draft.stress, 10);
+  const saved = readinessInputsFromDraft(draft, '');
+  assert.equal(saved?.sleepHours, 13);
+  assert.equal(saved?.sleepMinutes, 23);
+  assert.equal(saved?.stress, 1);
 });

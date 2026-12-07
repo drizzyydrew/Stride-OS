@@ -1,3 +1,4 @@
+import DisclosureBody from '../ui/DisclosureBody';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -85,13 +86,13 @@ export default function ActivityPowerPanel({ activity, units }: { activity: Acti
     </Text> : null}
     <Text style={[s.label, { color: C.text }]}>{presentation.label}</Text>
     <Text style={[s.copy, { color: C.textMuted }]}>{presentation.context}</Text>
-    {infoOpen ? <View style={[s.help, { borderColor: C.primary }]}>
+    {infoOpen ? <DisclosureBody open><View style={[s.help, { borderColor: C.primary }]}>
       {([['What is it?', presentation.help.what], ['Why care?', presentation.help.why], ['How to read it', presentation.help.read]] as const).map(([label, body]) =>
         <View key={label} style={s.helpSection}>
           <Text style={[s.label, { color: C.text }]}>{label}</Text>
           <Text style={[s.copy, { color: C.textMuted }]}>{body}</Text>
         </View>)}
-    </View> : null}
+    </View></DisclosureBody> : null}
     {presentation.value != null && presentation.value > 0 ? <PowerDisclosure label="Everyday equivalent" open={comparisonOpen} onChange={setComparisonOpen}>
       {comparison && reference ? <>
         <Text selectable style={[s.comparison, { color: C.text }]}>

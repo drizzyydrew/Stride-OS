@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
 import { router, useLocalSearchParams } from 'expo-router';
+import Button from '../../../src/components/ui/Button';
 
 import {
   activeRunElapsedSeconds,
@@ -140,13 +141,14 @@ export default function RunTrackingScreen() {
   const saveLiveRun = useWorkoutStore(state => state.saveLiveRun);
 
   const {
-    isActive, isPaused, startTime, distanceMiles,
+    isActive, isPaused, startTime, distanceMiles, completionRequestedAt,
     currentPaceSecPerMile, averagePaceSecPerMile,
     lastHeartRateSample, lastCadenceSample, lastPowerSample,
     startRun, pauseRun, resumeRun, finishRun, cancelRun,
   } = useActiveRunStore();
 
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [savingRun, setSavingRun] = useState(false);
   const units = useSettingsStore(state => state.units);
   const liveTelemetry = useMemo(() => isActive && !isPaused && startTime != null
     ? selectLiveTelemetry({ rawHeartRateSamples: lastHeartRateSample ? [lastHeartRateSample] : [],
@@ -311,6 +313,7 @@ export default function RunTrackingScreen() {
     const confirmEnd = async () => {
       if (finishInFlightRef.current) return;
       finishInFlightRef.current = true;
+      setSavingRun(true);
       try {
       const endingState = useActiveRunStore.getState();
       const endedAt = endingState.completionRequestedAt ?? Date.now();
@@ -322,8 +325,9 @@ export default function RunTrackingScreen() {
       const completionStillOwned = () => ownerLeaseIsCurrent(completionOwner)
         && useActiveRunStore.getState().workoutInstanceId === finalState.workoutInstanceId;
       const savedWorkout = finalState.plannedWorkout;
+      let savedActivityId: string | undefined;
       if (finalElapsed >= 300) {
-      await saveLiveRun({
+      savedActivityId = await saveLiveRun({
         completionKey: runCompletionKey(finalState.workoutInstanceId, finalState.startTime),
         workoutInstanceId: finalState.workoutInstanceId ?? undefined,
         watchRecording: finalState.watchRecording,
@@ -367,14 +371,18 @@ export default function RunTrackingScreen() {
       await stopLocationTrackingWhen(completionStillOwned).catch(console.warn);
       if (!completionStillOwned()) return;
       clearVoiceCueQueue();
-      enqueueVoiceCue('Run complete.', 'interval');
+      if (savedActivityId) enqueueVoiceCue('Run complete.', 'interval');
       finishRun();
-
-      router.back();
+      if (savedActivityId) {
+        router.replace({ pathname: '/(tabs)/activity/[activityId]', params: { activityId: savedActivityId, justSaved: 'new' } });
+      } else {
+        router.back();
+      }
       } catch {
         Alert.alert('Run not yet saved', 'Your recording has not been cleared. Unlock the device, confirm the original account, and retry saving.');
       } finally {
         finishInFlightRef.current = false;
+        setSavingRun(false);
       }
     };
 
@@ -519,19 +527,15 @@ export default function RunTrackingScreen() {
 
       {/* Bottom controls */}
       <View style={[s.controls, { paddingBottom: insets.bottom + spacing.md }]}>
-        <Pressable
-          style={[s.ctrlBtn, s.ctrlBtnSecondary]}
+        <Button label={isPaused ? 'Resume' : 'Pause'} size="live" variant="secondary"
+          disabled={savingRun || completionRequestedAt != null} style={{ flex: 1 }}
           onPress={() => {
+            if (useActiveRunStore.getState().completionRequestedAt != null) return;
             if (isPaused) resumeRun(); else pauseRun();
             enqueueVoiceCue(isPaused ? 'Resuming workout.' : 'Pausing workout.', 'interval');
-          }}
-        >
-          <Text style={s.ctrlBtnTxt}>{isPaused ? 'Resume' : 'Pause'}</Text>
-        </Pressable>
-
-        <Pressable style={[s.ctrlBtn, s.ctrlBtnEnd]} onPress={handleEndRun}>
-          <Text style={s.ctrlBtnTxt}>End Run</Text>
-        </Pressable>
+          }} />
+        <Button label={completionRequestedAt != null ? 'Retry save' : 'Finish run'} size="live" style={{ flex: 1 }}
+          onPress={handleEndRun} busyLabel={savingRun ? 'Saving workout…' : undefined} />
       </View>
     </View>
   );
@@ -623,13 +627,6 @@ const s = StyleSheet.create({
     borderTopWidth:    1,
     borderTopColor:    colors.border,
   },
-  ctrlBtn: {
-    flex: 1, borderRadius: Radius.sm,
-    paddingVertical: spacing.md, alignItems: 'center',
-  },
-  ctrlBtnSecondary: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
-  ctrlBtnEnd:       { backgroundColor: colors.critical },
-  ctrlBtnTxt:       { color: colors.text, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
 });
 
 const iv = StyleSheet.create({

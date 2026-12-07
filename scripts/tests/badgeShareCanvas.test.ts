@@ -58,7 +58,7 @@ test('wordmark-only branding removes decorative row without changing other share
   assert.equal(text(render({})), 'StrideOS>>>>>');
 });
 
-test('locked previews retain dormant artwork even on transparent style; hub captures inner canvas', () => {
+test('locked previews retain dormant artwork even on transparent style; detail captures inner canvas', () => {
   const render = load('src/components/share/BadgeShareCanvas.tsx');
   const tree = render({ achievement: { id: 'first_run', title: 'First Run', state: 'locked' },
     variant: 'transparent_overlay', format: 'square', units: 'imperial' });
@@ -69,7 +69,7 @@ test('locked previews retain dormant artwork even on transparent style; hub capt
   assert.equal(hub.type, 'BadgeShareCanvas');
   assert.equal(hub.props.canvasRef, ref);
   assert.equal(hub.props.variant, 'transparent_overlay');
-  const page = readFileSync('app/(tabs)/more/achievements.tsx', 'utf8');
+  const page = readFileSync('app/(tabs)/more/achievement-detail.tsx', 'utf8');
   assert.doesNotMatch(page, /<View ref=\{shareRef\}/);
   assert.match(page, /canvasRef=\{shareRef\}/);
 });

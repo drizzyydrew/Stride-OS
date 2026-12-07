@@ -1,3 +1,4 @@
+import { originalAccountSlots } from './helpers/originalAccountSlots';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -34,6 +35,7 @@ function sdkHarness() {
   const owners = load<typeof import('../../src/lib/localDataOwner')>('src/lib/localDataOwner.ts', {});
   let adapter!: { setItem(key: string, value: string): Promise<void> };
   const sdk = load<typeof import('../../src/lib/supabase')>('src/lib/supabase.ts', {
+    './localAccountSlots': originalAccountSlots({ getAllKeys: async () => [], getItem: async () => null }),
     './localDataOwner': owners,
     'expo-secure-store': {
       getItemAsync: async (key: string) => values.get(key) ?? null,
@@ -125,6 +127,7 @@ test('verified cleanup waits for all delayed native Strava writes and rejects th
   const values = new Map<string, string>(); const started = gate(), finish = gate();
   let current = true, verified = false;
   const api = load<typeof import('../../src/lib/strava')>('src/lib/strava.ts', {
+    './localAccountSlots': originalAccountSlots(),
     'expo-web-browser': { openAuthSessionAsync: async (url: string) => ({ type: 'success', url: `strideos://strava-callback?code=synthetic&state=${new URL(url).searchParams.get('state')}` }) },
     'expo-secure-store': {
       getItemAsync: async (key: string) => values.get(key) ?? null,

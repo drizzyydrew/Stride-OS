@@ -53,6 +53,7 @@ export function captureTrainingRunEnd(state: ActiveRunStore, command: RunEndComm
     source: state.plannedWorkout ? 'generated' : 'manual', workoutId: state.plannedWorkout?.id,
     type: state.plannedWorkout?.type ?? 'easy_run', intensity: state.plannedWorkout?.intensity ?? 'easy',
     durationMinutes: elapsed / 60, distanceMiles: distance, routeCoordinates: coordinates,
+    activitySubtype: state.standaloneRunWalk ? 'run_walk' : undefined,
     activityMetrics: { ...metrics, durationSeconds: elapsed, activeTimeSeconds: elapsed,
       elapsedTimeSeconds: (command.endedAt - startedAt) / 1000,
       metricSources: { ...metrics.metricSources, distance: command.distanceMiles != null ? 'apple_watch' : 'phone_gps' } },

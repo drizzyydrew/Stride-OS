@@ -207,13 +207,16 @@ test('actual race-selection effects take precedence over a selected custom worko
   for (const scenario of [
     { raceId: 'race-1', isActive: false, modes: ['race'] },
     { raceId: undefined, isActive: false, modes: ['workout'] },
+    { raceId: 'race-1', requestedSessionId: 'prescribed-run', isActive: false, modes: ['race'] },
+    { raceId: undefined, requestedSessionId: 'prescribed-run', isActive: false, modes: ['workout'] },
     { raceId: 'race-1', isActive: true, modes: [] },
   ]) {
     const modes: string[] = [], selected: unknown[] = [];
     runInNewContext(script, {
       useEffect: (callback: () => void) => callback(), isActive: scenario.isActive,
       raceParams: { raceId: scenario.raceId }, raceEvents: [event], selectedRaceParam: { current: null },
-      selectedCustomWorkout: { id: 'builder-today' }, setPendingMode: (mode: string) => modes.push(mode),
+      requestedSessionId: scenario.requestedSessionId,
+      selectedCustomWorkout: scenario.requestedSessionId ? null : { id: 'builder-today' }, setPendingMode: (mode: string) => modes.push(mode),
       setPendingRaceEvent: (value: unknown) => selected.push(value),
     });
     assert.deepEqual(modes, scenario.modes);

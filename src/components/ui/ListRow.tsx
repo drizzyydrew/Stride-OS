@@ -113,5 +113,8 @@ const styles = StyleSheet.create({
   value: {
     fontSize: 12,
     fontWeight: '600',
+    maxWidth: '46%',
+    flexShrink: 1,
+    textAlign: 'right',
   },
 });

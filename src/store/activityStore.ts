@@ -19,6 +19,7 @@ import {
 import { runRecalculation } from '../lib/recalculation';
 import { captureOwnerLease, ownerLeaseIsCurrent, type OwnerLease } from '../lib/localDataOwner';
 import { mergeRecording, sameRecording } from '../utils/runCompletionIdentity';
+import { trainingRewardFor } from '../utils/trainingRewards';
 import { waitForPersistedStoreHydration } from '../lib/trackingTaskHydration';
 
 export const ACTIVITY_STORE_SCHEMA_VERSION = 4;
@@ -298,7 +299,8 @@ export const useActivityStore = create<ActivityStore>()(
               return { activities: state.activities.map((item, index) => index === recordingIndex
                 ? mergeRecording(item, activity) : item) };
             }
-            return { activities: [...state.activities, activity] };
+            const trainingReward = trainingRewardFor(activity, state.activities);
+            return { activities: [...state.activities, trainingReward ? { ...activity, trainingReward } : activity] };
           }
           return {
             activities: state.activities.map(item => item.id === activity.id ? mergeRecording(item, activity) : item),
