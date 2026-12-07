@@ -58,8 +58,10 @@ import { useWeekPlan } from '../../../src/hooks/useWeekPlan';
 import { useCoachUsage } from '../../../src/hooks/useCoachUsage';
 import CoachUsageDetails from '../../../src/components/coaching/CoachUsageDetails';
 import CoachMessagePack from '../../../src/components/coaching/CoachMessagePack';
+import { CoachChatStatus, CoachMicControl, CoachRecordingStatus } from '../../../src/components/coaching/CoachComposerFeedback';
 import { coachLowBalanceNotices } from '../../../src/utils/coachUsage';
 import { useCoachChatHistory } from '../../../src/hooks/useCoachChatHistory';
+import { useCoachDictation } from '../../../src/hooks/useCoachDictation';
 import { unexpiredCoachMessages, type SavedCoachMessage } from '../../../src/utils/coachChatHistory';
 import { useProAccess } from '../../../src/hooks/useProAccess';
 import ProAccessNotice from '../../../src/components/subscription/ProAccessNotice';
@@ -79,11 +81,9 @@ import type { MovementAnalysis } from '../../../src/types/movement';
 import type { ReadinessAssessment } from '../../../src/types/movementReadiness';
 import type { MobilityCompletion } from '../../../src/types/mobility';
 import { generateCoachingOutput } from '../../../src/utils/coachEngine';
-import WeeklyCoachCard from '../../../src/components/coaching/WeeklyCoachCard';
 import CoachInsightsCard from '../../../src/components/coaching/CoachInsightsCard';
 import FeatureTourTarget from '../../../src/components/featureTour/FeatureTourTarget';
 import { useFeatureTour } from '../../../src/components/featureTour/FeatureTourProvider';
-import RaceReadinessCard from '../../../src/components/coaching/RaceReadinessCard';
 import { todayDateKey } from '../../../src/types/checkin';
 import type { CompletedWorkoutRecord } from '../../../src/types/training';
 import type { StrengthLogRecord, StrengthSession } from '../../../src/types/strength';
@@ -802,6 +802,8 @@ export default function CoachScreen() {
   const messages = unexpiredCoachMessages(chat.messages, Date.now());
   const [input,     setInput]     = useState('');
   const [loading,   setLoading]   = useState(false);
+  const [chatStage, setChatStage] = useState<'sending' | 'waiting' | 'recovering' | null>(null);
+  const [sendFailed, setSendFailed] = useState(false);
   const [chatRetrying,setChatRetrying]=useState(false);
   const chatRetryInFlight=useRef(false);
   const [chatNotice,setChatNotice]=useState<string|null>(null);
@@ -832,6 +834,16 @@ export default function CoachScreen() {
 
   const isConfigured = isAiCoachConfigured();
   const coachReady = isConfigured && coachHealth?.ok;
+  const voice = useCoachDictation({
+    enabled: tab === 'chat' && aiSharing.allowed && Boolean(coachReady),
+    owner: chat.owner,
+    draft: input,
+    onDraft: setInput,
+    onSend: message => { void sendMessage(message); },
+  });
+  const recording = voice.phase === 'recording';
+  const voiceTransition = voice.phase === 'starting' || voice.phase === 'stopping';
+  const sendDisabled = loading || chatRetrying || voiceTransition || (!recording && !input.trim());
   const contextSummary = buildContextSummary(data);
   const s = useMemo(() => makeStyles(C), [C]);
   const b = useMemo(() => makeBubbleStyles(C), [C]);
@@ -839,6 +851,7 @@ export default function CoachScreen() {
   useEffect(() => {
     operation.current += 1; inFlight.current = false; chatRetryInFlight.current=false;setChatRetrying(false);setChatNotice(null);
     setInput(''); setFocusAnalysisId(null); setError(null); setLoading(false);
+    setChatStage(null); setSendFailed(false);
     setCoachHealth(null); warnedBalances.current.clear();
   }, [chat.owner]);
 
@@ -889,8 +902,8 @@ export default function CoachScreen() {
     finally { if(token===operation.current) {chatRetryInFlight.current=false;setChatRetrying(false);} }
   }
 
-  async function sendMessage() {
-    const text = input.trim();
+  async function sendMessage(draft = input) {
+    const text = draft.trim();
     if (!text || inFlight.current || chatRetryInFlight.current) return;
     if(!chat.ready) { await retrySavedChat(); return; }
     if(recoverable) { setError('Recover the last reply before sending a new question. Your draft is kept.'); return; }
@@ -899,10 +912,18 @@ export default function CoachScreen() {
     inFlight.current = true;
     setChatNotice(null);
     const token = ++operation.current;
+    setSendFailed(false);
+    setChatStage('sending');
     setLoading(true);
     const userMsg: Message = { id: randomUUID(), role: 'user', content: text, createdAt: Date.now() };
     try { await chat.append(userMsg); } catch (failure) {
-      if (token === operation.current) { inFlight.current = false; setLoading(false); setError(failure instanceof Error ? failure.message : 'Chat could not be opened.'); }
+      if (token === operation.current) {
+        inFlight.current = false;
+        setLoading(false);
+        setChatStage(null);
+        setSendFailed(true);
+        setError(failure instanceof Error ? failure.message : 'Chat could not be opened.');
+      }
       return;
     }
     if (token !== operation.current || !ownerLeaseIsCurrent(lease, true)) return;
@@ -912,7 +933,7 @@ export default function CoachScreen() {
 
   async function completeMessage(userMsg: Message, token: number) {
     const lease = captureOwnerLease(true);
-    if (!lease) { if (token === operation.current) { inFlight.current = false; setLoading(false); } return; }
+    if (!lease) { if (token === operation.current) { inFlight.current = false; setLoading(false); setChatStage(null); } return; }
     setLoading(true);
     setError(null);
 
@@ -931,6 +952,7 @@ export default function CoachScreen() {
         focusedAnalysis, userMsg.content, buildHydrationContext(data),
         buildStrengthContext(trainingCtx, weekPlan.strengthWeek.sessions[0]),
       );
+      setChatStage('waiting');
       const reply = await sendCoachMessage(updated, system, { requestId: userMsg.id });
       if (!ownerLeaseIsCurrent(lease, true) || token !== operation.current) return;
       await chat.append({ id: `${userMsg.id}:reply`, role: 'assistant', content: sanitizeCoachDisplayText(reply.text), createdAt: Math.min(Date.now(), reply.createdAt) });
@@ -941,11 +963,12 @@ export default function CoachScreen() {
           await chat.markFailed(userMsg.id).catch(() => undefined);
           if (!ownerLeaseIsCurrent(lease, true) || token !== operation.current) return;
           setInput(userMsg.content);
+          setSendFailed(true);
         }
         setError(e instanceof Error ? e.message : 'Failed to reach AI coach.');
       }
     } finally {
-      if (token === operation.current) { inFlight.current = false; setLoading(false); void coachUsage.refresh(); }
+      if (token === operation.current) { inFlight.current = false; setLoading(false); setChatStage(null); void coachUsage.refresh(); }
     }
   }
 
@@ -958,6 +981,8 @@ export default function CoachScreen() {
     inFlight.current = true;
     const token = ++operation.current;
     setLoading(true); setError(null);
+    setChatStage('recovering');
+    setSendFailed(false);
     try {
       const current = await chat.prune();
       if (!ownerLeaseIsCurrent(lease, true) || token !== operation.current) return;
@@ -974,7 +999,7 @@ export default function CoachScreen() {
         setInput(recoverable.content); setError('The reply could not be completed and its message was returned. Review the question and send it again.');
       } else setError('The reply is still being checked. Recover it again shortly; no duplicate message has been sent.');
     } catch (failure) { if (ownerLeaseIsCurrent(lease, true) && token === operation.current) setError(failure instanceof Error ? failure.message : 'This reply could not be recovered.'); }
-    finally { if (token === operation.current) { inFlight.current = false; setLoading(false); void coachUsage.refresh(); } }
+    finally { if (token === operation.current) { inFlight.current = false; setLoading(false); setChatStage(null); void coachUsage.refresh(); } }
   }
 
   return (
@@ -1088,18 +1113,22 @@ export default function CoachScreen() {
             )}
 
             {messages.map(msg => <Bubble key={msg.id} msg={msg} />)}
-            {recoverable && !loading ? <Pressable accessibilityRole="button" onPress={() => { void recoverMessage(); }} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: C.primary }}>Recover the last reply</Text></Pressable> : null}
-
-            {loading && (
-              <View style={[b.wrap, b.assistantWrap]}>
-                <Text style={b.avatar}>AI</Text>
-                <View style={[b.bubble, b.assistantBubble]}>
-                  <ActivityIndicator size="small" color={C.primary} />
-                </View>
+            {loading && chatStage ? (
+              <CoachChatStatus outgoing={chatStage === 'sending'}
+                label={chatStage === 'sending' ? 'Sending…' : chatStage === 'recovering' ? 'Recovering reply…' : 'Coach is preparing a reply…'} />
+            ) : null}
+            {!loading && (recoverable || sendFailed) ? (
+              <View style={s.chatRecovery}>
+                <Text style={s.chatRecoveryTitle}>{recoverable ? 'Reply unavailable' : 'Message couldn’t send'}</Text>
+                <Text style={s.chatRecoveryCopy}>{recoverable ? 'Your message is saved.' : 'Your draft is still here.'}</Text>
+                {error ? <Text style={s.chatRecoveryCopy}>{error}</Text> : null}
+                <Pressable accessibilityRole="button" disabled={recording || voiceTransition || (!recoverable && !input.trim())}
+                  onPress={() => { if (recoverable) void recoverMessage(); else void sendMessage(); }} style={s.chatRecoveryAction}>
+                  <Text style={{ color: C.primary, fontWeight: '700' }}>{recoverable ? 'Recover reply' : 'Retry send'}</Text>
+                </Pressable>
               </View>
-            )}
-
-            {error && (
+            ) : null}
+            {error && !(recoverable || sendFailed) && (
               <View style={s.errorBox}>
                 <Text style={s.errorTxt}>{error}</Text>
               </View>
@@ -1107,48 +1136,51 @@ export default function CoachScreen() {
           </FeatureTourScrollView>
 
           {chatNotice?<Text accessibilityLiveRegion="polite" style={{color:C.textMuted,fontSize:12,paddingHorizontal:18,paddingTop:4}}>{chatNotice}</Text>:null}
-          <FeatureTourTarget targetId="coach.input" style={[s.inputRow, { paddingBottom: insets.bottom + 10 }]}>
-            <TextInput
-              style={s.input}
-              value={input}
-              editable={!loading}
-              onChangeText={setInput}
-              placeholder="Ask your coach..."
-              placeholderTextColor={C.textSubtle}
-              multiline
-              maxLength={1000}
-              onSubmitEditing={sendMessage}
-              accessibilityLabel="Message your AI Coach"
-              returnKeyType="send"
-            />
-            <Pressable
-              style={[s.sendBtn, (!input.trim() || loading || chatRetrying) && s.sendBtnDisabled]}
-              onPress={sendMessage}
-              accessibilityRole="button"
-              accessibilityLabel={!chat.ready?'Retry saved chat and keep draft':'Send message'}
-              disabled={!input.trim() || loading || chatRetrying}
-            >
-              <Text style={s.sendTxt}>↑</Text>
-            </Pressable>
+          <FeatureTourTarget targetId="coach.input" style={[s.composer, { paddingBottom: insets.bottom + 10 }]}>
+            {recording ? <CoachRecordingStatus elapsed={voice.elapsed} level={voice.level} discard={voice.discard} /> : null}
+            {voiceTransition || voice.notice ? (
+              <Text accessibilityLiveRegion="polite" style={s.chatRecoveryCopy}>
+                {voice.phase === 'starting' ? 'Starting microphone…' : voice.phase === 'stopping' ? 'Finishing voice input…' : voice.notice}
+              </Text>
+            ) : null}
+            <View style={s.inputRow}>
+              <TextInput
+                style={s.input}
+                value={input}
+                editable={!loading && !recording && !voiceTransition}
+                onChangeText={setInput}
+                placeholder="Ask your coach..."
+                placeholderTextColor={C.textSubtle}
+                multiline
+                maxLength={1000}
+                onSubmitEditing={() => { void sendMessage(); }}
+                accessibilityLabel="Message your AI Coach"
+                returnKeyType="send"
+              />
+              {voice.available ? (
+                <CoachMicControl disabled={loading || chatRetrying || voiceTransition} recording={recording}
+                  start={() => { void voice.start(); }} stop={() => voice.stop()} />
+              ) : null}
+              <Pressable
+                style={[s.sendBtn, recording && s.sendVoiceBtn, sendDisabled && s.sendBtnDisabled]}
+                onPress={() => { if (recording) voice.stop(true); else void sendMessage(); }}
+                accessibilityRole="button"
+                accessibilityLabel={!chat.ready ? 'Retry saved chat and keep draft' : 'Send'}
+                disabled={sendDisabled}
+              >
+                <Text style={recording ? s.sendVoiceTxt : s.sendTxt}>{recording ? 'Send' : '↑'}</Text>
+              </Pressable>
+            </View>
           </FeatureTourTarget>
         </>
       ) : tab === 'insights' ? (
         <ScrollView style={s.messages} contentContainerStyle={s.videoContent} showsVerticalScrollIndicator={false}>
-          <View style={s.contextCard}>
-            <Text style={s.contextEyebrow}>Training Insights</Text>
-            <Text style={s.contextTxt}>
-              {historyWeekCount >= 2
-                ? 'Uses your scheduled workouts, running history, and recovery to explain what to do next.'
-                : `Race estimates have ${historyWeekCount === 0 ? 'no' : 'limited'} logged running to draw on. Weekly consistency uses the same scheduled workouts as Calendar.`}
-            </Text>
-          </View>
-          {activityHydration === 'ready'
-            ? <>
-              {planProgress.due > 0 && <WeeklyCoachCard summary={coaching.weeklySummary} />}
-              <CoachInsightsCard insights={coaching.allInsights} maxVisible={4} />
-              <RaceReadinessCard readiness={coaching.raceReadiness} />
-            </>
-            : <Text style={s.contextTxt}>{activityHydration === 'error' ? 'Workout history is unavailable. Reopen Insights after history recovers.' : 'Reading workout history…'}</Text>}
+          <CoachInsightsCard
+            coaching={coaching}
+            targetRaceName={targetRaceCtx === 'none' ? null : targetRaceCtx.name}
+            historyWeekCount={historyWeekCount}
+            historyStatus={activityHydration}
+          />
         </ScrollView>
       ) : !movementLabPro.allowed ? (
         <View style={{ padding: 18 }}><ProAccessNotice access={movementLabPro} title="Movement Lab" /></View>
@@ -1365,16 +1397,20 @@ function makeStyles(C: Palette) {
   },
   openLabBtnTxt: { color: C.onPrimary, fontSize: FontSize.base, fontWeight: FontWeight.bold },
 
-  inputRow: {
-    flexDirection:     'row',
-    alignItems:        'center',
+  composer: {
     paddingHorizontal: 18,
     paddingVertical:   10,
-    gap:               8,
     backgroundColor:   C.bg,
+    zIndex:            5,
   },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  chatRecovery: { borderWidth: 1, borderColor: C.border, borderRadius: 12, backgroundColor: C.card, paddingHorizontal: 12, paddingTop: 10, gap: 4 },
+  chatRecoveryTitle: { fontSize: 13, fontWeight: '700', color: C.text },
+  chatRecoveryCopy: { fontSize: 12, lineHeight: 18, color: C.textMuted },
+  chatRecoveryAction: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' },
   input: {
     flex:              1,
+    minHeight:         44,
     backgroundColor:   C.card,
     borderRadius:      10,
     borderWidth:       1,
@@ -1395,6 +1431,8 @@ function makeStyles(C: Palette) {
   },
   sendBtnDisabled: { opacity: 0.4 },
   sendTxt: { color: C.onPrimary, fontSize: 18, fontWeight: FontWeight.black, lineHeight: 22 },
+  sendVoiceBtn: { width: 58 },
+  sendVoiceTxt: { color: C.onPrimary, fontSize: 13, fontWeight: '800' },
   });
 }
 

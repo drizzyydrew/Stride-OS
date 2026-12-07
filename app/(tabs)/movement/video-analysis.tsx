@@ -1,3 +1,5 @@
+import { playNavigationHaptic } from '../../../src/components/layout/PageMotion';
+import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 import MovementLabCreateGate from '../../../src/components/movement/MovementLabCreateGate';
 // ─── Movement Lab — Video Analysis ─────────────────────────────────────────────
 //
@@ -9,7 +11,7 @@ import MovementLabCreateGate from '../../../src/components/movement/MovementLabC
 // when the Video tab needs them; if that file is missing (e.g. an older
 // analysis, or storage was cleared) the overlay degrades gracefully.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -45,6 +47,8 @@ import PoseOverlay from '../../../src/components/assessment/PoseOverlay';
 import LandmarkEditor from '../../../src/components/movement/LandmarkEditor';
 import AngleChart from '../../../src/components/movement/AngleChart';
 import VideoScrubBar from '../../../src/components/movement/VideoScrubBar';
+import Button from '../../../src/components/ui/Button';
+import DisclosureBody from '../../../src/components/ui/DisclosureBody';
 import { colors } from '../../../src/theme/colors';
 import { spacing } from '../../../src/theme/spacing';
 import { FontSize, FontWeight, Radius } from '../../../src/theme/tokens';
@@ -65,12 +69,12 @@ const VIDEO_ESTIMATE_DISCLAIMER =
 
 const STRENGTH_KINDS: MovementAnalysisKind[] = ['squat', 'deadlift', 'lunge', 'single_leg_control', 'lunge_single_leg'];
 
-type Section = 'overview' | 'video' | 'angles' | 'keyframes' | 'findings';
+type Section = 'overview' | 'angles' | 'keyframes' | 'findings';
 
 const SECTIONS: { key: Section; label: string }[] = [
   { key: 'overview',  label: 'Overview' },
   { key: 'angles',    label: 'Angles' },
-  { key: 'keyframes', label: 'Key Frames' },
+  { key: 'keyframes', label: 'Moments' },
   { key: 'findings',  label: 'Findings' },
 ];
 
@@ -139,6 +143,8 @@ function estimatedBikeFitPhases(series: AngleSeries[]): MovementAnalysis['bikeFi
 
 // ─── Screen ──────────────────────────────────────────────────────────────────
 
+const SECTION_REVEAL = FadeIn.duration(140).reduceMotion(ReduceMotion.System);
+
 function VideoAnalysisScreenContent() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -148,15 +154,24 @@ function VideoAnalysisScreenContent() {
 
   const [section, setSection] = useState<Section>('overview');
   const [showSkeleton, setShowSkeleton] = useState(true);
-  const [showAngleLabels, setShowAngleLabels] = useState(true);
+  const [showAngleLabels, setShowAngleLabels] = useState(false);
+  const [overlayControlsOpen, setOverlayControlsOpen] = useState(false);
   const [videoBox, setVideoBox] = useState<{ w: number; h: number } | null>(null);
   const [editingReferenceMarkers, setEditingReferenceMarkers] = useState(false);
   const [scrubInteractionActive, setScrubInteractionActive] = useState(false);
 
-  const [fullSequence, setFullSequence] = useState<PoseSequenceResult | null>(null);
-  const [sequenceState, setSequenceState] = useState<'idle' | 'loading' | 'loaded' | 'unavailable'>('idle');
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [markersOpen, setMarkersOpen] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const poseSequenceUri = analysis?.poseSequenceUri;
+  const sequenceKey = poseSequenceUri ? JSON.stringify([analysis?.id, poseSequenceUri]) : null;
+  const [loadedSequence, setLoadedSequence] = useState<{ key: string; result: PoseSequenceResult | null } | null>(null);
+  const matchingSequence = loadedSequence?.key === sequenceKey ? loadedSequence : null;
+  const fullSequence = matchingSequence?.result ?? null;
+  const sequenceState = !sequenceKey || (matchingSequence && !matchingSequence.result)
+    ? 'unavailable' : fullSequence ? 'loaded' : 'loading';
 
-  const mediaUri = resolveDocumentUri(analysis?.mediaUri) ?? analysis?.mediaUri;
+  const mediaUri = resolveDocumentUri(analysis?.mediaUri);
   const referenceFrameUri = resolveDocumentUri(analysis?.referenceFrameUri);
 
   const player = useVideoPlayer(analysis?.mediaType === 'video' ? mediaUri ?? null : null, p => {
@@ -169,27 +184,21 @@ function VideoAnalysisScreenContent() {
   });
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: false });
 
-  // Load pose data once for the synchronized video workspace. Inline angle
-  // series and key frames remain usable when the file is unavailable.
+  const { status: videoStatus } = useEvent(player, 'statusChange', { status: player.status });
+  const canShowVideo = Boolean(mediaUri) && videoStatus !== 'error';
+
+  // Keep the request tied to the saved file, even when the loading UI or
+  // editable data for this analysis changes.
   useEffect(() => {
-    if (sequenceState !== 'idle' || !analysis) return;
-    if (!analysis.poseSequenceUri) {
-      setSequenceState('unavailable');
-      return;
-    }
-    setSequenceState('loading');
+    if (!sequenceKey || !poseSequenceUri) return;
     let cancelled = false;
-    loadPoseSequence(analysis.poseSequenceUri).then(result => {
-      if (cancelled) return;
-      if (result) {
-        setFullSequence(result);
-        setSequenceState('loaded');
-      } else {
-        setSequenceState('unavailable');
-      }
-    });
+    const key = sequenceKey;
+    const finish = (result: PoseSequenceResult | null) => {
+      if (!cancelled) setLoadedSequence({ key, result });
+    };
+    void loadPoseSequence(poseSequenceUri).then(finish, () => finish(null));
     return () => { cancelled = true; };
-  }, [sequenceState, analysis]);
+  }, [poseSequenceUri, sequenceKey]);
 
   if (!analysis) {
     return (
@@ -206,6 +215,7 @@ function VideoAnalysisScreenContent() {
   const info = ANALYSIS_KIND_INFO[analysis.type];
   const confidence = analysis.sequenceConfidence ?? analysis.confidence;
   const confidenceMeta = CONFIDENCE_META[confidence];
+  const leadFinding = analysis.recommendations[0];
   const limitations = analysis.sequenceLimitations ?? analysis.limitations;
   const closestSideRequired = requiresClosestSide(analysis.type, analysis.cameraView);
   const processingClosestSide = analysis.closestSide && analysis.captureMetadata?.isMirrored
@@ -412,18 +422,132 @@ function VideoAnalysisScreenContent() {
   return (
     <View style={s.root}>
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={[s.content, { paddingTop: insets.top + spacing.md }]}
         showsVerticalScrollIndicator={false}
-        scrollEnabled={!scrubInteractionActive && !editingReferenceMarkers}
+        scrollEnabled={(!canShowVideo || !scrubInteractionActive) && !editingReferenceMarkers}
       >
 
-        {/* Header */}
-        <View style={s.headerRow}>
-          <LegacyBackControl onBack={() => router.back()} />
-        </View>
+        <LegacyBackControl onBack={() => router.back()} />
         <View style={s.titleBlock}>
           <Text style={s.eyebrow}>MOVEMENT LAB · VIDEO ANALYSIS</Text>
-          <Text style={s.title}>{info.title}</Text>
+          <Text style={s.title} accessibilityRole="header">{info.title}</Text>
+          <View style={s.clipMeta}>
+            <Text style={s.helper}>{displayLabel(analysis.cameraView)} view{durationMs > 0 ? ` · ${formatTimeMs(durationMs)}` : ''}</Text>
+            <Text style={[s.confidenceTxt, { color: confidenceMeta.color }]}>{confidenceMeta.label}</Text>
+          </View>
+        </View>
+
+        <View style={s.reviewWorkspace}>
+          {canShowVideo ? (
+            <>
+              <View
+                style={s.videoWrap}
+                onLayout={(e: LayoutChangeEvent) => setVideoBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
+              >
+                <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} />
+                {videoBox ? (
+                  <SkeletonOverlay
+                    containerWidth={videoBox.w}
+                    containerHeight={videoBox.h}
+                    mediaWidth={mediaAspect}
+                    mediaHeight={1}
+                    landmarks={overlayLandmarks}
+                    angles={overlayAngles}
+                    showSkeleton={showSkeleton}
+                    showAngles={showAngleLabels}
+                    connections={liveOverlayConfig.visibleConnections}
+                  />
+                ) : null}
+              </View>
+
+              <View style={s.transportRow}>
+                <Pressable style={s.playBtn} onPress={togglePlay} accessibilityRole="button"
+                  accessibilityLabel={isPlaying ? 'Pause clip' : 'Play clip'}>
+                  <Ionicons name={isPlaying ? 'pause' : 'play'} size={22} color={colors.onPrimary} />
+                </Pressable>
+                <Text style={s.timeTxt}>{formatTimeMs(currentMs)} / {formatTimeMs(durationMs)}</Text>
+              </View>
+              <VideoScrubBar
+                progress={progress}
+                onScrub={seekToFraction}
+                onScrubStart={() => setScrubInteractionActive(true)}
+                onScrubEnd={fraction => {
+                  seekToFraction(fraction);
+                  setScrubInteractionActive(false);
+                }}
+                onScrubCancel={() => setScrubInteractionActive(false)}
+                markers={durationMs > 0 ? keyFrames.map(k => k.timeMs / durationMs) : []}
+              />
+
+              <Pressable style={s.detailToggle} accessibilityRole="button"
+                accessibilityState={{ expanded: overlayControlsOpen }} onPress={() => setOverlayControlsOpen(open => !open)}>
+                <Text style={s.detailToggleLabel}>Video overlays</Text>
+                <Ionicons name={overlayControlsOpen ? 'chevron-up' : 'chevron-down'} size={17}
+                  color={colors.textMuted} accessible={false} />
+              </Pressable>
+              <DisclosureBody open={overlayControlsOpen} style={s.detailContent}>
+              <View style={s.toggleRow}>
+                <View style={s.toggleItem}>
+                  <Text style={s.toggleLabel}>Skeleton</Text>
+                  <Switch
+                    accessibilityLabel="Show skeleton"
+                    value={showSkeleton}
+                    onValueChange={setShowSkeleton}
+                    trackColor={{ true: colors.primary }}
+                    disabled={sequenceState !== 'loaded'}
+                  />
+                </View>
+                <View style={s.toggleItem}>
+                  <Text style={s.toggleLabel}>Angles</Text>
+                  <Switch
+                    accessibilityLabel="Show angle labels"
+                    value={showAngleLabels}
+                    onValueChange={setShowAngleLabels}
+                    trackColor={{ true: colors.primary }}
+                    disabled={sequenceState !== 'loaded'}
+                  />
+                </View>
+              </View>
+
+              {sequenceState === 'loading' ? (
+                <Text style={s.helper} accessibilityLiveRegion="polite">Loading frame-by-frame pose data…</Text>
+              ) : sequenceState === 'unavailable' ? (
+                <Text style={s.poseMessage}>Pose overlay unavailable. Any saved angle estimates remain available.</Text>
+              ) : null}
+              </DisclosureBody>
+            </>
+          ) : (
+            <View style={s.mediaUnavailable}>
+              <Ionicons name="videocam-off-outline" size={26} color={colors.textMuted} accessible={false} />
+              <Text style={s.detailLine}>Video unavailable</Text>
+              <Text style={s.helper}>You can still review any saved estimates and findings.</Text>
+            </View>
+          )}
+          {closestSideRequired && !analysis.closestSide ? (
+            <View style={s.card}>
+              <Text style={s.cardLabel}>SIDE CLOSEST TO THE CAMERA</Text>
+              <Text style={s.helper}>Choose the visible limb before reviewing lateral joint estimates.</Text>
+              <View style={s.toggleRow}>
+                {(['left', 'right'] as const).map(side => (
+                  <Pressable
+                    key={side}
+                    accessibilityRole="button" style={s.secondaryActionBtn}
+                    onPress={() => changeClosestSide(side)}
+                  >
+                    <Text style={s.secondaryActionTxt}>{side === 'left' ? 'Left side' : 'Right side'}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ) : closestSideRequired && overlayControlsOpen ? (
+            <Pressable
+              accessibilityRole="button" style={s.secondaryActionBtn}
+              onPress={() => changeClosestSide(analysis.closestSide === 'left' ? 'right' : 'left')}
+            >
+              <Text style={s.secondaryActionTxt}>Closest limb: {analysis.closestSide} · Change</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {/* Segmented control */}
@@ -432,175 +556,110 @@ function VideoAnalysisScreenContent() {
             <Pressable
               key={opt.key}
               style={[s.segPill, section === opt.key && s.segPillOn]}
-              onPress={() => setSection(opt.key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: section === opt.key }}
+              onPress={() => {
+                if (section === opt.key) return;
+                playNavigationHaptic();
+                setSection(opt.key);
+              }}
             >
               <Text style={[s.segPillTxt, section === opt.key && s.segPillOnTxt]}>{opt.label}</Text>
             </Pressable>
           ))}
         </ScrollView>
 
-        {/* ── Overview ──────────────────────────────────────────────────────── */}
+        <Animated.View key={section} entering={SECTION_REVEAL} style={s.sectionBody}>
         {section === 'overview' && (
           <>
-            <View style={[s.confidenceBanner, { borderColor: confidenceMeta.color + '55', backgroundColor: confidenceMeta.color + '14' }]}>
-              <Text style={[s.confidenceTxt, { color: confidenceMeta.color }]}>{confidenceMeta.label}</Text>
+            <View style={s.summary}>
+              <Text style={s.cardLabel}>CLIP REVIEW</Text>
+              <Text style={s.summaryTitle}>{leadFinding?.finding ?? (
+                keyFrames.length > 0 ? 'Review the key moments' : 'Explore the clip'
+              )}</Text>
+              {!leadFinding && !keyFrames.length && <Text style={s.detailLine}>Scrub the clip or open Angles to review the available estimates.</Text>}
+              {(leadFinding || keyFrames.length > 0) && <Button
+                label={leadFinding ? 'See findings' : 'See key moments'} size="sm" variant="tertiary"
+                onPress={() => { playNavigationHaptic(); setSection(leadFinding ? 'findings' : 'keyframes'); }} />}
             </View>
-            <View style={s.card}>
-              <Text style={s.cardLabel}>DETAILS</Text>
-              <Text style={s.detailLine}>Type: {info.title}</Text>
-              <Text style={s.detailLine}>Recorded: {new Date(analysis.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</Text>
-              <Text style={s.detailLine}>Camera view: {displayLabel(analysis.cameraView)}</Text>
-              {durationMs > 0 ? <Text style={s.detailLine}>Clip length analyzed: {formatTimeMs(analysis.analyzedDurationMs ?? durationMs)}{analysis.videoDurationMs && analysis.analyzedDurationMs && analysis.analyzedDurationMs < analysis.videoDurationMs ? ` of ${formatTimeMs(analysis.videoDurationMs)}` : ''}</Text> : null}
-            </View>
-            {referenceFrameUri && (analysis.landmarks?.length ?? 0) > 0 ? (
-              <View style={s.card}>
-                <Text style={s.cardLabel}>{analysis.landmarkSource === 'user_corrected' ? 'USER-CORRECTED REFERENCE MARKERS' : 'REFERENCE FRAME MARKERS'}</Text>
-                {editingReferenceMarkers ? (
-                  <LandmarkEditor
-                    imageUri={referenceFrameUri}
-                    aspectRatio={analysis.imageAspectRatio ?? 3 / 4}
-                    autoLandmarks={analysis.autoLandmarks ?? analysis.landmarks ?? []}
-                    landmarks={analysis.landmarks ?? []}
-                    allowedLandmarkNames={editableReferenceLandmarks}
-                    visibleConnections={referenceOverlayConfig.visibleConnections}
-                    onCancel={() => setEditingReferenceMarkers(false)}
-                    onSave={saveReferenceMarkerCorrections}
-                  />
-                ) : (
-                  <>
-                    <PoseOverlay
+            <Pressable style={s.detailToggle} accessibilityRole="button" accessibilityState={{ expanded: detailsOpen }}
+              onPress={() => setDetailsOpen(open => !open)}>
+              <Text style={s.detailToggleLabel}>Analysis details and limits</Text>
+              <Ionicons name={detailsOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} accessible={false} />
+            </Pressable>
+            <DisclosureBody open={detailsOpen} style={s.detailContent}>
+              <Text style={s.detailLine}>Recorded {new Date(analysis.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</Text>
+              {durationMs > 0 && analysis.analyzedDurationMs !== undefined && analysis.analyzedDurationMs !== durationMs ? (
+                <Text style={s.detailLine}>Analyzed {formatTimeMs(analysis.analyzedDurationMs)} of {formatTimeMs(durationMs)}</Text>
+              ) : null}
+              <Text style={s.noteTxt}>{VIDEO_ESTIMATE_DISCLAIMER}</Text>
+              {limitations.map((limit, index) => <Text key={index} style={s.noteTxt}>•  {limit}</Text>)}
+              <Pressable style={s.deleteBtn} accessibilityRole="button" onPress={handleDelete}>
+                <Text style={s.deleteBtnTxt}>Delete analysis</Text>
+              </Pressable>
+            </DisclosureBody>
+            {referenceFrameUri && (analysis.landmarks?.length ?? 0) > 0 && (
+              <>
+                <Pressable style={s.detailToggle} accessibilityRole="button" accessibilityState={{ expanded: markersOpen }}
+                  onPress={() => setMarkersOpen(open => !open)}>
+                  <Text style={s.detailToggleLabel}>Reference frame markers</Text>
+                  <Ionicons name={markersOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} accessible={false} />
+                </Pressable>
+                <DisclosureBody open={markersOpen} style={s.detailContent}>
+                  <Text style={s.cardLabel}>{analysis.landmarkSource === 'user_corrected' ? 'USER-CORRECTED REFERENCE MARKERS' : 'REFERENCE FRAME MARKERS'}</Text>
+                  {editingReferenceMarkers ? (
+                    <LandmarkEditor
                       imageUri={referenceFrameUri}
                       aspectRatio={analysis.imageAspectRatio ?? 3 / 4}
-                      landmarks={analysis.landmarks}
-                      angles={filterEstimatedAngles(
-                        analysis.estimatedAngles ?? [],
-                        analysis.type,
-                        analysis.cameraView,
-                        analysis.closestSide,
-                      )}
-                      showSkeleton
-                      showAngles
-                      connections={referenceOverlayConfig.visibleConnections}
+                      autoLandmarks={analysis.autoLandmarks ?? analysis.landmarks ?? []}
+                      landmarks={analysis.landmarks ?? []}
+                      allowedLandmarkNames={editableReferenceLandmarks}
+                      visibleConnections={referenceOverlayConfig.visibleConnections}
+                      onCancel={() => setEditingReferenceMarkers(false)}
+                      onSave={saveReferenceMarkerCorrections}
                     />
-                    <Text style={s.helper}>
-                      {analysis.referenceFrameTimeMs !== undefined ? `Reference frame: ${formatTimeMs(analysis.referenceFrameTimeMs)}. ` : ''}
-                      Marker confidence is stored with the saved landmarks.
-                    </Text>
-                    <Pressable
-                      style={s.secondaryActionBtn}
-                      onPress={() => {
-                        player.pause();
-                        setEditingReferenceMarkers(true);
-                      }}
-                    >
-                      <Text style={s.secondaryActionTxt}>Adjust Markers</Text>
-                    </Pressable>
-                  </>
-                )}
-              </View>
-            ) : null}
-            {limitations.length > 0 && (
-              <View style={s.card}>
-                <Text style={s.cardLabel}>LIMITATIONS</Text>
-                {limitations.map((l, i) => <Text key={i} style={s.noteTxt}>•  {l}</Text>)}
-              </View>
+                  ) : (
+                    <>
+                      <PoseOverlay
+                        imageUri={referenceFrameUri}
+                        aspectRatio={analysis.imageAspectRatio ?? 3 / 4}
+                        landmarks={analysis.landmarks}
+                        angles={filterEstimatedAngles(
+                          analysis.estimatedAngles ?? [],
+                          analysis.type,
+                          analysis.cameraView,
+                          analysis.closestSide,
+                        )}
+                        showSkeleton
+                        showAngles
+                        connections={referenceOverlayConfig.visibleConnections}
+                      />
+                      <Text style={s.helper}>
+                        {analysis.referenceFrameTimeMs !== undefined ? `Reference frame: ${formatTimeMs(analysis.referenceFrameTimeMs)}. ` : ''}
+                        Marker confidence is stored with the saved landmarks.
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        style={s.secondaryActionBtn}
+                        onPress={() => {
+                          player.pause();
+                          setEditingReferenceMarkers(true);
+                        }}
+                      >
+                        <Text style={s.secondaryActionTxt}>Adjust Markers</Text>
+                      </Pressable>
+                    </>
+                  )}
+                </DisclosureBody>
+              </>
             )}
           </>
         )}
 
-        {/* ── Synchronized video workspace ─────────────────────────────────── */}
-        {(
+        {/* ── Angles ────────────────────────────────────────────────────────── */}
+        {section === 'angles' && (
           <>
-            {closestSideRequired && !analysis.closestSide ? (
-              <View style={s.card}>
-                <Text style={s.cardLabel}>SIDE CLOSEST TO THE CAMERA</Text>
-                <Text style={s.helper}>Choose the visible limb before reviewing lateral joint estimates.</Text>
-                <View style={s.toggleRow}>
-                  {(['left', 'right'] as const).map(side => (
-                    <Pressable
-                      key={side}
-                      style={s.secondaryActionBtn}
-                      onPress={() => changeClosestSide(side)}
-                    >
-                      <Text style={s.secondaryActionTxt}>{side === 'left' ? 'Left side' : 'Right side'}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            ) : closestSideRequired ? (
-              <Pressable
-                style={s.secondaryActionBtn}
-                onPress={() => changeClosestSide(analysis.closestSide === 'left' ? 'right' : 'left')}
-              >
-                <Text style={s.secondaryActionTxt}>Closest limb: {analysis.closestSide} · Change</Text>
-              </Pressable>
-            ) : null}
-            <View
-              style={s.videoWrap}
-              onLayout={(e: LayoutChangeEvent) => setVideoBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
-            >
-              <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} />
-              {videoBox ? (
-                <SkeletonOverlay
-                  containerWidth={videoBox.w}
-                  containerHeight={videoBox.h}
-                  mediaWidth={mediaAspect}
-                  mediaHeight={1}
-                  landmarks={overlayLandmarks}
-                  angles={overlayAngles}
-                  showSkeleton={showSkeleton}
-                  showAngles={showAngleLabels}
-                  connections={liveOverlayConfig.visibleConnections}
-                />
-              ) : null}
-            </View>
-
-            <View style={s.transportRow}>
-              <Pressable style={s.playBtn} onPress={togglePlay}>
-                <Ionicons name={isPlaying ? 'pause' : 'play'} size={22} color={colors.onPrimary} />
-              </Pressable>
-              <Text style={s.timeTxt}>{formatTimeMs(currentMs)} / {formatTimeMs(durationMs)}</Text>
-            </View>
-            <VideoScrubBar
-              progress={progress}
-              onScrub={seekToFraction}
-              onScrubStart={() => setScrubInteractionActive(true)}
-              onScrubEnd={fraction => {
-                seekToFraction(fraction);
-                setScrubInteractionActive(false);
-              }}
-              onScrubCancel={() => setScrubInteractionActive(false)}
-              markers={durationMs > 0 ? keyFrames.map(k => k.timeMs / durationMs) : []}
-            />
-
-            <View style={s.toggleRow}>
-              <View style={s.toggleItem}>
-                <Text style={s.toggleLabel}>Skeleton</Text>
-                <Switch
-                  value={showSkeleton}
-                  onValueChange={setShowSkeleton}
-                  trackColor={{ true: colors.primary }}
-                  disabled={sequenceState !== 'loaded'}
-                />
-              </View>
-              <View style={s.toggleItem}>
-                <Text style={s.toggleLabel}>Angles</Text>
-                <Switch
-                  value={showAngleLabels}
-                  onValueChange={setShowAngleLabels}
-                  trackColor={{ true: colors.primary }}
-                  disabled={sequenceState !== 'loaded'}
-                />
-              </View>
-            </View>
-
-            {sequenceState === 'loading' ? (
-              <Text style={s.helper}>Loading frame-by-frame pose data…</Text>
-            ) : sequenceState === 'unavailable' ? (
-              <Text style={s.poseMessage}>Skeleton overlay isn't available for this analysis — the saved pose data couldn't be found. The clip and angle charts still work.</Text>
-            ) : null}
-
-            {currentReadout.length > 0 ? (
+            {canShowVideo && currentReadout.length > 0 ? (
               <View style={s.card}>
                 <Text style={s.cardLabel}>CURRENT FRAME</Text>
                 {currentReadout.map((r, i) => (
@@ -612,8 +671,6 @@ function VideoAnalysisScreenContent() {
             ) : null}
           </>
         )}
-
-        {/* ── Angles ────────────────────────────────────────────────────────── */}
         {section === 'angles' && (
           angleSeries.length > 0 ? (
             <>
@@ -656,20 +713,27 @@ function VideoAnalysisScreenContent() {
         {/* ── Key Frames ────────────────────────────────────────────────────── */}
         {section === 'keyframes' && (
           keyFrames.length > 0 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.keyFrameRow}>
+            <View style={s.keyFrameList}>
               {keyFrames.map(kf => (
-                <Pressable key={kf.id} style={s.keyFrameCard} onPress={() => seekToMs(kf.timeMs)}>
-                  <Text style={s.keyFrameLabel} numberOfLines={2}>{kf.label}</Text>
+                <Pressable key={kf.id} style={s.keyFrameRow} accessibilityRole={canShowVideo ? 'button' : undefined}
+                  accessibilityHint={canShowVideo ? 'Show this moment in the clip' : undefined}
+                  onPress={canShowVideo ? () => {
+                    seekToMs(kf.timeMs);
+                    scrollRef.current?.scrollTo({ y: 0, animated: false });
+                  } : undefined}>
                   <Text style={s.keyFrameTime}>{formatTimeMs(kf.timeMs)}</Text>
-                  {(kf.angles ?? []).slice(0, 4).map((angle, i) => (
-                    <Text key={`${angle.side}-${angle.name}-${i}`} style={s.keyFrameAngle}>
-                      {angle.name}{angle.side !== 'center' ? ` ${angle.side}` : ''}: {Math.round(angle.degrees)}° Estimated
-                    </Text>
-                  ))}
-                  <Text style={s.keyFrameTap}>Tap to seek ›</Text>
+                  <View style={s.keyFrameCopy}>
+                    <Text style={s.keyFrameLabel}>{kf.label}</Text>
+                    {(kf.angles ?? []).slice(0, 4).map((angle, i) => (
+                      <Text key={`${angle.side}-${angle.name}-${i}`} style={s.keyFrameAngle}>
+                        {angle.name}{angle.side !== 'center' ? ` ${angle.side}` : ''}: {Math.round(angle.degrees)}° Estimated
+                      </Text>
+                    ))}
+                  </View>
+                  {canShowVideo && <Ionicons name="chevron-forward" size={16} color={colors.textMuted} accessible={false} />}
                 </Pressable>
               ))}
-            </ScrollView>
+            </View>
           ) : (
             <View style={s.card}>
               <Text style={s.helper}>No key moments were detected for this clip.</Text>
@@ -745,7 +809,7 @@ function VideoAnalysisScreenContent() {
               )
             ) : analysis.recommendations.length === 0 ? (
               <View style={s.card}>
-                <Text style={s.helper}>No automated findings for this clip — review the Angles and Video tabs directly.</Text>
+                <Text style={s.helper}>No automated findings for this clip — use Angles or scrub the clip.</Text>
               </View>
             ) : null}
             {analysis.recommendations.length > 0 ? (
@@ -764,23 +828,13 @@ function VideoAnalysisScreenContent() {
           </>
         )}
 
-        {/* Coach handoff */}
-        <Pressable
-          style={s.primaryBtn}
-          onPress={() => router.push({
-            pathname: '/(tabs)/coach',
-            params: { ask: 'Review this Movement Lab analysis.', analysisId: analysis.id },
-          } as never)}
-        >
-          <Text style={s.primaryBtnTxt}>Discuss with AI Coach</Text>
-        </Pressable>
+        </Animated.View>
 
-        {/* Delete */}
-        <Pressable style={s.deleteBtn} onPress={handleDelete}>
-          <Text style={s.deleteBtnTxt}>Delete Analysis</Text>
-        </Pressable>
+        <Button label="Discuss with AI Coach" variant="tertiary" onPress={() => router.push({
+          pathname: '/(tabs)/coach',
+          params: { ask: 'Review this Movement Lab analysis.', analysisId: analysis.id },
+        } as never)} />
 
-        <Text style={s.smallDisclaimer}>{VIDEO_ESTIMATE_DISCLAIMER}</Text>
       </ScrollView>
     </View>
   );
@@ -793,8 +847,6 @@ const s = StyleSheet.create({
   content: { padding: spacing.lg, paddingBottom: 120, gap: spacing.md },
   missingWrap:  { alignItems: 'center', gap: spacing.md, padding: spacing.lg },
   missingTitle: { color: colors.text, fontSize: FontSize.lg, fontWeight: FontWeight.bold },
-  headerRow: { flexDirection: 'row', alignItems: 'center' },
-  back:      { color: colors.primary, fontSize: FontSize.base },
   titleBlock: { gap: 2 },
   eyebrow: {
     color:         colors.textMuted,
@@ -802,29 +854,34 @@ const s = StyleSheet.create({
     fontWeight:    FontWeight.black,
     letterSpacing: 0.6,
   },
-  title: { color: colors.text, fontSize: 22, fontWeight: FontWeight.black },
+  title: { color: colors.text, fontSize: 34, fontFamily: 'CormorantGaramond_700Bold' },
+  clipMeta: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.md, rowGap: spacing.xs, alignItems: 'center' },
+  reviewWorkspace: { gap: spacing.sm },
+  sectionBody: { gap: spacing.sm },
+  summary: { gap: spacing.xs, paddingVertical: spacing.sm },
+  summaryTitle: { color: colors.text, fontSize: FontSize.lg, fontWeight: FontWeight.bold },
+  mediaUnavailable: { minHeight: 112, backgroundColor: colors.card, borderRadius: Radius.lg, justifyContent: 'center', alignItems: 'center', padding: spacing.md, gap: spacing.xs },
+  detailToggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator },
+  detailToggleLabel: { color: colors.text, fontSize: FontSize.sm, fontWeight: FontWeight.bold, flex: 1 },
+  detailContent: { gap: spacing.sm, paddingBottom: spacing.sm },
   segScroll: { flexGrow: 0 },
   segRow:    { flexDirection: 'row', gap: spacing.xs, paddingVertical: 2 },
   segPill: {
     paddingHorizontal: spacing.md,
     paddingVertical:   spacing.xs,
-    borderRadius:      20,
-    backgroundColor:   colors.border,
+    minHeight:         44,
+    justifyContent:    'center',
+    borderRadius:      Radius.sm,
+    backgroundColor:   colors.card,
   },
   segPillOn: {
     backgroundColor: colors.primaryDim,
     borderWidth:     1,
     borderColor:     colors.primary,
   },
-  segPillTxt:   { color: colors.textDim, fontSize: FontSize.xs, fontWeight: FontWeight.bold },
-  segPillOnTxt: { color: colors.primary },
-  confidenceBanner: {
-    borderRadius: 12,
-    borderWidth:  1,
-    padding:      spacing.md,
-    gap:          spacing.xs,
-  },
-  confidenceTxt: { fontSize: FontSize.sm, fontWeight: FontWeight.bold },
+  segPillTxt:   { color: colors.textMuted, fontSize: FontSize.xs, fontWeight: FontWeight.bold },
+  segPillOnTxt: { color: colors.text },
+  confidenceTxt: { fontSize: FontSize.xs, fontWeight: FontWeight.bold },
   card: {
     backgroundColor: colors.card,
     borderRadius:    12,
@@ -852,31 +909,26 @@ const s = StyleSheet.create({
   },
   transportRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.xs },
   playBtn: {
-    width:           40,
-    height:          40,
-    borderRadius:    20,
+    width:           44,
+    height:          44,
+    borderRadius:    22,
     backgroundColor: colors.primary,
     alignItems:      'center',
     justifyContent:  'center',
   },
   timeTxt: { color: colors.textMuted, fontSize: FontSize.xs },
-  toggleRow:  { flexDirection: 'row', gap: spacing.lg },
+  toggleRow:  { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
   toggleItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   toggleLabel: { color: colors.textMuted, fontSize: FontSize.sm },
-  keyFrameRow: { flexDirection: 'row', gap: spacing.sm, paddingRight: spacing.lg },
-  keyFrameCard: {
-    width:           160,
-    backgroundColor: colors.card,
-    borderRadius:    12,
-    padding:         spacing.md,
-    borderWidth:     1,
-    borderColor:     colors.border,
-    gap:             4,
+  keyFrameList: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator },
+  keyFrameRow: {
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator,
   },
+  keyFrameCopy: { flex: 1, gap: spacing.xs },
   keyFrameLabel: { color: colors.text, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
-  keyFrameTime:  { color: colors.textMuted, fontSize: FontSize.xs },
+  keyFrameTime:  { color: colors.textMuted, fontSize: FontSize.xs, fontVariant: ['tabular-nums'] },
   keyFrameAngle: { color: colors.textMuted, fontSize: 10, lineHeight: 14 },
-  keyFrameTap:   { color: colors.primary, fontSize: FontSize.xs, marginTop: 2 },
   repRow:    { gap: 2, paddingVertical: spacing.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   repTitle:  { color: colors.text, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
   recBlock:   { gap: spacing.xs, paddingVertical: spacing.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
@@ -888,6 +940,8 @@ const s = StyleSheet.create({
     backgroundColor:   colors.border,
     borderRadius:      Radius.sm,
     paddingHorizontal: spacing.md,
+    minHeight:         44,
+    justifyContent:    'center',
     paddingVertical:   spacing.xs,
   },
   secondaryActionTxt: { color: colors.textMuted, fontSize: FontSize.xs, fontWeight: FontWeight.bold },
@@ -899,11 +953,7 @@ const s = StyleSheet.create({
   },
   primaryBtnTxt: { color: colors.onPrimary, fontSize: FontSize.base, fontWeight: FontWeight.bold },
   deleteBtn: {
-    borderRadius:    Radius.sm,
-    borderWidth:     1,
-    borderColor:     colors.critical + '66',
-    paddingVertical: spacing.md,
-    alignItems:      'center',
+    minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.sm,
   },
   deleteBtnTxt:    { color: colors.critical, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
   smallDisclaimer: { color: colors.textSubtle, fontSize: FontSize.xs, lineHeight: 16 },

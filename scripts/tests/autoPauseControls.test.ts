@@ -12,7 +12,7 @@ import * as autoPauseSettings from '../../src/utils/autoPauseSettings';
 type Element = { type: string; props: Record<string, any>; children: any[] };
 const transpile = (source: string, jsx = false) => ts.transpileModule(source, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true,
-  ...(jsx ? { jsx: ts.JsxEmit.React, jsxFactory: 'h' } : {}),
+  ...(jsx ? { jsx: ts.JsxEmit.React, jsxFactory: 'h', jsxFragmentFactory: 'Fragment' } : {}),
 } }).outputText;
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 function deferred() {
@@ -85,6 +85,7 @@ function control(store: any, paused = false) {
     module, exports: module.exports, require: (path: string) => {
       assert.ok(Object.hasOwn(mocks, path), `Unmocked control import: ${path}`); return mocks[path];
     },
+    Fragment: 'Fragment',
     h: (type: string, props: Record<string, any> | null, ...children: any[]) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
   });
   function render() { cursor = 0; tree = module.exports.default({ paused }); }

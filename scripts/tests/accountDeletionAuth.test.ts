@@ -1,3 +1,4 @@
+import { originalAccountSlots } from './helpers/originalAccountSlots';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -25,6 +26,8 @@ async function harness() {
   const hooks: { readSession?: () => Promise<void> } = {};
   const restore = { getState: () => ({ restorePendingCompletions: async () => undefined }) };
   const auth = source<typeof import('../../src/store/authStore')>('src/store/authStore.ts', {
+    '../lib/localAccountSlots': originalAccountSlots(),
+    'react-native': { Platform: { OS: 'ios' } },
     '../lib/localDataOwner': boundary,
     '../lib/supabase': {
       localDataOwner: owner,

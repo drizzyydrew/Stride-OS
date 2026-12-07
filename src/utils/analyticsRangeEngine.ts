@@ -1,189 +1,165 @@
-// ─── Analytics Range Engine ────────────────────────────────────────────────────
-//
-// Pure functions over real, already-logged training data (CompletedWorkoutRecord[],
-// StrengthLogRecord[]). No store imports — safe to call from any context.
-//
-// Buckets by calendar time (not training-plan week — see historyUtils.ts /
-// strengthHistory.ts, which group by plan week and don't fit a 4W/6M/1Y calendar
-// filter). Never fabricates values: callers are expected to render an honest
-// empty state when a returned series/summary reflects zero real records.
-
-import type { TrendDirection, TrendSeverity } from '../types/analytics';
+import type { Activity } from '../types/activity';
+import type { DailyReadiness } from '../types/readiness';
 import {
-  computeSlope,
-  computeTrendDirection,
-  computeAcuteLoad,
-  computeChronicLoad,
-  computeACWR,
-  classifyACWR,
-} from './analyticsEngine';
+  addDaysToDateOnly,
+  dateOnlyToLocalTimestamp,
+  daysInMonth,
+  isValidDateOnly,
+  timestampToDateOnly,
+  type DateOnly,
+} from './dateOnly';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const ANALYTICS_PRESETS = [
+  { label: 'Last 4 weeks', weeks: 4 },
+  { label: 'Last 8 weeks', weeks: 8 },
+  { label: 'Last 12 weeks', weeks: 12 },
+  { label: 'Last 6 months', months: 6 },
+  { label: 'Last 12 months', months: 12 },
+] as const;
 
-export type RangeKey = '4W' | '8W' | '12W' | '6M' | '1Y';
-
-export const RANGE_DAYS: Record<RangeKey, number> = {
-  '4W':  28,
-  '8W':  56,
-  '12W': 84,
-  '6M':  182,
-  '1Y':  365,
+export type AnalyticsPreset = (typeof ANALYTICS_PRESETS)[number];
+export type CustomAnalyticsDates = { start: DateOnly; end: DateOnly };
+export type AnalyticsSelection = AnalyticsPreset | CustomAnalyticsDates;
+export type AnalyticsRange = CustomAnalyticsDates & {
+  label: string;
+  unit: 'weeks' | 'months' | 'periods';
+  buckets: CustomAnalyticsDates[];
 };
 
-export const RANGE_LABEL: Record<RangeKey, string> = {
-  '4W':  'Last 4 Weeks',
-  '8W':  'Last 8 Weeks',
-  '12W': 'Last 12 Weeks',
-  '6M':  'Last 6 Months',
-  '1Y':  'Last Year',
-};
+const DAY_MS = 86_400_000;
+const numberOfDays = (start: DateOnly, end: DateOnly) => (Date.parse(end) - Date.parse(start)) / DAY_MS + 1;
+const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 
-// Weekly buckets stay legible up to 12 bars; beyond that, switch to monthly
-// (30-day) buckets so 6M/1Y charts don't overcrowd a small card.
-export function bucketUnitFor(range: RangeKey): 'week' | 'month' {
-  return range === '6M' || range === '1Y' ? 'month' : 'week';
+function addMonthsClamped(date: DateOnly, months: number): DateOnly {
+  const local = new Date(dateOnlyToLocalTimestamp(date));
+  const shifted = new Date(local.getFullYear(), local.getMonth() + months, 1);
+  shifted.setDate(Math.min(local.getDate(), daysInMonth(shifted.getFullYear(), shifted.getMonth())));
+  return timestampToDateOnly(shifted.getTime());
 }
 
-function bucketSizeDays(unit: 'week' | 'month'): number {
-  return unit === 'week' ? 7 : 30;
+export function validAnalyticsDates(dates: CustomAnalyticsDates, today: DateOnly): boolean {
+  return isValidDateOnly(dates.start) && isValidDateOnly(dates.end)
+    && dates.start <= dates.end && dates.end <= today;
 }
 
-export type TimestampedRecord = { timestamp: number };
-
-export function filterSince<T extends TimestampedRecord>(records: T[], days: number): T[] {
-  const cutoff = Date.now() - days * DAY_MS;
-  return records.filter(r => r.timestamp >= cutoff);
+export function describeAnalyticsDates({ start, end }: CustomAnalyticsDates): string {
+  const format = start.slice(0, 4) !== end.slice(0, 4)
+    ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    : shortDate;
+  const first = format.format(dateOnlyToLocalTimestamp(start));
+  return start === end ? first : `${first} – ${format.format(dateOnlyToLocalTimestamp(end))}`;
 }
 
-// Records from the equivalent-length period immediately before the current
-// range — used for honest period-over-period comparisons (e.g. pace delta).
-export function filterPreviousPeriod<T extends TimestampedRecord>(records: T[], days: number): T[] {
-  const now         = Date.now();
-  const rangeStart  = now - days * DAY_MS;
-  const priorStart  = rangeStart - days * DAY_MS;
-  return records.filter(r => r.timestamp >= priorStart && r.timestamp < rangeStart);
+export function resolveAnalyticsRange(selection: AnalyticsSelection, today: DateOnly): AnalyticsRange {
+  if ('months' in selection) {
+    const afterEnd = addDaysToDateOnly(today, 1);
+    const start = addMonthsClamped(afterEnd, -selection.months);
+    const buckets = Array.from({ length: selection.months }, (_, i) => ({
+      start: addMonthsClamped(afterEnd, i - selection.months),
+      end: addDaysToDateOnly(addMonthsClamped(afterEnd, i + 1 - selection.months), -1),
+    }));
+    return { start, end: today, label: selection.label, unit: 'months', buckets };
+  }
+
+  const dates = 'weeks' in selection
+    ? { start: addDaysToDateOnly(today, 1 - selection.weeks * 7), end: today }
+    : selection;
+  const { start, end } = dates;
+  const label = 'label' in selection ? selection.label : describeAnalyticsDates(dates);
+  const days = numberOfDays(start, end);
+  const buckets: CustomAnalyticsDates[] = [];
+
+  if (days <= 84) {
+    for (let i = 0; i < days; i += 7) {
+      buckets.push({ start: addDaysToDateOnly(start, i), end: addDaysToDateOnly(start, Math.min(i + 6, days - 1)) });
+    }
+    return { start, end, label, unit: 'weeks', buckets };
+  }
+
+  // Align custom windows to calendar months. Group longer ranges to cap the
+  // number of bars while retaining every date in the requested range.
+  const firstMonth = start.slice(0, 7) + '-01';
+  const months = (Number(end.slice(0, 4)) - Number(start.slice(0, 4))) * 12
+    + Number(end.slice(5, 7)) - Number(start.slice(5, 7)) + 1;
+  const step = Math.ceil(months / 12);
+  for (let i = 0; i < months; i += step) {
+    buckets.push({
+      start: i === 0 ? start : addMonthsClamped(firstMonth, i),
+      end: i + step >= months ? end : addDaysToDateOnly(addMonthsClamped(firstMonth, i + step), -1),
+    });
+  }
+  return { start, end, label, unit: step === 1 ? 'months' : 'periods', buckets };
 }
 
-export type Bucket = { label: string; value: number };
+type Observation = { date: DateOnly; value: number | null };
+export type AnalyticsBucket = CustomAnalyticsDates & { label: string; count: number; value: number | null };
 
-// Buckets `records` into `bucketCount` equal-width, oldest-first windows ending
-// now, summing `valueFn` per record. Empty buckets are real zeros, not gaps.
-export function buildBuckets<T extends TimestampedRecord>(
-  records: T[],
-  range: RangeKey,
-  valueFn: (r: T) => number,
-): Bucket[] {
-  const unit        = bucketUnitFor(range);
-  const bucketDays  = bucketSizeDays(unit);
-  const bucketCount = Math.round(RANGE_DAYS[range] / bucketDays);
-  const now         = Date.now();
-  const prefix      = unit === 'week' ? 'W' : 'M';
-
-  return Array.from({ length: bucketCount }, (_, i) => {
-    const windowEnd   = now - (bucketCount - 1 - i) * bucketDays * DAY_MS;
-    const windowStart = windowEnd - bucketDays * DAY_MS;
-    const value = records
-      .filter(r => r.timestamp >= windowStart && r.timestamp < windowEnd + DAY_MS)
-      .reduce((sum, r) => sum + valueFn(r), 0);
-    return { label: `${prefix}${i + 1}`, value: Math.round(value * 10) / 10 };
+function groupObservations(observations: Observation[], range: AnalyticsRange, average = false): AnalyticsBucket[] {
+  const month = new Intl.DateTimeFormat(undefined, { month: 'short' });
+  return range.buckets.map(bucket => {
+    const inputs = observations.filter(item => item.date >= bucket.start && item.date <= bucket.end);
+    const values = inputs.flatMap(item => item.value == null ? [] : [item.value]);
+    const total = values.reduce((sum, value) => sum + value, 0);
+    return {
+      ...bucket,
+      label: range.unit === 'weeks'
+        ? shortDate.format(dateOnlyToLocalTimestamp(bucket.start))
+        : month.format(dateOnlyToLocalTimestamp(bucket.end)),
+      count: inputs.length,
+      value: values.length ? average ? total / values.length : total : null,
+    };
   });
 }
 
-// Percentage of buckets that have at least one unit of logged activity —
-// "how many weeks/months did you actually train," not a variance measure.
-export function computeAdherencePct(buckets: Bucket[]): number {
-  if (buckets.length === 0) return 0;
-  const active = buckets.filter(b => b.value > 0).length;
-  return Math.round((active / buckets.length) * 100);
+function positive(value?: number) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
 }
 
-export type TrendSummary = {
-  direction:  TrendDirection;
-  severity:   TrendSeverity;
-  slope:      number;
-};
+export function summarizeAnalytics(
+  activities: readonly Activity[],
+  history: readonly DailyReadiness[],
+  range: AnalyticsRange,
+  now: number,
+) {
+  const runs: Observation[] = [];
+  const strength: Observation[] = [];
+  let distance = 0;
+  let paceDistance = 0;
+  let paceSeconds = 0;
+  let timedRuns = 0;
 
-export function summarizeTrend(buckets: Bucket[]): TrendSummary {
-  const values    = buckets.map(b => b.value);
-  const slope     = computeSlope(values);
-  const direction = computeTrendDirection(slope);
-  const severity: TrendSeverity =
-    direction === 'up' ? 'positive' : direction === 'down' ? 'warning' : 'neutral';
-  return { direction, severity, slope: Math.round(slope * 100) / 100 };
-}
-
-// ─── Running-specific helpers ─────────────────────────────────────────────────
-
-export type RunLike = TimestampedRecord & {
-  estimatedDistanceMiles: number;
-  actualDistanceMiles?:   number;
-  durationMinutes:        number;
-  actualDurationMinutes?: number;
-};
-
-export function runDistance(r: RunLike): number {
-  return r.actualDistanceMiles ?? r.estimatedDistanceMiles;
-}
-
-function runDuration(r: RunLike): number {
-  return r.actualDurationMinutes ?? r.durationMinutes;
-}
-
-// Average pace in minutes/mile across the given records. Returns null when
-// there's no distance to divide by (honest "not enough data" signal).
-export function computeAvgPaceMinPerMile(records: RunLike[]): number | null {
-  const totalMiles   = records.reduce((s, r) => s + runDistance(r), 0);
-  const totalMinutes = records.reduce((s, r) => s + runDuration(r), 0);
-  if (totalMiles <= 0) return null;
-  return totalMinutes / totalMiles;
-}
-
-export function formatPace(minPerMile: number): string {
-  const mins = Math.floor(minPerMile);
-  const secs = Math.round((minPerMile - mins) * 60);
-  return `${mins}'${String(secs).padStart(2, '0')}"`;
-}
-
-// ─── Coaching-language copy ────────────────────────────────────────────────────
-
-export function describeVolumeTrend(
-  trend:        TrendSummary,
-  adherencePct: number,
-  unit:         'week' | 'month',
-  activityLabel: string,
-): string {
-  const unitPlural = unit === 'week' ? 'weeks' : 'months';
-  const trendPhrase =
-    trend.direction === 'up'   ? `${activityLabel} is trending up` :
-    trend.direction === 'down' ? `${activityLabel} is trending down` :
-    `${activityLabel} has been steady`;
-
-  if (adherencePct >= 80) {
-    return `${trendPhrase} over this period, and you've been consistent — training logged in ${adherencePct}% of ${unitPlural}.`;
+  for (const activity of activities) {
+    if (activity.status === 'skipped' || !Number.isFinite(activity.startTime) || activity.startTime > now) continue;
+    const date = timestampToDateOnly(activity.startTime);
+    if (date < range.start || date > range.end) continue;
+    if (activity.activityType === 'strength') strength.push({ date, value: 1 });
+    if (activity.activityType !== 'running') continue;
+    const meters = positive(activity.metrics.distanceMeters);
+    const seconds = positive(activity.metrics.durationSeconds);
+    runs.push({ date, value: meters });
+    distance += meters ?? 0;
+    if (meters != null && seconds != null) {
+      paceDistance += meters;
+      paceSeconds += seconds;
+      timedRuns += 1;
+    }
   }
-  if (adherencePct >= 40) {
-    return `${trendPhrase} over this period. Consistency is moderate — logged in ${adherencePct}% of ${unitPlural}. More regular sessions would make this trend easier to trust.`;
-  }
-  return `${trendPhrase}, but logging has been sparse (${adherencePct}% of ${unitPlural}) — treat this trend as low-confidence until there's more data.`;
-}
 
-// ACWR (acute:chronic workload ratio) assumes weekly granularity — only
-// meaningful when buckets are weekly (4W/8W/12W ranges), not monthly.
-export function computeLoadPatternSeverity(weeklyValues: number[]): TrendSeverity {
-  const acute   = computeAcuteLoad(weeklyValues);
-  const chronic = computeChronicLoad(weeklyValues);
-  return classifyACWR(computeACWR(acute, chronic));
-}
-
-export function describeTrainingLoadPattern(acwrSeverity: TrendSeverity): string {
-  switch (acwrSeverity) {
-    case 'positive':
-      return 'Recent training load sits in a well-established, sustainable range relative to your longer-term average.';
-    case 'neutral':
-      return 'Recent training load is below your longer-term average — room to build back up gradually.';
-    case 'warning':
-      return 'Recent training load has climbed noticeably faster than your longer-term average. Consider an easier week to let this settle.';
-    case 'critical':
-      return 'Recent training load is well above your longer-term average. This workload trend has important limitations, but an easier week may support recovery.';
-  }
+  const recovery = history.filter(entry => entry.date >= range.start && entry.date <= range.end
+    && Number.isFinite(entry.score) && entry.score >= 0 && entry.score <= 100);
+  return {
+    run: {
+      count: runs.length,
+      distance,
+      averageSecondsPerMeter: paceDistance > 0 ? paceSeconds / paceDistance : null,
+      timedRuns,
+      buckets: groupObservations(runs, range),
+    },
+    strength: { count: strength.length, buckets: groupObservations(strength, range) },
+    recovery: {
+      count: recovery.length,
+      average: recovery.length > 0 ? Math.round(recovery.reduce((sum, entry) => sum + entry.score, 0) / recovery.length) : null,
+      buckets: groupObservations(recovery.map(entry => ({ date: entry.date, value: entry.score })), range, true),
+    },
+  };
 }

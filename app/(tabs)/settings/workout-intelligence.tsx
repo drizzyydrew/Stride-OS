@@ -102,7 +102,7 @@ export default function WorkoutIntelligenceSettingsScreen() {
         </Host>
         <Text style={[styles.caption, { color: C.textMuted }]}>Starts after logging a set with prescribed rest.</Text>
         <Host matchContents={{ vertical: true }} colorScheme={theme} seedColor={C.primary} ignoreSafeArea="all" style={{ width: '100%', marginTop: 12 }}>
-          <NativeSwitch label="Workout haptics" value={workoutHapticsEnabled} onValueChange={setWorkoutHapticsEnabled} />
+          <NativeSwitch label="Navigation and workout haptics" value={workoutHapticsEnabled} onValueChange={setWorkoutHapticsEnabled} />
         </Host>
       </View>
 

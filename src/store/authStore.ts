@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { Platform } from 'react-native';
 import { signInErrorMessage } from '../lib/signInError';
 import type { Session, User } from '@supabase/supabase-js';
 import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js';
@@ -10,7 +11,7 @@ import {
   initializeLocalOwnership, readCachedSupabaseSession, clearCachedSupabaseSession,
   withExplicitAuthAttempt, isExplicitAuthAttempt,
 } from '../lib/supabase';
-import { isTerminalSessionError, localAccessReason, initializeLocalOwnerBoundary, localOwnerAccessAllowed, type LocalAccessStatus } from '../lib/localDataOwner';
+import { LOCAL_DATA_OWNER_KEY, isTerminalSessionError, localAccessReason, initializeLocalOwnerBoundary, localOwnerAccessAllowed, type LocalAccessStatus } from '../lib/localDataOwner';
 import {
   authRedirectUrl,
   completeSupabaseAuthFromUrl,
@@ -19,6 +20,7 @@ import {
   isAuthCallbackUrl,
   type AuthCompletionResult,
 } from '../lib/authRedirect';
+import { findOtherLocalAccountSlot, isLocalAccountSwitchStaged, switchedAccountCallbackFingerprint } from '../lib/localAccountSlots';
 import { useWorkoutStore } from './workoutStore';
 import { useStrengthStore } from './strengthStore';
 import { useCustomWorkoutStore } from './customWorkoutStore';
@@ -71,6 +73,14 @@ function publishAccess(session: Session | null = null, user: User | null = sessi
 
 async function acceptSession(session: Session, explicitSignIn = false, offline = false): Promise<string | null> {
   const generation = ++authGeneration;
+  if (localDataOwner.ownerUserId !== session.user.id) {
+    const otherSlot = await findOtherLocalAccountSlot(LOCAL_DATA_OWNER_KEY, session.user.id);
+    if (generation !== authGeneration) return 'The account changed. Please retry.';
+    if (otherSlot) {
+      localDataOwner.block('owner-conflict');
+      return 'This sign-in could not open the account saved on this iPhone. Sign out and use your password to try again.';
+    }
+  }
   await localDataOwner.accept(session.user.id, { explicitSignIn, offline });
   if (generation !== authGeneration) return 'The account changed. Please retry.';
   if (localDataOwner.canAccess) {
@@ -89,19 +99,39 @@ async function acceptSession(session: Session, explicitSignIn = false, offline =
   return localAccessReason(localDataOwner.status);
 }
 
-async function finishExplicitSignIn(session: Session | null, attempt: number): Promise<string | null> {
-  if (attempt !== authAttemptGeneration) return STALE_AUTH_ATTEMPT;
+async function finishExplicitSignIn(
+  session: Session | null,
+  attempt: number,
+  options: { recovery?: boolean; callbackKey?: string; isCurrent?: () => boolean } = {},
+): Promise<string | null> {
+  const current = () => attempt === authAttemptGeneration && (options.isCurrent?.() ?? true);
+  if (!current()) return STALE_AUTH_ATTEMPT;
+  if (!localOwnerAccessAllowed(null)) return 'Close and reopen StrideOS to finish opening your account.';
   if (!session) return null;
   let reason: string | null;
-  try { reason = await acceptSession(session, true); }
-  catch {
-    if (attempt !== authAttemptGeneration) return STALE_AUTH_ATTEMPT;
+  try {
+    const oldOwner = localDataOwner.ownerUserId;
+    if (Platform.OS === 'ios' && localDataOwner.logoutFenced && oldOwner !== session.user.id) {
+      const otherSlot = await findOtherLocalAccountSlot(LOCAL_DATA_OWNER_KEY, session.user.id);
+      if (!current()) return STALE_AUTH_ATTEMPT;
+      if (oldOwner || otherSlot) {
+        if (options.recovery) return 'Password reset needs this account to be open first. Use a saved password or sign in with Apple or Google if you set that up.';
+        const { switchToVerifiedAccount } = await import('../lib/switchLocalAccount');
+        if (!current()) return STALE_AUTH_ATTEMPT;
+        await switchToVerifiedAccount(session, otherSlot, current, options.callbackKey);
+        return null;
+      }
+    }
+    reason = await acceptSession(session, true);
+  } catch {
+    if (!current()) return STALE_AUTH_ATTEMPT;
+    if (isLocalAccountSwitchStaged()) return 'Your account is ready. Close and reopen StrideOS to finish signing in.';
     localDataOwner.block('storage-error');
     publishAccess();
     return localAccessReason('storage-error');
   }
   const availability = getSupabaseAvailability();
-  if (reason && attempt === authAttemptGeneration && availability.status === 'available') availability.client.auth.stopAutoRefresh();
+  if (reason && current() && availability.status === 'available') availability.client.auth.stopAutoRefresh();
   return reason;
 }
 
@@ -132,7 +162,7 @@ export function completeAuthLink(url: string, existingAttempt?: number): Promise
       if (attempt === authAttemptGeneration) {
         authAttemptGeneration += 1;
         authGeneration += 1;
-        if (accepting) {
+        if (accepting && !isLocalAccountSwitchStaged()) {
           // A pending completion restore must not leave a restart-reusable
           // login after this attempt expires. Preserve data and fence access
           // durably; never erase a newer attempt's credentials during cleanup.
@@ -162,6 +192,13 @@ export function completeAuthLink(url: string, existingAttempt?: number): Promise
   const work = (async (): Promise<AuthCompletionResult> => {
     await useAuthStore.getState().initialize();
     if (!current()) return failure(STALE_AUTH_ATTEMPT);
+    const consumedFingerprint = switchedAccountCallbackFingerprint();
+    if (consumedFingerprint && localDataOwner.canAccess) {
+      const { digestStringAsync, CryptoDigestAlgorithm } = await import('expo-crypto');
+      if (await digestStringAsync(CryptoDigestAlgorithm.SHA256, key) === consumedFingerprint && current()) {
+        return { handled: true, recovery: false, error: null };
+      }
+    }
     const availability = getSupabaseAvailability();
     if (availability.status !== 'available') return failure(supabaseUnavailableMessage('Sign in'));
     const result = await withExplicitAuthAttempt(async () => {
@@ -174,18 +211,24 @@ export function completeAuthLink(url: string, existingAttempt?: number): Promise
     if (result.completion.error || !result.completion.handled) return result.completion;
     accepting = true;
     acceptedUserId = result.session?.user.id ?? null;
-    const reason = await finishExplicitSignIn(result.session, attempt);
+    const reason = await finishExplicitSignIn(result.session, attempt, {
+      recovery: result.completion.recovery, callbackKey: key, isCurrent: current,
+    });
     if (!current()) return failure(STALE_AUTH_ATTEMPT);
     if (!reason && result.completion.recovery && result.session) recoverySession = { userId: result.session.user.id, attempt };
     // Do not cache credentials in the duplicate-delivery result.
-    return { handled: result.completion.handled, recovery: result.completion.recovery, error: reason };
+    return {
+      handled: result.completion.handled, recovery: result.completion.recovery, error: reason,
+      ...(!reason && isLocalAccountSwitchStaged() ? { switched: true } : {}),
+      ...(reason && localDataOwner.status === 'owner-conflict' ? { accessIssue: 'owner-conflict' as const } : {}),
+    };
   })().catch(() => failure('This sign-in link could not finish. Request a new link and try again.'));
   const entry = { key, attempt, ownerGeneration: localDataOwner.accessGeneration, expires: Infinity, cancel, promise: Promise.resolve(failure('Sign-in is pending.')) };
   entry.promise = Promise.race([work.then(result => cancelled ? deadline : result), deadline]).then(result => {
     clearTimeout(timer!);
     entry.expires = Date.now() + 30_000;
     entry.ownerGeneration = localDataOwner.accessGeneration;
-    if (result.error && linkedAttempt === entry) linkedAttempt = null;
+    if (result.error && !result.accessIssue && linkedAttempt === entry) linkedAttempt = null;
     return result;
   });
   linkedAttempt = entry;
@@ -288,6 +331,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     const attempt = beginAuthAttempt();
     await useAuthStore.getState().initialize();
     if (attempt !== authAttemptGeneration) return STALE_AUTH_ATTEMPT;
+    if (!localOwnerAccessAllowed(null)) return 'Close and reopen StrideOS to finish opening your account.';
     const supabaseState = getSupabaseAvailability();
     if (supabaseState.status !== 'available') return supabaseUnavailableMessage('Sign in');
     const { client: supabase } = supabaseState;
@@ -305,6 +349,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     const attempt = beginAuthAttempt();
     await useAuthStore.getState().initialize();
     if (attempt !== authAttemptGeneration) return STALE_AUTH_ATTEMPT;
+    if (!localOwnerAccessAllowed(null)) return 'Close and reopen StrideOS to finish opening your account.';
     const supabaseState = getSupabaseAvailability();
     if (supabaseState.status !== 'available') return supabaseUnavailableMessage('Account creation');
     const { client: supabase } = supabaseState;
@@ -383,6 +428,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     const attempt = beginAuthAttempt();
     await useAuthStore.getState().initialize();
     if (attempt !== authAttemptGeneration) return STALE_AUTH_ATTEMPT;
+    if (!localOwnerAccessAllowed(null)) return 'Close and reopen StrideOS to finish opening your account.';
     const supabaseState = getSupabaseAvailability();
     if (supabaseState.status !== 'available') return supabaseUnavailableMessage('Apple sign in');
     const { client: supabase } = supabaseState;
@@ -457,6 +503,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     const attempt = beginAuthAttempt();
     await useAuthStore.getState().initialize();
     if (attempt !== authAttemptGeneration) return STALE_AUTH_ATTEMPT;
+    if (!localOwnerAccessAllowed(null)) return 'Close and reopen StrideOS to finish opening your account.';
     const supabaseState = getSupabaseAvailability();
     if (supabaseState.status !== 'available') return supabaseUnavailableMessage('Google sign in');
     const { client: supabase } = supabaseState;

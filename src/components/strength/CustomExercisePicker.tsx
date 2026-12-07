@@ -17,6 +17,8 @@ import { exerciseIdentity, resolveExerciseMetadata } from '../../utils/exerciseC
 import { mapEquipmentType, type AddExerciseInput } from '../../utils/strengthSession';
 import { displayLabel, displayLabels } from '../../utils/displayLabels';
 import ExerciseMuscleTags from './ExerciseMuscleTags';
+import MuscleTargetGrid from './MuscleTargetGrid';
+import { playNavigationHaptic } from '../layout/PageMotion';
 
 function FilterWheel({label,value,options,onChange}:{label:string;value:string;options:{value:string;label:string}[];onChange:(value:string)=>void}) {
   const C=useColors();const mode=useThemeMode();const[open,setOpen]=useState(false);const[draft,setDraft]=useState(value);
@@ -64,6 +66,7 @@ export default function CustomExercisePicker({onAdd,disabled=false}:{onAdd:(inpu
   const currentLease=captureOwnerLease();
   if(!scopeValid||!ownerLeaseIsCurrent(lease)||!currentLease||currentLease.ownerUserId!==lease?.ownerUserId||!ownerLeaseIsCurrent(currentLease))return <Text style={{color:C.textMuted}}>Account changed. Reopen the workout to search your exercises.</Text>;
   const selectedFilters = [category, muscle, equipment].filter(Boolean).length;
+  const primaryMuscles = muscles.filter(value => ['chest', 'back', 'shoulders', 'core', 'glutes', 'quads', 'hamstrings', 'calves', 'biceps', 'triceps'].includes(value));
   return <View style={styles.picker}>
     <TextInput value={query} onChangeText={value=>{setQuery(value);setSelectedId('');}} accessibilityLabel="Search exercises by name or muscle" placeholder="Search exercises or muscle groups" placeholderTextColor={C.textDim}
       style={{color:C.text,fontSize:16,minHeight:48,padding:12,borderWidth:1,borderColor:C.border,borderRadius:10}} editable={!disabled}/>
@@ -79,7 +82,16 @@ export default function CustomExercisePicker({onAdd,disabled=false}:{onAdd:(inpu
     </View>
     <DisclosureBody open={filters} style={[styles.filters, { borderColor: C.border }]}>
       <FilterWheel label="Focus" value={category} onChange={setCategory} options={[{value:'',label:'Any focus'},...['upper','lower','core','full_body','power','tendon_capacity','mobility_prehab'].map(value=>({value,label:displayLabel(value)}))]}/>
-      <FilterWheel label="Muscle" value={muscle} onChange={setMuscle} options={[{value:'',label:'Any muscle'},...muscles.map(value=>({value,label:displayLabel(value)}))]}/>
+      {primaryMuscles.length > 0 && <>
+        <Text style={[styles.filterLabel, { color: C.text, paddingVertical: 8 }]}>Target muscles</Text>
+        <MuscleTargetGrid options={primaryMuscles.map(value => ({ value, label: displayLabel(value) }))}
+          selected={muscle ? [muscle] : []} onSelect={value => {
+            playNavigationHaptic();
+            setMuscle(current => current === value ? '' : value);
+            setSelectedId('');
+          }} />
+      </>}
+      <FilterWheel label="All muscles and areas" value={muscle} onChange={setMuscle} options={[{value:'',label:'Any muscle'},...muscles.map(value=>({value,label:displayLabel(value)}))]}/>
       <FilterWheel label="Equipment" value={equipment} onChange={setEquipment} options={[{value:'',label:'Any equipment'},...equipmentOptions.map(value=>({value,label:displayLabel(value)}))]}/>
     </DisclosureBody>
     {!selected?<><Text style={{fontSize:12,color:C.textMuted}}>{choices.length} matches{choices.length>12?' · refine your search for more':''}</Text>

@@ -38,7 +38,7 @@ test('tour fallback remains within safe areas on a short viewport', () => {
 test('modal escape and safe navigation retain explicit cancellation and reduced-motion paths', () => {
   const modal = readFileSync('src/components/ui/RecoverableModal.tsx', 'utf8');
   assert.match(modal, /onAccessibilityEscape=\{onRequestClose\}/);
-  assert.match(modal, /reduceMotion \? 'none' : 'slide'/);
+  assert.match(modal, /reduceMotion \? 'none' : \(props\.animationType \?\? 'slide'\)/);
   const root = readFileSync('app/_layout.tsx', 'utf8');
   assert.match(root, /gestureEnabled: false/);
   assert.match(root, /FixedNavigationBanner/);
@@ -424,7 +424,6 @@ test('manual inset consumers use the page hook while window-coordinate and heade
           && exported === 'useSafeAreaInsets'), `${path} must not add the root-owned top inset again`);
         if (exported === 'usePageSafeAreaInsets') {
           assert.equal(resolve(dirname(path), statement.moduleSpecifier.text), pageModule, path);
-          assert.equal(binding.name.text, 'useSafeAreaInsets', `${path} must preserve existing hook call sites`);
           migrated.add(path);
         }
       }

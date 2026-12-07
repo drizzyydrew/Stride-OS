@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, ScrollView, Share, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import * as FileSystem from 'expo-file-system/legacy';
+import { documentRoot } from '../../../src/lib/mediaPaths';
 import ScreenHeader from '../../../src/components/layout/ScreenHeader';
 import Button from '../../../src/components/ui/Button';
 import { useColors } from '../../../src/theme/useColors';
@@ -81,7 +82,7 @@ export default function MovementDataControls() {
           assertOwner();
         }
         const local = resolveDocumentUri(video.uri);
-        if (local && FileSystem.documentDirectory && local.startsWith(`${FileSystem.documentDirectory}movement-videos/`)) {
+        if (local && documentRoot() && local.startsWith(`${documentRoot()}movement-videos/`)) {
           await FileSystem.deleteAsync(local, { idempotent: true }); assertOwner();
         }
         state.deleteVideo(id);

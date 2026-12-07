@@ -18,7 +18,7 @@ export function configureLocalOwnerBootstrap(bootstrap: typeof ownerBootstrap) {
 export function initializeLocalOwnerBoundary() { return ownerBootstrap(); }
 export function localOwnerAccessAllowed(owner: string | null) { return localAccessGuard(owner); }
 
-/** One device's retained data has one owner. Switching identities never reassigns it. */
+/** Each account profile has one-time ownership. Switching profiles never reassigns its data. */
 export class LocalDataOwner {
   private record: OwnerRecord = { ...EMPTY };
   private loaded = false;
@@ -150,7 +150,7 @@ export function isTerminalSessionError(error: unknown): boolean {
 
 export function localAccessReason(status: LocalAccessStatus): string | null {
   switch (status) {
-    case 'owner-conflict': return 'This device retains another account\'s local training data. Sign in with its original account. No history has been moved or deleted.';
+    case 'owner-conflict': return 'This iPhone still has another account open. Sign out of that account and try again.';
     case 'unclaimed': return 'Existing local training data has no verified owner. Restore a verified account backup or explicitly resolve ownership before continuing. No history has been moved or deleted.';
     case 'storage-error': return 'Saved account ownership could not be read or secured. Unlock the device and retry. Saved history has not been cleared.';
     case 'invalid': return 'Your session is no longer valid. Sign in again with the account that owns this device\'s saved training data.';

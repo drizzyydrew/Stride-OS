@@ -178,7 +178,8 @@ test('new completion snapshots retain prescribed versus actual sets without inve
 });
 
 
-test('captured training workout can finish after it disappears from a new week', () => {
+test('captured training workout can finish after it disappears from a new week', (testContext) => {
+  testContext.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-15T12:00:00Z') });
   const ex = ensureExerciseShape({ id: 'pull_row', name: 'Captured Row', sets: 2, reps: '8–10', equipment: ['dumbbell'],
     plannedRpe: 7, setEntries: [{ id: 'a', reps: 8, weight: 50, weightUnit: 'lb', completed: true }] });
   const active = { workoutId: 'old_week_lift', workoutName: 'Original lift', workoutInstanceId: 'old_week_lift_started_123',

@@ -54,7 +54,7 @@ export default function WorkoutReceipt({ activity, metrics, title, edited, onDon
         </View>
         <View style={styles.title}>
           <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={[styles.heading, { color: C.text }]}>
-            {edited ? 'Changes saved' : 'Workout saved'}
+            {edited ? 'Changes saved' : 'Saved to History'}
           </Text>
           <Text style={[styles.note, { color: C.textMuted }]}>{title}</Text>
         </View>
@@ -70,13 +70,13 @@ export default function WorkoutReceipt({ activity, metrics, title, edited, onDon
       <Text style={[styles.weekly, { color: C.text }]}>{weekly}</Text>
       {!edited && reward > 0 && <Text style={[styles.note, { color: C.textMuted }]}>+{reward} training points</Text>}
       {!edited && activity.trainingReward?.reason === 'too_short' && (
-        <Text style={[styles.note, { color: C.textMuted }]}>Saved to History. Training points start at five active minutes.</Text>
+        <Text style={[styles.note, { color: C.textMuted }]}>Training points start at five active minutes.</Text>
       )}
       {needsLoadReview && <Text style={[styles.note, { color: C.textMuted }]}>
         This was a bigger effort than your recent sessions. Review your next workout.
       </Text>}
-      <Button label="Done" onPress={onDone} />
-      <Button label="View workout" variant="secondary" onPress={onView} />
+      <Button label="View workout" onPress={onView} />
+      <Button label="Done" variant="secondary" onPress={onDone} />
     </Animated.View>
   );
 }

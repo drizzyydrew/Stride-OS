@@ -125,7 +125,7 @@ export type CustomWorkoutLog = {
   fatigueImpact:  number;   // fatigue score contribution: 0–20
 };
 
-export type CustomRunBuilderType = 'fartlek' | 'tempo' | 'intervals' | 'long_run_strides' | 'custom_segments';
+export type CustomRunBuilderType = 'fartlek' | 'tempo' | 'intervals' | 'norwegian_4x4' | 'long_run_strides' | 'custom_segments';
 
 export type CustomRunSegmentKind = 'run' | 'recovery' | 'warmup' | 'cooldown';
 export type CustomRunSegmentTarget = 'time' | 'distance';

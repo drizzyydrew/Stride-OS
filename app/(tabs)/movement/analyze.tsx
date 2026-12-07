@@ -1,4 +1,6 @@
+import AnalysisProgress from '../../../src/components/movement/AnalysisProgress';
 import DisclosureBody from '../../../src/components/ui/DisclosureBody';
+import Button from '../../../src/components/ui/Button';
 // ─── Movement Lab — Analyze ───────────────────────────────────────────────────
 //
 // Build 36 markerless analysis flow: Dion instruction card for the kind+view →
@@ -224,6 +226,9 @@ function MovementAnalyzeContent() {
   const updateAnalysis = useMovementStore(s => s.updateAnalysis);
 
   const [setupOpen, setSetupOpen] = useState(false);
+  const [photoOptionsOpen, setPhotoOptionsOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
 
   // 'general' requires the user to pick a view before capture/analysis.
   const [generalView, setGeneralView] = useState<MovementViewAngle>('unknown');
@@ -317,6 +322,8 @@ function MovementAnalyzeContent() {
     setSequenceResult(null);
     setSequenceAnalysis(null);
     setManualReviewOpen(false);
+    setToolsOpen(false);
+    setNotesOpen(false);
     setDetecting(false);
     setAnalyzingVideo(false);
     setSeqProgress(null);
@@ -620,7 +627,7 @@ function MovementAnalyzeContent() {
     const work = mediaWork.current;
     const mediaUri = media.uri;
     setAnalyzingVideo(true);
-    setSeqProgress({ processed: 0, total: 1 });
+    setSeqProgress(null);
     setPoseMessage(null);
     setSequenceResult(null);
     setSequenceAnalysis(null);
@@ -907,6 +914,7 @@ function MovementAnalyzeContent() {
     kind === 'running_gait' ? 'gait' :
     kind === 'squat' || kind === 'deadlift' ? 'lifting' :
     null;
+  const analysisInProgress = analyzingVideo || (detecting && media?.type === 'photo');
   const normKeys = normContext === 'gait' ? GAIT_NORM_KEYS : normContext === 'lifting' ? LIFTING_NORM_KEYS : {};
 
   return (
@@ -940,93 +948,98 @@ function MovementAnalyzeContent() {
           </View>
         )}
 
-        {/* Dion instruction card for the exact kind + view */}
-        <DionInstructionCard dion={dionEntry} variant="full" />
-
-        {/* Setup card */}
-        <View style={s.card}>
-          <Pressable style={s.cardHeaderRow} onPress={() => setSetupOpen(o => !o)}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={s.cardLabel}>SETUP</Text>
-              <Text style={s.cameraAngle}>{info.cameraAngle}</Text>
-            </View>
-            <Text style={s.disclosure}>{setupOpen ? '−' : '+'}</Text>
-          </Pressable>
-          {setupOpen && (
-            <DisclosureBody open><View style={{ gap: spacing.sm }}>
-              {info.setup.map((line, i) => (
-                <Text key={i} style={s.bullet}>•  {line}</Text>
-              ))}
-              <Text style={[s.cardLabel, { marginTop: spacing.xs }]}>WHAT STRIDEOS ANALYZES</Text>
-              {info.analyzes.map((line, i) => (
-                <Text key={i} style={s.bullet}>•  {line}</Text>
-              ))}
-            </View></DisclosureBody>
-          )}
-        </View>
-
-        {/* Media card */}
-        <View style={s.card}>
-          <Text style={s.cardLabel}>MEDIA</Text>
+        <View style={s.captureWorkspace}>
           {!media ? (
+            <>
+              <View style={s.captureHero}>
+                <View style={s.captureHeroCopy}>
+                  <Text style={s.captureTitle} accessibilityRole="header">Add a video</Text>
+                  <Text style={s.captureCue}>{info.cameraAngle}</Text>
+                </View>
+                {dionEntry.primary.image && (
+                  <Image source={dionEntry.primary.image} style={s.captureHeroImage} resizeMode="contain"
+                    accessibilityIgnoresInvertColors accessibilityLabel={dionEntry.primary.alt} />
+                )}
+              </View>
+              <Button label="Choose video" icon="videocam-outline" onPress={pickVideoFromLibrary}
+                busyLabel={importingVideo ? 'Preparing video…' : undefined} />
+              <Button label="Record video" icon="camera-outline" variant="secondary"
+                onPress={() => void openCamera('video')} disabled={importingVideo} />
+              {importError ? (
+                <View style={{ gap: spacing.xs }}>
+                  <Text style={s.poseMessage} accessibilityLiveRegion="polite">{importError}</Text>
+                  {retryVideoAsset ? (
+                    <Button label="Retry video import" variant="secondary"
+                      onPress={() => void prepareVideoAsset(retryVideoAsset)} disabled={importingVideo} />
+                  ) : null}
+                </View>
+              ) : null}
+              <Pressable style={s.captureDisclosure} accessibilityRole="button"
+                accessibilityState={{ expanded: photoOptionsOpen }} onPress={() => setPhotoOptionsOpen(open => !open)}>
+                <Text style={s.cameraAngle}>Photo options</Text>
+                <Text style={s.disclosure} accessible={false}>{photoOptionsOpen ? '−' : '+'}</Text>
+              </Pressable>
+              <DisclosureBody open={photoOptionsOpen} style={s.guideContent}>
+                <Button label="Take photo" variant="secondary" onPress={() => void openCamera('photo')} disabled={importingVideo} />
+                <Button label="Choose photo" variant="secondary" onPress={() => void pickPhoto('library')} disabled={importingVideo} />
+              </DisclosureBody>
+            </>
+          ) : (
             <View style={{ gap: spacing.sm }}>
-              <View style={s.mediaBtnGrid}>
-                <Pressable style={s.mediaBtn} onPress={() => void openCamera('video')}>
-                  <Text style={s.mediaBtnTxt}>Record Video</Text>
-                </Pressable>
-                <Pressable style={[s.mediaBtn, importingVideo && { opacity: 0.5 }]} onPress={pickVideoFromLibrary} disabled={importingVideo}>
-                  <Text style={s.mediaBtnTxt}>{importingVideo ? 'Preparing…' : 'Choose Video'}</Text>
-                </Pressable>
-                <Pressable style={s.mediaBtn} onPress={() => void openCamera('photo')}>
-                  <Text style={s.mediaBtnTxt}>Take Photo</Text>
-                </Pressable>
-                <Pressable style={s.mediaBtn} onPress={() => pickPhoto('library')}>
-                  <Text style={s.mediaBtnTxt}>Choose Photo</Text>
+              <Text style={s.captureTitle} accessibilityRole="header">{media.type === 'video' ? 'Your clip' : 'Your photo'}</Text>
+              {media.type === 'video' ? (
+                <VideoView player={videoPlayer} style={s.videoPreview} contentFit="contain" nativeControls />
+              ) : (
+                <Image source={{ uri: media.uri }} style={[s.photoPreview, { aspectRatio: overlayAspectRatio }]} resizeMode="contain" />
+              )}
+              <View style={s.mediaActionsRow}>
+                <Button label="Retake" size="sm" variant="secondary" disabled={importingVideo}
+                  onPress={() => void openCamera(media.type)} />
+                <Button label={media.type === 'video' ? 'Replace video' : 'Replace photo'} size="sm" variant="secondary"
+                  busyLabel={importingVideo ? 'Preparing video…' : undefined}
+                  onPress={() => void (media.type === 'video' ? pickVideoFromLibrary() : pickPhoto('library'))} />
+                <Pressable style={s.removeMedia} accessibilityRole="button" onPress={removeMedia} disabled={importingVideo}>
+                  <Text style={[s.mediaActionTxt, { color: colors.critical }]}>Remove</Text>
                 </Pressable>
               </View>
               {importError ? (
                 <View style={{ gap: spacing.xs }}>
-                  <Text style={s.poseMessage}>{importError}</Text>
-                  {retryVideoAsset ? (
-                    <Pressable style={s.mediaActionBtn} onPress={() => void prepareVideoAsset(retryVideoAsset)} disabled={importingVideo}>
-                      <Text style={s.mediaActionTxt}>Retry Video Import</Text>
-                    </Pressable>
-                  ) : null}
+                  <Text style={s.poseMessage} accessibilityLiveRegion="polite">{importError}</Text>
+                  {retryVideoAsset ? <Button label="Retry video import" variant="secondary"
+                    onPress={() => void prepareVideoAsset(retryVideoAsset)} disabled={importingVideo} /> : null}
                 </View>
               ) : null}
-              <Text style={s.importLimitsTxt}>{IMPORT_LIMITS_COPY}</Text>
-            </View>
-          ) : (
-            <View style={{ gap: spacing.sm }}>
-              {media.type === 'video' ? (
-                <VideoView player={videoPlayer} style={s.videoPreview} contentFit="contain" nativeControls />
-              ) : (
-                <Image source={{ uri: media.uri }} style={[s.photoPreview, { aspectRatio: overlayAspectRatio }]} resizeMode="cover" />
-              )}
-              <View style={s.mediaActionsRow}>
-                {media.type === 'video' && (
-                  <Pressable style={s.mediaActionBtn} onPress={() => void openCamera('video')}>
-                    <Text style={s.mediaActionTxt}>Retake</Text>
-                  </Pressable>
-                )}
-                <Pressable style={s.mediaActionBtn} onPress={() => pickPhoto(media.type === 'photo' ? 'library' : 'library')}>
-                  <Text style={s.mediaActionTxt}>Replace</Text>
-                </Pressable>
-                <Pressable style={s.mediaActionBtn} onPress={removeMedia}>
-                  <Text style={[s.mediaActionTxt, { color: colors.critical }]}>Remove</Text>
-                </Pressable>
-              </View>
             </View>
           )}
         </View>
 
+        {!media && <View>
+          <Pressable style={s.captureDisclosure} accessibilityRole="button"
+            accessibilityState={{ expanded: setupOpen }} onPress={() => setSetupOpen(open => !open)}>
+            <Text style={s.cameraAngle}>Camera guide</Text>
+            <Text style={s.disclosure} accessible={false}>{setupOpen ? '−' : '+'}</Text>
+          </Pressable>
+          <DisclosureBody open={setupOpen} style={s.guideContent}>
+            <DionInstructionCard dion={dionEntry} variant="full" />
+            <Text style={s.importLimitsTxt}>{IMPORT_LIMITS_COPY}</Text>
+            {info.setup.map((line, i) => (
+              <Text key={i} style={s.bullet}>•  {line}</Text>
+            ))}
+            <Text style={[s.cardLabel, { marginTop: spacing.xs }]}>WHAT STRIDEOS ANALYZES</Text>
+            {info.analyzes.map((line, i) => (
+              <Text key={i} style={s.bullet}>•  {line}</Text>
+            ))}
+          </DisclosureBody>
+        </View>}
+
+        {analysisInProgress && <AnalysisProgress photo={media?.type === 'photo'} progress={seqProgress} />}
+        {!analysisInProgress && media && <>
+
         {/* Automatic video analysis — the primary path for video clips */}
         {media && !media.captureMetadata.orientationConfirmed ? (
           <View style={s.card}>
-            <Text style={s.cardLabel}>CONFIRM MEDIA ORIENTATION</Text>
-            <Text style={s.helper}>
-              Library media does not reliably tell StrideOS whether it was saved mirrored. Confirm this before analysis is saved so anatomical left and right are never silently reversed.
-            </Text>
+            <Text style={s.cameraAngle}>{media.type === 'photo' ? 'Is this photo mirrored?' : 'Is this clip mirrored?'}</Text>
+            <Text style={s.helper}>This keeps left and right accurate.</Text>
             <View style={s.pills}>
               <Pressable
                 style={s.pill}
@@ -1050,40 +1063,7 @@ function MovementAnalyzeContent() {
           </View>
         ) : null}
 
-        {media?.type === 'video' && poseAvailable && (
-          <View style={s.card}>
-            <Text style={s.cardLabel}>AUTOMATIC VIDEO ANALYSIS</Text>
-            <Text style={s.helper}>
-              Runs automatically when you add a clip: joint angles across the whole video,
-              angle-over-time charts, key moments, and (for strength kinds) rep detection.
-            </Text>
-            {analyzingVideo ? (
-              <View style={{ gap: spacing.xs }}>
-                <View style={s.progressTrack}>
-                  <View
-                    style={[
-                      s.progressFill,
-                      { width: `${seqProgress ? Math.min(100, (seqProgress.processed / Math.max(1, seqProgress.total)) * 100) : 0}%` },
-                    ]}
-                  />
-                </View>
-                <Text style={s.helper}>
-                  Analyzing frame {seqProgress?.processed ?? 0}{seqProgress?.total ? ` of ~${seqProgress.total}` : ''}…
-                </Text>
-              </View>
-            ) : (
-              <Pressable
-                style={[sequenceAnalysis ? s.mediaActionBtn : s.primaryBtn, (detecting || frameBusy !== null) && { opacity: 0.5 }]}
-                onPress={() => handleAnalyzeVideo()}
-                disabled={detecting || frameBusy !== null}
-              >
-                <Text style={sequenceAnalysis ? s.mediaActionTxt : s.primaryBtnTxt}>
-                  {sequenceAnalysis ? 'Re-run Automatic Analysis' : 'Analyze Full Video'}
-                </Text>
-              </Pressable>
-            )}
-          </View>
-        )}
+        {poseMessage ? <Text style={s.poseMessage} accessibilityLiveRegion="polite">{poseMessage}</Text> : null}
 
         {/* Closest-side chooser — lateral lower-body kinds, low/no auto confidence */}
         {needsClosestSide && hasAutomatedResults && (
@@ -1109,6 +1089,17 @@ function MovementAnalyzeContent() {
             </View>
           </View>
         )}
+
+        <Pressable style={s.captureDisclosure} accessibilityRole="button"
+          accessibilityState={{ expanded: toolsOpen }} onPress={() => setToolsOpen(open => !open)}>
+          <Text style={s.cameraAngle}>Analysis tools</Text>
+          <Text style={s.disclosure} accessible={false}>{toolsOpen ? '−' : '+'}</Text>
+        </Pressable>
+        <DisclosureBody open={toolsOpen} style={s.guideContent}>
+          {media.type === 'video' && poseAvailable && (
+            <Button label={sequenceAnalysis ? 'Analyze video again' : 'Analyze video'} variant="secondary"
+              disabled={frameBusy !== null} onPress={() => void handleAnalyzeVideo(beginAnalysisRun())} />
+          )}
 
         {/* Reference frame (advanced, video only) */}
         {media?.type === 'video' && (
@@ -1153,7 +1144,6 @@ function MovementAnalyzeContent() {
                   <Text style={s.primaryBtnTxt}>{pose ? 'Re-run Pose Detection' : 'Detect Pose'}</Text>
                 )}
               </Pressable>
-              {poseMessage ? <Text style={s.poseMessage}>{poseMessage}</Text> : null}
             </View>
           ) : (
             <View style={s.card}>
@@ -1270,9 +1260,12 @@ function MovementAnalyzeContent() {
           </View>
         ) : null}
 
+        </DisclosureBody>
+
         {/* Checklist */}
         <View style={s.card}>
-          <Pressable style={s.cardHeaderRow} onPress={() => setManualReviewOpen(open => !open)}>
+          <Pressable style={s.cardHeaderRow} accessibilityRole="button" accessibilityState={{ expanded: manualReviewOpen }}
+            onPress={() => setManualReviewOpen(open => !open)}>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={s.cardLabel}>MANUAL REVIEW · {answeredCount} OF {checklist.length} ANSWERED</Text>
               <Text style={s.helper}>Optional fallback for unclear automatic results.</Text>
@@ -1322,6 +1315,12 @@ function MovementAnalyzeContent() {
           </DisclosureBody>
         </View>
 
+        <Pressable style={s.captureDisclosure} accessibilityRole="button"
+          accessibilityState={{ expanded: notesOpen }} onPress={() => setNotesOpen(open => !open)}>
+          <Text style={s.cameraAngle}>Notes and confidence</Text>
+          <Text style={s.disclosure} accessible={false}>{notesOpen ? '−' : '+'}</Text>
+        </Pressable>
+        <DisclosureBody open={notesOpen} style={s.guideContent}>
         {/* Notes */}
         <View style={s.card}>
           <Text style={s.cardLabel}>NOTES</Text>
@@ -1357,18 +1356,13 @@ function MovementAnalyzeContent() {
           </View>
         </View>
 
-        {/* Save */}
-        <Pressable
-          style={[s.primaryBtn, (!canSave || saving || closestSideUnresolved || orientationUnconfirmed) && { opacity: 0.4 }]}
-          onPress={handleSave}
-          disabled={!canSave || saving || closestSideUnresolved || orientationUnconfirmed}
-        >
-          <Text style={s.primaryBtnTxt}>{saving ? 'Saving…' : 'Save Analysis'}</Text>
-        </Pressable>
+        </DisclosureBody>
+
+        <Button label="Save analysis" onPress={() => void handleSave()}
+          busyLabel={saving ? 'Saving analysis…' : undefined}
+          disabled={!canSave || closestSideUnresolved || orientationUnconfirmed} />
         {!canSave && (
-          <Text style={s.helper}>
-            {!media ? 'Add a photo or video to save.' : 'Automatic analysis or one manual checklist answer is required to save.'}
-          </Text>
+          <Text style={s.helper}>Automatic analysis or one manual checklist answer is required to save.</Text>
         )}
         {canSave && closestSideUnresolved && (
           <Text style={s.helper}>Choose which side is closest to the camera above to save.</Text>
@@ -1376,6 +1370,7 @@ function MovementAnalyzeContent() {
         {canSave && orientationUnconfirmed ? (
           <Text style={s.helper}>Confirm whether the saved media is mirrored before saving.</Text>
         ) : null}
+        </>}
 
         {/* Footer disclaimer */}
         <Text style={s.smallDisclaimer}>{MOVEMENT_SAFETY_DISCLAIMER}</Text>
@@ -1419,16 +1414,18 @@ const s = StyleSheet.create({
   bullet:      { color: colors.textMuted, fontSize: FontSize.xs, lineHeight: 17 },
   helper:      { color: colors.textMuted, fontSize: FontSize.xs, lineHeight: 17 },
   importLimitsTxt: { color: colors.textSubtle, fontSize: 11, lineHeight: 16 },
-  mediaBtnGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  mediaBtn: {
-    flexGrow:        1,
-    flexBasis:       '45%',
-    backgroundColor: colors.border,
-    borderRadius:    Radius.sm,
-    paddingVertical: spacing.md,
-    alignItems:      'center',
+  captureWorkspace: { gap: spacing.sm },
+  captureHero: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.sm, borderRadius: 14, backgroundColor: colors.card },
+  captureHeroCopy: { flex: 1, paddingLeft: spacing.xs, gap: spacing.xs },
+  captureHeroImage: { width: 80, height: 150, borderRadius: 8 },
+  captureTitle: { color: colors.text, fontSize: FontSize.lg, fontWeight: FontWeight.bold },
+  captureCue: { color: colors.textMuted, fontSize: FontSize.sm, lineHeight: 20, marginBottom: spacing.xs },
+  captureDisclosure: {
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator, gap: spacing.sm,
   },
-  mediaBtnTxt: { color: colors.text, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
+  guideContent: { gap: spacing.sm, paddingBottom: spacing.sm },
+  removeMedia: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.sm },
   videoPreview: {
     width:           '100%',
     height:          220,
@@ -1490,17 +1487,6 @@ const s = StyleSheet.create({
   primaryBtnTxt: { color: colors.onPrimary, fontSize: FontSize.base, fontWeight: FontWeight.bold },
   btnRow:        { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   poseMessage:   { color: colors.warning, fontSize: FontSize.xs, lineHeight: 17 },
-  progressTrack: {
-    height:          6,
-    borderRadius:    3,
-    backgroundColor: colors.border,
-    overflow:        'hidden',
-  },
-  progressFill: {
-    height:          6,
-    borderRadius:    3,
-    backgroundColor: colors.primary,
-  },
   toggleRow:  { flexDirection: 'row', gap: spacing.lg },
   toggleItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   toggleLabel: { color: colors.textMuted, fontSize: FontSize.sm },

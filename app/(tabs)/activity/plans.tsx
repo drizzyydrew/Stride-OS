@@ -1,7 +1,7 @@
 import Modal from '../../../src/components/ui/RecoverableModal';
-import { useMemo, useState } from 'react';
-import { Pressable, Alert, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { Pressable, Alert, BackHandler, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import SafeAreaView from '../../../src/components/layout/PageSafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -22,7 +22,8 @@ import {
 import { displayLabel } from '../../../src/utils/displayLabels';
 import { formatYMDForDisplay } from '../../../src/utils/dateFormatting';
 import StrideDateField from '../../../src/components/ui/StrideDateField';
-import { todayDateOnly } from '../../../src/utils/dateOnly';
+import { addDaysToDateOnly, dateOnlyToLocalTimestamp, todayDateOnly } from '../../../src/utils/dateOnly';
+import { buildRunWalkPrescription } from '../../../src/utils/scheduledSessions';
 import { useProAccess } from '../../../src/hooks/useProAccess';
 import ProAccessNotice from '../../../src/components/subscription/ProAccessNotice';
 
@@ -54,6 +55,7 @@ export default function TrainingPathsScreen() {
   const activePlan = lifecycle.mode === 'structured' && savedPlan?.id === activePreset?.planId ? savedPlan : null;
   const clearFuturePlan = useBeginnerPlanStore(state => state.clearFuturePlan);
   const clearActivePresetGoal = useTrainingPlanStore(state => state.clearActivePresetGoal);
+  const [step, setStep] = useState<'paths' | 'starting' | 'preview'>('paths');
   const [selectedGoal, setSelectedGoal] = useState<BeginnerPlanGoal>('couch_to_5k');
   const [targetDate, setTargetDate] = useState('');
   const [startingLevel, setStartingLevel] = useState<BeginnerPlanReadinessInput['startingLevel']>('walking');
@@ -79,6 +81,22 @@ export default function TrainingPathsScreen() {
   }), [completionGoal, continuousRunDistanceMeters, selectedGoal, startingLevel, targetDate]);
   const recommendation = useMemo(() => recommendBeginnerPlanDuration(input), [input]);
 
+  const sample = useMemo(() => step === 'preview'
+    ? generateBeginnerPlan(recommendation.accelerated ? { ...input, requestedTargetDate: undefined } : input, enduranceMode)
+    : null, [step, recommendation.accelerated, input, enduranceMode]);
+
+  const back = useCallback(() => {
+    if (step === 'preview') setStep('starting');
+    else if (step === 'starting') setStep('paths');
+    else router.back();
+  }, [router, step]);
+
+  useFocusEffect(useCallback(() => {
+    if (step === 'paths') return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
+    return () => listener.remove();
+  }, [back, step]));
+
   async function activate(acknowledgedAt?: number) {
     if (saving) return;
     const lease = captureOwnerLease();
@@ -88,6 +106,7 @@ export default function TrainingPathsScreen() {
     if (!ownerLeaseIsCurrent(lease) || !lifecycle.isDefaultAthlete) throw new Error('Training history is not ready for this athlete.');
     const plan = generateBeginnerPlan(input, enduranceMode, acknowledgedAt);
     await activateBeginnerGoal(plan);
+    setStep('paths');
     setAcknowledgeVisible(false);
     setAcknowledged(false);
     } catch (error) { Alert.alert('Goal not saved', error instanceof Error ? error.message : 'Please retry. Your training history was retained.'); }
@@ -142,12 +161,12 @@ export default function TrainingPathsScreen() {
     <SafeAreaView style={[s.safe, { backgroundColor: C.bg }]} edges={['top']}>
       <ScreenHeader
         eyebrow="TRAINING PATHS"
-        title="Choose a Training Goal"
-        onBack={() => router.back()}
+        title={step === 'paths' ? 'Choose a Training Goal' : step === 'starting' ? 'Where are you starting?' : 'Your sample plan'}
+        onBack={back}
       />
-      <ScrollView contentContainerStyle={s.content}>
+      <ScrollView key={step} contentContainerStyle={s.content}>
         <ProAccessNotice access={pro} />
-        {activePlan ? (
+        {step === 'paths' && activePlan ? (
           <View style={[s.activeCard, { backgroundColor: C.primaryDim, borderColor: C.primary }]}>
             <Text style={[s.eyebrow, { color: C.primary }]}>ACTIVE TRAINING PATH</Text>
             <Text style={[s.cardTitle, { color: C.text }]}>{BEGINNER_PLAN_DEFINITIONS[activePlan.goal].title}</Text>
@@ -167,13 +186,14 @@ export default function TrainingPathsScreen() {
           </View>
         ) : null}
 
-        <View style={s.planGrid}>
+        {step === 'paths' ? <View style={s.planGrid}>
           {GOALS.map(goal => {
             const selected = goal.goal === selectedGoal;
             return (
               <TouchableOpacity
                 key={goal.goal}
-                onPress={() => setSelectedGoal(goal.goal)}
+                accessibilityRole="button"
+                onPress={() => { setSelectedGoal(goal.goal); setStep('starting'); }}
                 style={[s.planCard, {
                   backgroundColor: selected ? C.primaryDim : C.card,
                   borderColor: selected ? C.primary : C.border,
@@ -181,17 +201,15 @@ export default function TrainingPathsScreen() {
               >
                 <Ionicons name="flag-outline" size={21} color={selected ? C.primary : C.textMuted} />
                 <Text style={[s.planTitle, { color: C.text }]}>{goal.title}</Text>
-                <Text style={[s.helper, { color: C.textMuted }]}>Usually {goal.baselineRecommendedWeeks}+ weeks</Text>
+                <Text style={[s.helper, { color: C.textMuted }]}>{goal.minimumSupportedWeeks}+ weeks</Text>
               </TouchableOpacity>
             );
           })}
-        </View>
+        </View> : null}
 
+        {step === 'starting' ? <>
         <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
           <Text style={[s.cardTitle, { color: C.text }]}>{BEGINNER_PLAN_DEFINITIONS[selectedGoal].title}</Text>
-          <Text style={[s.body, { color: C.textMuted }]}>
-            Choose the destination for the adaptive engine. StrideOS will build the first schedule from your current capacity, history, readiness, and training preferences.
-          </Text>
           <Text style={[s.label, { color: C.textDim }]}>CURRENT STARTING POINT</Text>
           <View style={s.pills}>
             {(['inactive', 'walking', 'run_walk', 'running'] as const).map(level => (
@@ -245,9 +263,14 @@ export default function TrainingPathsScreen() {
             accessibilityHint="Opens a calendar. Past target dates are disabled."
           />
         </View>
+        <TouchableOpacity onPress={() => setStep('preview')} accessibilityRole="button" style={[s.primaryButton, { backgroundColor: C.primary }]}>
+          <Text style={[s.primaryText, { color: C.onPrimary }]}>Preview my plan</Text>
+        </TouchableOpacity>
+        </> : null}
 
+        {sample ? <>
         <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[s.eyebrow, { color: C.textDim }]}>RECOMMENDATION</Text>
+          <Text style={[s.eyebrow, { color: C.textDim }]}>{BEGINNER_PLAN_DEFINITIONS[selectedGoal].title}</Text>
           <Text style={[s.recommended, { color: C.text }]}>{recommendation.recommendedWeeks} weeks</Text>
           <Text style={[s.body, { color: C.textMuted }]}>Earliest supported target: {formatYMDForDisplay(recommendation.earliestSupportedTargetDate)}</Text>
           <Text style={[s.label, { color: C.textDim }]}>WHY THIS TIMELINE</Text>
@@ -274,9 +297,25 @@ export default function TrainingPathsScreen() {
             The plan may hold or extend when adherence, readiness, recovery, or symptoms do not support progression. Completion and injury prevention cannot be guaranteed.
           </Text>
         </View>
-        <TouchableOpacity onPress={choosePlan} style={[s.primaryButton, { backgroundColor: C.primary }]}>
+        <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
+          <Text style={[s.cardTitle, { color: C.text }]}>First week</Text>
+          {recommendation.accelerated ? <Text style={[s.helper, { color: C.textMuted }]}>This sample uses the recommended timeline.</Text> : null}
+          {sample.weeks[0]?.sessions.map(session => {
+            const steps = buildRunWalkPrescription(session);
+            const date = new Date(dateOnlyToLocalTimestamp(addDaysToDateOnly(sample.startDate, session.dayIndex)));
+            return <View key={session.id} style={[s.sampleRow, { borderColor: C.border }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[s.helper, { color: C.textMuted }]}>{date.toLocaleDateString(undefined, { weekday: 'long' })}</Text>
+                <Text style={[s.planTitle, { color: C.text }]}>{displayLabel(session.kind)}</Text>
+              </View>
+              <Text style={[s.helper, { color: C.textMuted }]}>{steps?.totalMinutes ?? session.durationMinutes} min</Text>
+            </View>;
+          })}
+        </View>
+        <TouchableOpacity onPress={choosePlan} disabled={saving} accessibilityRole="button" style={[s.primaryButton, { backgroundColor: C.primary }]}>
           <Text style={[s.primaryText, { color: C.onPrimary }]}>Start This Training Path</Text>
         </TouchableOpacity>
+        </> : null}
       </ScrollView>
 
       <Modal visible={acknowledgeVisible} transparent animationType="fade" onRequestClose={() => setAcknowledgeVisible(false)}>
@@ -307,6 +346,7 @@ export default function TrainingPathsScreen() {
 
 const s = StyleSheet.create({
   safe: { flex: 1 },
+  sampleRow: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 9, borderTopWidth: StyleSheet.hairlineWidth },
   eyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2 },
   content: { paddingHorizontal: 18, paddingBottom: 110 },
   activeCard: { borderWidth: 1, borderRadius: 17, padding: 16, marginBottom: 12 },

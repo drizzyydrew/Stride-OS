@@ -1,253 +1,112 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-import Card from '../ui/Card';
-import { colors } from '../../theme/colors';
-import { spacing } from '../../theme/spacing';
-import { FontSize, FontWeight, Radius } from '../../theme/tokens';
+import { spacing, useColors } from '../../theme';
 import type { RaceReadinessSummary, RaceReadinessDimensions } from '../../types/coaching';
+import Card from '../ui/Card';
+import InsightDisclosure from './InsightDisclosure';
 
 type Props = {
   readiness: RaceReadinessSummary;
+  raceName: string;
+  historyWeekCount: number;
 };
 
-// ─── Visual config ────────────────────────────────────────────────────────────
-
-const LABEL_COLOR: Record<RaceReadinessSummary['label'], string> = {
-  race_ready: colors.positive,
-  on_track:   colors.primary,
-  needs_work: colors.warning,
-  not_ready:  colors.critical,
+const LABEL: Record<RaceReadinessSummary['label'], string> = {
+  race_ready: 'Race ready',
+  on_track: 'On track',
+  needs_work: 'Needs work',
+  not_ready: 'Not ready',
 };
 
-const LABEL_BG: Record<RaceReadinessSummary['label'], string> = {
-  race_ready: colors.positiveDim,
-  on_track:   colors.primaryDim,
-  needs_work: colors.warningDim,
-  not_ready:  colors.criticalDim,
-};
+const DIMENSIONS: [keyof RaceReadinessDimensions, string][] = [
+  ['aerobicBase', 'Aerobic base'],
+  ['speedWork', 'Speed work'],
+  ['recovery', 'Recovery'],
+  ['consistency', 'Consistency'],
+  ['peaking', 'Phase alignment'],
+];
 
-const LABEL_TEXT: Record<RaceReadinessSummary['label'], string> = {
-  race_ready: 'RACE READY',
-  on_track:   'ON TRACK',
-  needs_work: 'NEEDS WORK',
-  not_ready:  'NOT READY',
-};
-
-const DIM_LABEL: Record<keyof RaceReadinessDimensions, string> = {
-  aerobicBase: 'Aerobic Base',
-  speedWork:   'Speed Work',
-  recovery:    'Recovery',
-  consistency: 'Consistency',
-  peaking:     'Phase Alignment',
-};
-
-// ─── Dimension bar row ────────────────────────────────────────────────────────
-
-function DimRow({ label, value, description }: { label: string; value: number | null; description?: string }) {
-  const color =
-    value === null ? colors.textMuted :
-    value >= 75 ? colors.positive :
-    value >= 55 ? colors.primary  :
-    value >= 40 ? colors.warning  :
-    colors.critical;
-
-  return (
-    <View style={dimStyles.row}>
-      <View style={dimStyles.labelWrap}>
-        <Text style={dimStyles.label}>{label}</Text>
-        <Text style={[dimStyles.value, { color }]}>{value ?? '—'}</Text>
-      </View>
-      {value !== null && (
-        <View style={dimStyles.track}>
-          <View style={[dimStyles.fill, { flex: value, backgroundColor: color }]} />
-          <View style={[dimStyles.empty, { flex: 100 - value }]} />
-        </View>
-      )}
-      {description && <Text style={dimStyles.description}>{description}</Text>}
-    </View>
-  );
-}
-
-const dimStyles = StyleSheet.create({
-  row: {
-    marginBottom: spacing.sm,
-    gap:          spacing.xs,
-  },
-  labelWrap: {
-    flexDirection:  'row',
-    justifyContent: 'space-between',
-    alignItems:     'center',
-  },
-  label: {
-    color:      colors.textDim,
-    fontSize:   FontSize.sm,
-    fontWeight: FontWeight.medium,
-  },
-  description: { color: colors.textMuted, fontSize: FontSize.sm },
-  value: {
-    fontSize:   FontSize.sm,
-    fontWeight: FontWeight.black,
-  },
-  track: {
-    flexDirection: 'row',
-    height:        5,
-    borderRadius:  3,
-    overflow:      'hidden',
-    backgroundColor: colors.border,
-  },
-  fill: {
-    borderRadius: 3,
-  },
-  empty: {
-    backgroundColor: 'transparent',
-  },
-});
-
-// ─── Main component ───────────────────────────────────────────────────────────
-
-export default function RaceReadinessCard({ readiness }: Props) {
-  const labelColor = LABEL_COLOR[readiness.label];
-  const labelBg    = LABEL_BG[readiness.label];
+export default function RaceReadinessCard({ readiness, raceName, historyWeekCount }: Props) {
+  const C = useColors();
+  const hasEstimate = historyWeekCount > 0;
   const progress = readiness.planProgress;
   const completionDescription = progress?.due
-    ? progress.due === progress.planned
-      ? `${progress.completed} of ${progress.planned} scheduled sessions complete this week.`
-      : `${progress.completed} of ${progress.due} due sessions complete · ${progress.planned} planned this week`
+    ? `${progress.completed} of ${progress.due} due sessions complete this week.`
     : progress?.planned ? 'No planned sessions due yet this week.'
-      : progress ? 'Open training or no scheduled sessions this week.' : undefined;
+      : progress ? 'No scheduled sessions this week.' : undefined;
 
   return (
-    <Card>
-      {/* Header */}
-      <View style={styles.headerRow}>
-        <View>
-          <Text style={styles.cardTitle}>RACE READINESS</Text>
-          <View style={styles.scoreRow}>
-            <Text style={[styles.score, { color: labelColor }]}>{readiness.overallScore}</Text>
-            <Text style={styles.scoreUnit}>/100</Text>
-          </View>
-        </View>
-        <View style={styles.headerRight}>
-          <View style={[styles.labelBadge, { backgroundColor: labelBg }]}>
-            <Text style={[styles.labelText, { color: labelColor }]}>
-              {LABEL_TEXT[readiness.label]}
+    <Card style={styles.card}>
+      <View style={styles.intro}>
+        <Text accessibilityRole="header" style={[styles.heading, { color: C.text }]}>Race readiness</Text>
+        <Text style={[styles.meta, { color: C.textMuted }]}>{raceName}</Text>
+      </View>
+      {hasEstimate ? (
+        <>
+          <View style={styles.result}>
+            <Text accessibilityLabel={`${readiness.overallScore} out of 100`} style={[styles.score, { color: C.text }]}>
+              {readiness.overallScore}<Text style={[styles.unit, { color: C.textMuted }]}> / 100</Text>
+            </Text>
+            <Text style={[styles.label, { color: C.text }]}>
+              {historyWeekCount === 1 ? 'Early estimate' : LABEL[readiness.label]}
             </Text>
           </View>
-          <Text style={styles.confidence}>{readiness.confidence}% conf.</Text>
-        </View>
-      </View>
-
-      {/* Summary */}
-      <Text style={styles.summary}>{readiness.summary}</Text>
-
-      {/* Dimensions */}
-      <View style={styles.dimsSection}>
-        <Text style={styles.sectionLabel}>READINESS DIMENSIONS</Text>
-        {(Object.entries(readiness.dimensions) as [keyof RaceReadinessDimensions, number | null][]).map(
-          ([key, value]) => (
-            <DimRow key={key} label={DIM_LABEL[key]} value={value} description={key === 'consistency' ? completionDescription : undefined} />
-          ),
-        )}
-      </View>
-
-      {/* Key insights */}
-      <View style={styles.insightsSection}>
-        <Text style={styles.sectionLabel}>KEY OBSERVATIONS</Text>
-        {readiness.keyInsights.map((insight, i) => (
-          <View key={i} style={styles.insightRow}>
-            <View style={[styles.bullet, { backgroundColor: labelColor }]} />
-            <Text style={styles.insightText}>{insight}</Text>
+          <Text style={[styles.meta, { color: C.textMuted }]}>
+            {historyWeekCount === 1
+              ? `Limited running history · ${readiness.confidence}% confidence`
+              : `${readiness.confidence}% confidence`}
+          </Text>
+          <View style={styles.disclosure}>
+            <InsightDisclosure title="What goes into this estimate">
+              <Text style={[styles.body, { color: C.textMuted }]}>{readiness.summary}</Text>
+              {DIMENSIONS.map(([key, label]) => {
+                const value = readiness.dimensions[key];
+                return (
+                  <View key={key} style={[styles.dimension, { borderTopColor: C.separator }]}>
+                    <View style={styles.dimensionRow}>
+                      <Text style={[styles.dimensionName, { color: C.text }]}>{label}</Text>
+                      <Text style={[styles.meta, { color: C.textMuted }]}>{value === null ? 'Unavailable' : `${value} / 100`}</Text>
+                    </View>
+                    {key === 'consistency' && completionDescription && (
+                      <Text style={[styles.meta, { color: C.textMuted }]}>{completionDescription}</Text>
+                    )}
+                  </View>
+                );
+              })}
+              {readiness.keyInsights.length > 0 && (
+                <View style={styles.observations}>
+                  <Text accessibilityRole="header" style={[styles.label, { color: C.text }]}>Coach observations</Text>
+                  {readiness.keyInsights.map((insight, index) => (
+                    <Text key={index} style={[styles.body, { color: C.textMuted }]}>{insight}</Text>
+                  ))}
+                </View>
+              )}
+            </InsightDisclosure>
           </View>
-        ))}
-      </View>
+        </>
+      ) : (
+        <View style={styles.result}>
+          <Text style={[styles.label, { color: C.text }]}>Building your estimate</Text>
+          <Text style={[styles.body, { color: C.textMuted }]}>Log a run to start building a readiness estimate for this race.</Text>
+        </View>
+      )}
     </Card>
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
-  headerRow: {
-    flexDirection:  'row',
-    justifyContent: 'space-between',
-    alignItems:     'flex-start',
-    marginBottom:   spacing.md,
-  },
-  cardTitle: {
-    color:         colors.textMuted,
-    fontSize:      11,
-    fontWeight:    FontWeight.medium,
-    letterSpacing: 0.6,
-    marginBottom:  4,
-  },
-  scoreRow: {
-    flexDirection: 'row',
-    alignItems:    'baseline',
-  },
-  score: {
-    fontSize:   40,
-    fontWeight: FontWeight.black,
-    lineHeight: 46,
-  },
-  scoreUnit: {
-    color:      colors.textDim,
-    fontSize:   FontSize.base,
-    fontWeight: FontWeight.medium,
-    marginLeft: 3,
-  },
-  headerRight: {
-    alignItems: 'flex-end',
-    gap:        spacing.xs,
-  },
-  labelBadge: {
-    paddingHorizontal: 10,
-    paddingVertical:    5,
-    borderRadius:       Radius.sm,
-  },
-  labelText: {
-    fontSize:      11,
-    fontWeight:    FontWeight.black,
-    letterSpacing: 0.8,
-  },
-  confidence: {
-    color:     colors.textMuted,
-    fontSize:  11,
-    fontWeight: FontWeight.medium,
-  },
-  summary: {
-    color:        colors.textDim,
-    fontSize:     FontSize.sm,
-    lineHeight:   19,
-    marginBottom: spacing.lg,
-  },
-  dimsSection: {
-    marginBottom: spacing.lg,
-  },
-  sectionLabel: {
-    color:         colors.textMuted,
-    fontSize:      10,
-    fontWeight:    FontWeight.black,
-    letterSpacing: 0.7,
-    marginBottom:  spacing.md,
-  },
-  insightsSection: {},
-  insightRow: {
-    flexDirection: 'row',
-    alignItems:    'flex-start',
-    gap:           spacing.sm,
-    marginBottom:  spacing.xs,
-  },
-  bullet: {
-    width:        5,
-    height:       5,
-    borderRadius: 3,
-    marginTop:    7,
-    flexShrink:   0,
-  },
-  insightText: {
-    flex:       1,
-    color:      colors.textDim,
-    fontSize:   FontSize.sm,
-    lineHeight: 19,
-  },
+  card: { marginBottom: 0 },
+  intro: { gap: spacing.xs },
+  heading: { fontSize: 24, fontFamily: 'CormorantGaramond_700Bold' },
+  label: { fontSize: 16, fontWeight: '700' },
+  meta: { fontSize: 13 },
+  body: { fontSize: 14, lineHeight: 20 },
+  result: { paddingTop: spacing.md, gap: spacing.xs },
+  score: { fontSize: 48, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  unit: { fontSize: 16, fontWeight: '600' },
+  disclosure: { marginTop: spacing.lg, marginBottom: -spacing.sm },
+  dimension: { paddingVertical: spacing.sm, gap: spacing.xs, borderTopWidth: StyleSheet.hairlineWidth },
+  dimensionRow: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md, rowGap: spacing.xs },
+  dimensionName: { fontSize: 14, fontWeight: '600' },
+  observations: { marginTop: spacing.md, gap: spacing.sm },
 });

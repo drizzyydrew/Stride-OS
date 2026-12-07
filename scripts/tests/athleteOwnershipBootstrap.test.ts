@@ -1,3 +1,4 @@
+import { originalAccountSlots } from './helpers/originalAccountSlots';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -62,6 +63,7 @@ function harness(raw?: string, options: { holdRead?: boolean; failRead?: boolean
   };
   const cleanup = loadSource<typeof import('../../src/lib/localAccountCleanup')>('src/lib/localAccountCleanup.ts', {});
   const persistence = loadSource<typeof import('../../src/store/persistStorage')>('src/store/persistStorage.ts', {
+    '../lib/localAccountSlots': originalAccountSlots(nativeStorage),
     '@react-native-async-storage/async-storage': nativeStorage,
     'react-native': { Platform: { OS: 'ios' } },
     '../lib/localAccountCleanup': cleanup,
@@ -78,6 +80,7 @@ function harness(raw?: string, options: { holdRead?: boolean; failRead?: boolean
     setItem: async (key: string, value: string) => { secure.set(key, value); },
   };
   const boundary = loadSource<typeof import('../../src/lib/supabase')>('src/lib/supabase.ts', {
+    './localAccountSlots': originalAccountSlots(nativeStorage),
     '@react-native-async-storage/async-storage': nativeStorage,
     'react-native': { Platform: { OS: 'ios' }, AppState: {} },
     'expo-secure-store': { getItemAsync: secureStorage.getItem, setItemAsync: secureStorage.setItem },

@@ -23,6 +23,7 @@ import { isFreshObservation } from '../../utils/outdoorTelemetry';
 import { useSettingsStore } from '../../store/settingsStore';
 import { watchRecordingForEvent } from '../../utils/watchRecordingEvidence';
 import { completeWatchActivityEnd } from '../../lib/outdoorCompletion';
+import { getLocalAccountSlots } from '../../lib/localAccountSlots';
 import { captureOwnerLease, ownerLeaseIsCurrent, getLocalDataOwner } from '../../lib/localDataOwner';
 
 const APPLE_WATCH_DEVICE = {
@@ -327,6 +328,16 @@ export default function WatchWorkoutBridge() {
 
     // The native buffer flushes on the first observer: End must already have its listener.
     const workoutStateSub = addStrideWatchWorkoutStateListener(event => {
+      if (event.state !== 'idle' && getLocalAccountSlots().slots.length > 1) {
+        // The paired watch can deliver events from before a phone account
+        // change. Admit only exact IDs opened by the current profile.
+        const id = event.workoutInstanceId;
+        const run = useActiveRunStore.getState();
+        const outdoor = useActiveActivityStore.getState();
+        const strength = useActiveStrengthSessionStore.getState().session;
+        if (!id || !((run.isActive && run.workoutInstanceId === id)
+          || (outdoor.isActive && outdoor.workoutInstanceId === id) || strength?.workoutInstanceId === id)) return;
+      }
       if (event.state === 'ended' || event.state === 'idle') {
         markDeviceDisconnected(APPLE_WATCH_DEVICE.id, event.timestamp);
       } else {

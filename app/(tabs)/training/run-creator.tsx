@@ -1,24 +1,30 @@
 import ProFeatureGate from '../../../src/components/subscription/ProFeatureGate';
 import { assertProAccess, requireProAccess } from '../../../src/lib/pro-access';
-import { LegacyBackControl } from '../../../src/components/layout/NavigationEscape';
+import ScreenHeader from '../../../src/components/layout/ScreenHeader';
+import Button from '../../../src/components/ui/Button';
+import { playNavigationHaptic } from '../../../src/components/layout/PageMotion';
+import { captureOwnerLease, ownerLeaseIsCurrent } from '../../../src/lib/localDataOwner';
 // ─── Run Creator ──────────────────────────────────────────────────────────────
 //
 // Builds a custom run (fartlek, tempo, intervals, long run + strides) and
 // estimates total duration before the user starts.
 
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import {
-  Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
+  Alert, BackHandler, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import SafeAreaView from '../../../src/components/layout/PageSafeAreaView';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
+import { BottomSheet, Host, RNHostView } from '@expo/ui';
 
-import MultiColumnPickerSheet from '../../../src/components/ui/MultiColumnPickerSheet';
+import { MultiColumnPickerContent } from '../../../src/components/ui/MultiColumnPickerSheet';
+import { useThemeMode } from '../../../src/store/themeStore';
 import { useOnboardingStore }    from '../../../src/store/onboardingStore';
 import { useProfileStore }       from '../../../src/store/profileStore';
 import { useCustomWorkoutStore } from '../../../src/store/customWorkoutStore';
-import type { CustomRunDistanceUnit, CustomRunPaceUnit, CustomRunSegment } from '../../../src/types/customWorkout';
+import type { CustomRunBuilderType, CustomRunDistanceUnit, CustomRunPaceUnit, CustomRunParameters, CustomRunSegment } from '../../../src/types/customWorkout';
 
 import {
   estimateEasyPaceSecPerMi,
@@ -26,9 +32,10 @@ import {
   estimateTempo,
   estimateIntervals,
   estimateLongRunStrides,
-  formatPaceMmSs,
   type DurationEstimate,
 } from '../../../src/utils/hydrationEngine';
+import { buildNorwegian4x4Segments, NORWEGIAN_4X4_TEMPLATE } from '../../../src/utils/advancedIntervals';
+import { customRunSegmentPaceGuide, formatCustomRunSegmentTarget, groupCustomRunPhases } from '../../../src/utils/customRunWorkout';
 import { todayDateKey } from '../../../src/types/checkin';
 import { useColors } from '../../../src/theme/useColors';
 
@@ -38,14 +45,34 @@ import { FontSize, FontWeight, Radius } from '../../../src/theme/tokens';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type RunType = 'fartlek' | 'tempo' | 'intervals' | 'long_run_strides' | 'custom_segments';
+type RunType = CustomRunBuilderType;
+type BuilderStep = 'browse' | 'configure' | 'segments' | 'review';
+type ReviewAction = 'library' | 'today' | 'setup';
+type SegmentEdit = { segment: CustomRunSegment; isNew: boolean };
 
-const RUN_TYPES: { key: RunType; label: string; icon: string; desc: string }[] = [
-  { key: 'fartlek',        label: 'Fartlek',          icon: 'flash-outline',    desc: 'Unstructured surges at feel' },
-  { key: 'tempo',          label: 'Tempo',             icon: 'trending-up-outline', desc: 'Sustained comfortably hard effort' },
-  { key: 'intervals',      label: 'Intervals',         icon: 'repeat-outline',   desc: 'Hard reps with timed recovery' },
-  { key: 'long_run_strides', label: 'Long Run + Strides', icon: 'walk-outline', desc: 'Aerobic base + finishing strides' },
-  { key: 'custom_segments', label: 'Custom Segments', icon: 'options-outline', desc: 'Build time, distance, pace, and HR blocks' },
+const SEGMENT_PHASES = {
+  warmup: { label: 'Warm-up', tone: 0 },
+  run: { label: 'Work', tone: 1 },
+  recovery: { label: 'Recovery', tone: 3 },
+  cooldown: { label: 'Cool-down', tone: 2 },
+} satisfies Record<CustomRunSegment['kind'], { label: string; tone: number }>;
+const SEGMENT_KINDS = ['warmup', 'run', 'recovery', 'cooldown'] as const;
+const SEGMENT_TARGETS = ['time', 'distance'] as const;
+const HEART_RATE_ZONES = [1, 2, 3, 4, 5] as const;
+
+const RUN_TYPES: { key: RunType; label: string; detail: string; phases: readonly number[] }[] = [
+  { key: 'fartlek', label: 'Fartlek', detail: 'Easy start · surges by feel', phases: [0, 1, 0, 1] },
+  { key: 'tempo', label: 'Tempo', detail: 'Warm-up · steady effort · cool-down', phases: [0, 1, 2] },
+  { key: 'intervals', label: 'Intervals', detail: 'Hard reps · timed recovery', phases: [0, 1, 0, 1, 2] },
+  { key: 'norwegian_4x4', label: 'Norwegian 4×4', detail: 'Advanced · 4 min hard / 3 min easy', phases: [0, 1, 3, 1, 3, 1, 3, 1, 2] },
+  { key: 'long_run_strides', label: 'Long Run + Strides', detail: 'Aerobic run · short strides', phases: [0, 1, 0, 1] },
+  { key: 'custom_segments', label: 'Custom', detail: 'Build your own segments', phases: [] },
+];
+
+const REVIEW_ACTIONS: { key: ReviewAction; label: string; detail: string }[] = [
+  { key: 'library', label: 'Save to library', detail: 'Keep this workout for later' },
+  { key: 'today', label: 'Use today', detail: 'Save and select it for today' },
+  { key: 'setup', label: 'Review before starting', detail: 'Save and open Run Setup' },
 ];
 
 const DEFAULT_SEGMENTS: CustomRunSegment[] = [
@@ -86,7 +113,7 @@ function distanceDisplayValue(valueMiles: number | undefined, unit: CustomRunDis
 }
 
 function normalizeDistanceInput(value: string): string {
-  return value.replace(/[^\d.]/g, '').replace(/^(\d*\.\d*).*$/, '$1');
+  return value.replace(/,/g, '.').replace(/[^\d.]/g, '').replace(/^(\d*\.\d*).*$/, '$1');
 }
 
 function paceSecondsForUnit(secPerMile: number | undefined, unit: CustomRunPaceUnit): number {
@@ -147,21 +174,10 @@ function customSegmentEstimate(segments: CustomRunSegment[], fallbackPaceSecPerM
 
 function presetSegmentsForRunType(
   runType: Exclude<RunType, 'custom_segments'>,
-  params: {
-    fartlekMin: number;
-    warmupMi: number;
-    tempoMi: number;
-    cooldownMi: number;
-    ivWarmupMi: number;
-    ivReps: number;
-    ivWorkMi: number;
-    ivRestMin: number;
-    ivCooldownMi: number;
-    lrDistanceMi: number;
-    lrStrides: number;
-  },
+  params: CustomRunParameters,
   easyPaceSecPerMi: number,
 ): CustomRunSegment[] {
+  if (runType === 'norwegian_4x4') return buildNorwegian4x4Segments();
   const easy = Math.round(easyPaceSecPerMi);
   const tempo = Math.round(easyPaceSecPerMi * 0.85);
   const interval = Math.round(easyPaceSecPerMi * 0.78);
@@ -246,224 +262,232 @@ function Stepper({
   );
 }
 
-function displaySegmentKind(kind: CustomRunSegment['kind']): string {
-  if (kind === 'warmup') return 'Warmup';
-  if (kind === 'recovery') return 'Recover';
-  if (kind === 'cooldown') return 'Cooldown';
-  return 'Run';
-}
-
-function SegmentField({
-  label,
-  value,
-  suffix,
-  placeholder,
-  onChange,
+function SegmentChoices<T extends string | number>({
+  label, options, selected, format, onSelect,
 }: {
-  label: string;
-  value: string;
-  suffix: string;
-  placeholder?: string;
-  onChange: (value: string) => void;
+  label: string; options: readonly T[]; selected?: T; format: (value: T) => string; onSelect: (value: T) => void;
 }) {
+  const C = useColors();
   return (
-    <View style={st.segmentField}>
-      <Text style={st.segmentFieldLabel}>{label}</Text>
-      <View style={st.segmentFieldRow}>
-        <TextInput
-          value={value}
-          onChangeText={onChange}
-          keyboardType="numbers-and-punctuation"
-          placeholder={placeholder ?? '--'}
-          placeholderTextColor={colors.textSubtle}
-          style={st.segmentFieldInput}
-        />
-        <Text style={st.segmentFieldSuffix}>{suffix}</Text>
+    <View style={st.fieldGroup}>
+      <Text style={[st.fieldLabel, { color: C.textMuted }]}>{label}</Text>
+      <View style={st.segmentChipRow}>
+        {options.map(option => {
+          const active = selected === option;
+          return (
+            <Pressable key={option} onPress={() => onSelect(option)}
+              accessibilityRole="button" accessibilityState={{ selected: active }}
+              style={[st.segmentChip, { backgroundColor: active ? C.primaryDim : C.card, borderColor: active ? C.primary : C.border }]}>
+              <Text style={[st.segmentChipText, { color: active ? C.primary : C.text }]}>{format(option)}</Text>
+            </Pressable>
+          );
+        })}
       </View>
     </View>
   );
 }
 
-function DistanceTargetField({
-  segment,
-  onChange,
+function SegmentEditorForm({
+  edit, onApply, onClose, onRemove,
 }: {
-  segment: CustomRunSegment;
-  onChange: (patch: Partial<CustomRunSegment>) => void;
+  edit: SegmentEdit;
+  onApply: (segment: CustomRunSegment) => void;
+  onClose: () => void;
+  onRemove?: () => void;
 }) {
-  const unit = segment.distanceUnit ?? 'mi';
-  const [draft, setDraft] = useState(() => distanceDisplayValue(segment.distanceMiles, unit));
+  const C = useColors();
+  const [draft, setDraft] = useState(edit.segment);
+  const [timeInput, setTimeInput] = useState(String(draft.durationMinutes ?? ''));
+  const distanceUnit = draft.distanceUnit ?? 'mi';
+  const [distanceInput, setDistanceInput] = useState(() => distanceDisplayValue(draft.distanceMiles, distanceUnit));
+  const [pickingPace, setPickingPace] = useState(false);
+  const [error, setError] = useState<string>();
+  const paceUnit = draft.targetPaceUnit ?? 'mi';
+  const selectedSeconds = paceSecondsForUnit(draft.targetPaceSecPerMile, paceUnit);
+  const inputStyle = [st.nameInput, { color: C.text, backgroundColor: C.bg, borderColor: C.border }];
 
-  useEffect(() => {
-    setDraft(distanceDisplayValue(segment.distanceMiles, unit));
-  }, [segment.distanceMiles, unit]);
-
-  function commit(value: string, nextUnit = unit) {
-    const parsed = Number(value);
-    onChange({
-      distanceUnit: nextUnit,
-      distanceMiles: Number.isFinite(parsed) && parsed > 0 ? distanceToMiles(parsed, nextUnit) : undefined,
-    });
+  function update(patch: Partial<CustomRunSegment>) {
+    setDraft(previous => ({ ...previous, ...patch }));
+    setError(undefined);
   }
 
-  function switchUnit(nextUnit: CustomRunDistanceUnit) {
-    const converted = distanceDisplayValue(segment.distanceMiles, nextUnit);
-    setDraft(converted);
-    onChange({ distanceUnit: nextUnit });
+  function apply() {
+    if (!draft.label.trim()) { setError('Enter a name for this segment.'); return; }
+    if (!hasSegmentTarget(draft)) {
+      setError(draft.target === 'time' ? 'Enter a time greater than zero.' : 'Enter a distance greater than zero.');
+      return;
+    }
+    Keyboard.dismiss();
+    onApply({ ...draft, label: draft.label.trim() });
   }
 
   return (
-    <View style={st.segmentFieldWide}>
-      <Text style={st.segmentFieldLabel}>Target distance</Text>
-      <View style={st.distanceInputRow}>
-        <TextInput
-          value={draft}
-          onChangeText={value => {
-            const next = normalizeDistanceInput(value);
-            setDraft(next);
-            commit(next);
-          }}
-          onEndEditing={() => commit(draft)}
-          keyboardType="decimal-pad"
-          placeholder={unit === 'm' ? '400' : '0.25'}
-          placeholderTextColor={colors.textSubtle}
-          style={st.segmentFieldInput}
-        />
-        <View style={st.unitPillRow}>
-          {DISTANCE_UNITS.map(option => {
-            const active = unit === option;
-            return (
-              <TouchableOpacity
-                key={option}
-                onPress={() => switchUnit(option)}
-                style={[st.unitPill, active && st.unitPillActive]}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-              >
-                <Text style={[st.unitPillText, active && st.unitPillTextActive]}>{option}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </View>
-    </View>
-  );
-}
-
-function PaceTargetField({
-  segment,
-  onChange,
-}: {
-  segment: CustomRunSegment;
-  onChange: (patch: Partial<CustomRunSegment>) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const unit = segment.targetPaceUnit ?? 'mi';
-  const selectedSeconds = paceSecondsForUnit(segment.targetPaceSecPerMile, unit);
-  const selectedMinutes = Math.max(3, Math.min(30, Math.floor(selectedSeconds / 60)));
-  const selectedRemainder = Math.max(0, Math.min(59, selectedSeconds % 60));
-
-  return (
-    <View style={st.segmentFieldWide}>
-      <Text style={st.segmentFieldLabel}>Pace</Text>
-      <TouchableOpacity
-        onPress={() => setOpen(true)}
-        style={st.pacePickerButton}
-        accessibilityRole="button"
-        accessibilityHint="Opens minute, second, and unit picker"
-      >
-        <Text style={st.pacePickerValue}>
-          {formatPaceForUnit(segment.targetPaceSecPerMile, unit)}
+    <View style={st.segmentSheet}>
+      <View style={st.segmentSheetHeader}>
+        <Text accessibilityRole="header" style={[st.sheetTitle, { color: C.text }]}>
+          {pickingPace ? 'Target pace' : edit.isNew ? 'Add segment' : `Edit ${edit.segment.label}`}
         </Text>
-        <Text style={st.pacePickerUnit}>/{unit}</Text>
-        <Ionicons name="chevron-down" size={16} color={colors.textMuted} />
-      </TouchableOpacity>
-      <MultiColumnPickerSheet<number | string>
-        visible={open}
-        title="Target Pace"
-        columns={[
-          { key: 'minutes', title: 'Minutes', values: PACE_MINUTES, selectedValue: selectedMinutes, formatValue: value => `${value}` },
-          { key: 'seconds', title: 'Seconds', values: PACE_SECONDS, selectedValue: selectedRemainder, formatValue: value => String(value).padStart(2, '0') },
-          { key: 'unit', title: 'Unit', values: PACE_UNITS, selectedValue: unit, formatValue: value => `/${value}` },
-        ]}
-        onClose={() => setOpen(false)}
-        onConfirm={values => {
-          const nextUnit = values.unit as CustomRunPaceUnit;
-          const minutes = Number(values.minutes);
-          const seconds = Number(values.seconds);
-          onChange({
-            targetPaceUnit: nextUnit,
-            targetPaceSecPerMile: paceSecondsPerMileFromUnit(minutes, seconds, nextUnit),
-          });
-          setOpen(false);
-        }}
-      />
+        <Button label="Close without applying" icon="close" size="icon" variant="tertiary" onPress={onClose} />
+      </View>
+      {pickingPace ? (
+        <MultiColumnPickerContent<number | CustomRunPaceUnit>
+          columns={[
+            { key: 'minutes', title: 'Minutes', values: PACE_MINUTES, selectedValue: Math.max(3, Math.min(30, Math.floor(selectedSeconds / 60))), formatValue: value => String(value) },
+            { key: 'seconds', title: 'Seconds', values: PACE_SECONDS, selectedValue: selectedSeconds % 60, formatValue: value => String(value).padStart(2, '0') },
+            { key: 'unit', title: 'Unit', values: PACE_UNITS, selectedValue: paceUnit, formatValue: value => `/${value}` },
+          ]}
+          onClose={() => setPickingPace(false)}
+          onConfirm={values => {
+            const unit = values.unit as CustomRunPaceUnit;
+            update({
+              targetPaceUnit: unit,
+              targetPaceSecPerMile: paceSecondsPerMileFromUnit(Number(values.minutes), Number(values.seconds), unit),
+            });
+            setPickingPace(false);
+          }}
+        />
+      ) : (
+        <ScrollView contentContainerStyle={st.sheetContent} keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets>
+          <View style={st.fieldGroup}>
+            <Text style={[st.fieldLabel, { color: C.textMuted }]}>Segment name</Text>
+            <TextInput accessibilityLabel="Segment name" style={inputStyle} value={draft.label}
+              placeholder="Segment name" placeholderTextColor={C.textSubtle}
+              maxLength={28} returnKeyType="done" onChangeText={label => update({ label })} />
+          </View>
+          <SegmentChoices label="Phase" options={SEGMENT_KINDS} selected={draft.kind}
+            format={kind => SEGMENT_PHASES[kind].label} onSelect={kind => update({ kind })} />
+          <SegmentChoices label="Target" options={SEGMENT_TARGETS} selected={draft.target}
+            format={target => target === 'time' ? 'Time' : 'Distance'} onSelect={target => update({ target })} />
+          {draft.target === 'time' ? (
+            <View style={st.fieldGroup}>
+              <Text style={[st.fieldLabel, { color: C.textMuted }]}>Time in minutes</Text>
+              <TextInput accessibilityLabel="Time in minutes" style={inputStyle} keyboardType="decimal-pad" value={timeInput}
+                onChangeText={value => {
+                  const text = normalizeDistanceInput(value);
+                  setTimeInput(text);
+                  update({ durationMinutes: text && Number.isFinite(Number(text)) ? Number(text) : undefined });
+                }} />
+            </View>
+          ) : (
+            <>
+              <View style={st.fieldGroup}>
+                <Text style={[st.fieldLabel, { color: C.textMuted }]}>Distance ({distanceUnit})</Text>
+                <TextInput accessibilityLabel={`Target distance in ${distanceUnit}`} style={inputStyle} keyboardType="decimal-pad"
+                  value={distanceInput} onChangeText={value => {
+                    const text = normalizeDistanceInput(value);
+                    setDistanceInput(text);
+                    update({ distanceUnit, distanceMiles: text && Number.isFinite(Number(text)) ? distanceToMiles(Number(text), distanceUnit) : undefined });
+                  }} />
+              </View>
+              <SegmentChoices label="Distance unit" options={DISTANCE_UNITS} selected={distanceUnit} format={unit => unit}
+                onSelect={unit => {
+                  setDistanceInput(distanceDisplayValue(draft.distanceMiles, unit));
+                  update({ distanceUnit: unit });
+                }} />
+            </>
+          )}
+          <BuilderRow label="Target pace" detail={draft.targetPaceSecPerMile ? customRunSegmentPaceGuide(draft) : 'Optional'}
+            onPress={() => { Keyboard.dismiss(); setPickingPace(true); }} />
+          {draft.targetPaceSecPerMile ? <Button label="Clear pace" variant="tertiary" size="sm"
+            onPress={() => update({ targetPaceSecPerMile: undefined })} /> : null}
+          <SegmentChoices label="Heart-rate zone (optional)" options={HEART_RATE_ZONES} selected={draft.targetHrZone}
+            format={zone => `Z${zone}`} onSelect={zone => update({ targetHrZone: draft.targetHrZone === zone ? undefined : zone })} />
+          {error ? <Text accessibilityRole="alert" style={[st.rowDetail, { color: C.danger }]}>{error}</Text> : null}
+          <Button label="Apply segment" onPress={apply} />
+          {onRemove ? <Button label="Remove segment" variant="tertiary" onPress={onRemove} /> : null}
+        </ScrollView>
+      )}
     </View>
   );
 }
 
-// ─── Summary card ─────────────────────────────────────────────────────────────
+function hasSegmentTarget(segment: CustomRunSegment) {
+  const value = segment.target === 'time' ? segment.durationMinutes : segment.distanceMiles;
+  return Number.isFinite(value) && (value ?? 0) > 0;
+}
 
-function SummaryCard({ estimate, easyPaceSecPerMi }: { estimate: DurationEstimate; easyPaceSecPerMi: number }) {
-  const totalHr  = Math.floor(estimate.estimatedMin / 60);
-  const totalMin = estimate.estimatedMin % 60;
-  const durationStr = totalHr > 0
-    ? `~${totalHr} hr ${totalMin} min`
-    : `~${totalMin} min`;
+function segmentSummary(segment: CustomRunSegment) {
+  const target = hasSegmentTarget(segment) ? formatCustomRunSegmentTarget(segment) : 'Target needed';
+  const pace = customRunSegmentPaceGuide(segment);
+  return [target, pace, segment.targetPaceSecPerMile && segment.targetHrZone ? `Z${segment.targetHrZone}` : null]
+    .filter(Boolean).join(' · ');
+}
 
+function PhaseStrip({ phases }: { phases: readonly number[] }) {
+  const C = useColors();
+  const tones = [C.positive, C.primary, C.accent, C.textDim];
   return (
-    <View style={st.summaryCard}>
-      <Text style={st.sectionLabel}>ESTIMATED DURATION</Text>
-      <View style={st.summaryRow}>
-        <View style={st.summaryCell}>
-          <Text style={st.summaryValue}>{durationStr}</Text>
-          <Text style={st.summaryUnit}>Total Time</Text>
-        </View>
-        <View style={st.summaryDivider} />
-        <View style={st.summaryCell}>
-          <Text style={st.summaryValue}>~{estimate.estimatedMi} mi</Text>
-          <Text style={st.summaryUnit}>Distance</Text>
-        </View>
-        <View style={st.summaryDivider} />
-        <View style={st.summaryCell}>
-          <Text style={st.summaryValue}>{formatPaceMmSs(easyPaceSecPerMi)}</Text>
-          <Text style={st.summaryUnit}>Easy Pace</Text>
-        </View>
-      </View>
-
-      {estimate.segments.filter(s => s.distanceMi > 0 || s.durationMin > 0).map((seg, i) => (
-        <View key={i} style={st.segRow}>
-          <Text style={st.segLabel}>{seg.label}</Text>
-          <Text style={st.segPace}>{seg.paceTarget}</Text>
-        </View>
+    <View style={st.phaseStrip} accessible={false} importantForAccessibility="no-hide-descendants">
+      {phases.map((phase, index) => (
+        <View key={index} style={[st.phaseBlock, { backgroundColor: tones[phase] }]} />
       ))}
     </View>
   );
 }
 
-// ─── Screen ───────────────────────────────────────────────────────────────────
+function BuilderRow({
+  label, detail, phases, onPress, disabled = false,
+}: { label: string; detail: string; phases?: readonly number[]; onPress: () => void; disabled?: boolean }) {
+  const C = useColors();
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ disabled }}
+      onPress={onPress} disabled={disabled}
+      style={({ pressed }) => [st.builderRow, {
+        borderBottomColor: C.border,
+        backgroundColor: pressed ? C.cardAlt : C.bg,
+      }, disabled && { opacity: 0.55 }]}>
+      <View style={st.rowCopy}>
+        <Text style={[st.rowTitle, { color: C.text }]}>{label}</Text>
+        <Text style={[st.rowDetail, { color: C.textMuted }]}>{detail}</Text>
+      </View>
+      {phases?.length ? <View style={st.rowPhase}><PhaseStrip phases={phases} /></View> : null}
+      <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
+    </Pressable>
+  );
+}
 
 function RunCreatorScreenContent() {
   const router = useRouter();
   const C = useColors();
+  const mode = useThemeMode();
+  const { editId } = useLocalSearchParams<{ editId?: string }>();
+  const weeklyMileage = useOnboardingStore(s => s.data.weeklyMileage);
+  const profile = useProfileStore(s => s.getActiveProfile());
+  const editingRun = useCustomWorkoutStore(s => editId ? s.customRuns.find(run => run.id === editId) : undefined);
   const saveAlive = useRef(true);
   const savePending = useRef(false);
+  const savedRunId = useRef<string | undefined>(editId);
+  const initializedEditId = useRef<string | undefined>(undefined);
+  const [step, setStep] = useState<BuilderStep>(editId ? 'configure' : 'browse');
+  const [editingSegment, setEditingSegment] = useState<SegmentEdit | null>(null);
+  const [reviewFromTimeline, setReviewFromTimeline] = useState(false);
+  const [savingAction, setSavingAction] = useState<ReviewAction | null>(null);
+  const [confirmation, setConfirmation] = useState<'library' | 'today' | null>(null);
   useEffect(() => { saveAlive.current = true; return () => { saveAlive.current = false; }; }, []);
-  async function authorizeSave(goToRun: boolean) {
-    if (savePending.current) return;
-    savePending.current = true;
-    try { await requireProAccess('custom-workouts'); if (saveAlive.current) { if (goToRun) handleGoToStartRun(); else handleSave(); } }
-    catch (error) { if (saveAlive.current) Alert.alert('StrideOS Pro', error instanceof Error ? error.message : 'Membership could not be verified.'); }
-    finally { savePending.current = false; }
-  }
-  const { editId } = useLocalSearchParams<{ editId?: string }>();
 
-  const weeklyMileage  = useOnboardingStore(s => s.data.weeklyMileage);
-  const profile        = useProfileStore(s => s.getActiveProfile());
-  const customRuns = useCustomWorkoutStore(s => s.customRuns);
-  const saveCustomRun = useCustomWorkoutStore(s => s.saveCustomRun);
-  const selectCustomRunToday = useCustomWorkoutStore(s => s.selectCustomRunToday);
-  const editingRun = editId ? customRuns.find(run => run.id === editId) : undefined;
+  function move(next: BuilderStep) {
+    if (next !== step) playNavigationHaptic();
+    setStep(next);
+  }
+
+  const goBack = useCallback(() => {
+    if (savePending.current) return;
+    if (step === 'review') setStep(reviewFromTimeline ? 'segments' : 'configure');
+    else if (step === 'segments' || (step === 'browse' && editId)) setStep('configure');
+    else if (step === 'configure' && !editId) setStep('browse');
+    else { router.back(); return; }
+    playNavigationHaptic();
+  }, [editId, reviewFromTimeline, router, step]);
+
+  useFocusEffect(useCallback(() => {
+    if ((step === 'browse' && !editId) || (step === 'configure' && editId && !savingAction)) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      goBack();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [editId, goBack, savingAction, step]));
 
   // Resolve easy pace
   const easyPaceSecPerMi = useMemo(() => {
@@ -500,10 +524,11 @@ function RunCreatorScreenContent() {
 
   const [structuredSegments, setStructuredSegments] = useState<CustomRunSegment[]>(DEFAULT_SEGMENTS);
   const [customName, setCustomName] = useState('');
-  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    if (!editingRun) return;
+    if (!editingRun || initializedEditId.current === editingRun.id) return;
+    initializedEditId.current = editingRun.id;
+    savedRunId.current = editingRun.id;
     setRunType(editingRun.runType);
     setCustomName(editingRun.name);
     setFartlekMin(editingRun.parameters.fartlekMin);
@@ -517,7 +542,7 @@ function RunCreatorScreenContent() {
     setIvCooldownMi(editingRun.parameters.ivCooldownMi);
     setLrDistanceMi(editingRun.parameters.lrDistanceMi);
     setLrStrides(editingRun.parameters.lrStrides);
-    if (editingRun.structuredSegments?.length) setStructuredSegments(editingRun.structuredSegments);
+    setStructuredSegments(editingRun.structuredSegments?.length ? editingRun.structuredSegments : DEFAULT_SEGMENTS);
   }, [editingRun]);
 
   const estimate: DurationEstimate = useMemo(() => {
@@ -531,6 +556,8 @@ function RunCreatorScreenContent() {
           { warmupMi: ivWarmupMi, reps: ivReps, workMi: ivWorkMi, restMin: ivRestMin, cooldownMi: ivCooldownMi },
           easyPaceSecPerMi,
         );
+      case 'norwegian_4x4':
+        return customSegmentEstimate(buildNorwegian4x4Segments(), easyPaceSecPerMi);
       case 'long_run_strides':
         return estimateLongRunStrides({ distanceMi: lrDistanceMi, strides: lrStrides }, easyPaceSecPerMi);
       case 'custom_segments':
@@ -546,398 +573,333 @@ function RunCreatorScreenContent() {
     fartlek:          'Fartlek',
     tempo:            'Tempo Run',
     intervals:        'Interval Workout',
+    norwegian_4x4: NORWEGIAN_4X4_TEMPLATE.title,
     long_run_strides: 'Long Run + Strides',
     custom_segments:  'Custom Workout',
   };
 
-  function updateSegment(id: string, patch: Partial<CustomRunSegment>) {
-    setSaved(false);
-    setStructuredSegments(current => current.map(segment => segment.id === id ? { ...segment, ...patch } : segment));
+  const parameters: CustomRunParameters = {
+    fartlekMin, warmupMi, tempoMi, cooldownMi, ivWarmupMi, ivReps, ivWorkMi,
+    ivRestMin, ivCooldownMi, lrDistanceMi, lrStrides,
+  };
+  const workoutName = customName.trim() || runTypeLabel[runType];
+  const outline = estimate.segments.filter(segment => segment.durationMin > 0 || segment.distanceMi > 0);
+  const preset = RUN_TYPES.find(item => item.key === runType);
+  const phases = runType === 'custom_segments'
+    ? structuredSegments.map(segment => SEGMENT_PHASES[segment.kind].tone)
+    : preset?.phases ?? [];
+  const reviewSegments = step === 'review'
+    ? runType === 'custom_segments' ? structuredSegments : presetSegmentsForRunType(runType, parameters, easyPaceSecPerMi)
+    : [];
+  const reviewPhases = groupCustomRunPhases(reviewSegments);
+  const reviewEstimate = reviewSegments.length ? customSegmentEstimate(reviewSegments, easyPaceSecPerMi) : estimate;
+
+  function openSegment(segment: CustomRunSegment, isNew = false) {
+    playNavigationHaptic();
+    setEditingSegment({ segment, isNew });
   }
 
-  function removeSegment(id: string) {
-    setSaved(false);
-    setStructuredSegments(current => current.length > 1 ? current.filter(segment => segment.id !== id) : current);
+  function closeSegment() {
+    Keyboard.dismiss();
+    setEditingSegment(null);
   }
 
   function addSegment() {
-    setSaved(false);
-    setStructuredSegments(current => [
-      ...current,
-      {
-        id: `seg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        label: `Segment ${current.length + 1}`,
-        kind: 'run',
-        target: 'time',
-        durationMinutes: 5,
-        distanceUnit: 'mi',
-        targetPaceUnit: 'mi',
-        targetHrZone: 2,
-      },
-    ]);
+    openSegment({
+      id: `seg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      label: `Segment ${structuredSegments.length + 1}`,
+      kind: 'run',
+      target: 'time',
+      durationMinutes: 5,
+      distanceUnit: 'mi',
+      targetPaceUnit: 'mi',
+      targetHrZone: 2,
+    }, true);
   }
 
-  function saveRunForToday(): string | null {
-    try { assertProAccess('custom-workouts'); } catch (error) { Alert.alert('StrideOS Pro', error instanceof Error ? error.message : 'Membership could not be verified.'); return null; }
-    if (runType === 'custom_segments') {
-      const invalid = structuredSegments.find(segment => {
-        const value = segment.target === 'time' ? segment.durationMinutes : segment.distanceMiles;
-        return !segment.label.trim() || !Number.isFinite(value) || (value ?? 0) <= 0;
-      });
-      if (invalid) {
-        Alert.alert('Segment needs a target', 'Each segment needs a name and either a time or distance target before saving.');
-        return null;
-      }
+  function commitSegmentEdits(segments: CustomRunSegment[]) {
+    setStructuredSegments(segments);
+    setCustomName(current => {
+      const name = current.trim() || runTypeLabel[runType];
+      return runType === 'norwegian_4x4' && name === NORWEGIAN_4X4_TEMPLATE.title ? `${name} (edited)` : name;
+    });
+    setRunType('custom_segments');
+    closeSegment();
+    playNavigationHaptic();
+  }
+
+  function validateSegments() {
+    if (runType !== 'custom_segments') return true;
+    const invalid = structuredSegments.find(segment => !segment.label.trim() || !hasSegmentTarget(segment));
+    if (!invalid) return true;
+    setStep('segments');
+    openSegment(invalid);
+    return false;
+  }
+
+  function reviewWorkout() {
+    if (!validateSegments()) return;
+    setReviewFromTimeline(step === 'segments');
+    setConfirmation(null);
+    move('review');
+  }
+
+  async function authorizeSave(action: ReviewAction) {
+    if (savePending.current || !validateSegments()) return;
+    const lease = captureOwnerLease(true);
+    if (!lease) {
+      Alert.alert('StrideOS Pro', 'Sign in online to save custom workouts.');
+      return;
     }
-    const savedSegments = runType === 'custom_segments'
-      ? structuredSegments
-      : presetSegmentsForRunType(runType, {
-        fartlekMin,
-        warmupMi,
-        tempoMi,
-        cooldownMi,
-        ivWarmupMi,
-        ivReps,
-        ivWorkMi,
-        ivRestMin,
-        ivCooldownMi,
-        lrDistanceMi,
-        lrStrides,
-      }, easyPaceSecPerMi);
-    const segmentSummary = estimate.segments
-      .filter(s => s.distanceMi > 0 || s.durationMin > 0)
-      .map(s => s.label)
-      .join(' · ');
-
-    const id = saveCustomRun({
-      name: customName.trim() || runTypeLabel[runType],
-      runType,
-      durationMinutes: estimate.estimatedMin,
-      distanceMiles: estimate.estimatedMi,
-      segmentSummary,
-      parameters: {
-        fartlekMin,
-        warmupMi,
-        tempoMi,
-        cooldownMi,
-        ivWarmupMi,
-        ivReps,
-        ivWorkMi,
-        ivRestMin,
-        ivCooldownMi,
-        lrDistanceMi,
-        lrStrides,
-      },
-      structuredSegments: savedSegments,
-    }, editingRun?.id);
-    selectCustomRunToday(id, todayDateKey());
-    setSaved(true);
-    return id;
-  }
-
-  function handleSave() {
-    saveRunForToday();
-  }
-
-  // Saves, selects the run for today, and lands on the Active tab's Start Run
-  // flow (which opens in Workout mode for a selected custom run).
-  function handleGoToStartRun() {
-    const id = saveRunForToday();
-    if (!id) return;
-    router.push({ pathname: '/(tabs)/training', params: { tab: 'active' } } as never);
+    savePending.current = true;
+    setSavingAction(action);
+    setConfirmation(null);
+    try {
+      await requireProAccess('custom-workouts');
+      if (!saveAlive.current || !ownerLeaseIsCurrent(lease, true)) return;
+      assertProAccess('custom-workouts');
+      const store = useCustomWorkoutStore.getState();
+      if (savedRunId.current && !store.customRuns.some(run => run.id === savedRunId.current)) {
+        Alert.alert('Workout unavailable', 'This workout was removed from your library.');
+        return;
+      }
+      const id = store.saveCustomRun({
+        name: workoutName,
+        runType,
+        durationMinutes: reviewEstimate.estimatedMin,
+        distanceMiles: reviewEstimate.estimatedMi,
+        segmentSummary: outline.map(segment => segment.label).join(' · '),
+        parameters,
+        structuredSegments: reviewSegments,
+      }, savedRunId.current);
+      savedRunId.current = id;
+      if (action === 'today') store.selectCustomRunToday(id, todayDateKey());
+      if (action === 'setup') {
+        router.push({ pathname: '/(tabs)/training', params: { tab: 'active', customRunId: id } });
+      } else {
+        playNavigationHaptic();
+        setConfirmation(action);
+      }
+    } catch (error) {
+      if (saveAlive.current && ownerLeaseIsCurrent(lease, true)) {
+        Alert.alert('Could not save workout', error instanceof Error ? error.message : 'Try again in a moment.');
+      }
+    } finally {
+      savePending.current = false;
+      if (saveAlive.current) setSavingAction(null);
+    }
   }
 
   // Expands a preset into the full segment editor so every warmup, rep, and
   // cooldown can be set by time or distance (m/km/mi) with its own pace.
   function customizePresetSegments() {
     if (runType === 'custom_segments') return;
-    const expanded = presetSegmentsForRunType(runType, {
-      fartlekMin,
-      warmupMi,
-      tempoMi,
-      cooldownMi,
-      ivWarmupMi,
-      ivReps,
-      ivWorkMi,
-      ivRestMin,
-      ivCooldownMi,
-      lrDistanceMi,
-      lrStrides,
-    }, easyPaceSecPerMi);
+    const expanded = presetSegmentsForRunType(runType, parameters, easyPaceSecPerMi);
     const stamp = Date.now();
     setStructuredSegments(expanded.map((segment, index) => ({ ...segment, id: `${segment.id}_${stamp}_${index}` })));
-    setCustomName(current => current.trim() || runTypeLabel[runType]);
-    setRunType('custom_segments');
-    setSaved(false);
   }
 
+  const heading = step === 'browse' ? 'Build a Run'
+    : step === 'configure' ? (preset?.label ?? 'Configure run')
+    : step === 'segments' ? 'Edit segments' : 'Review and save';
+
   return (
-    <SafeAreaView style={st.safe} edges={['top']}>
-      {/* Header */}
-      <View style={st.header}>
-        <LegacyBackControl onBack={() => router.back()} />
-        <Text style={st.title}>{editingRun ? 'Edit Run' : 'Build a Run'}</Text>
-        <View style={{ width: 40 }} />
-      </View>
-
-      <ScrollView
-        contentContainerStyle={st.scroll}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
-      >
-
-        {/* Run type selector */}
-        <View style={st.typeGrid}>
-          {RUN_TYPES.map(rt => (
-            <TouchableOpacity
-              key={rt.key}
-              style={[st.typeCard, runType === rt.key && st.typeCardActive]}
-              onPress={() => { setRunType(rt.key); setSaved(false); }}
-            >
-              <Ionicons
-                name={rt.icon as never}
-                size={20}
-                color={runType === rt.key ? colors.primary : colors.textMuted}
+    <SafeAreaView style={[st.safe, { backgroundColor: C.bg }]} edges={['top']}>
+      <ScreenHeader title={heading} eyebrow={step === 'browse' ? 'RUNNING' : 'BUILD A RUN'} onBack={goBack} />
+      <Animated.View key={step} style={st.flowFrame} entering={FadeIn.duration(180).reduceMotion(ReduceMotion.System)}>
+        <ScrollView contentContainerStyle={st.scroll} showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="never" automaticallyAdjustKeyboardInsets>
+          {step === 'browse' ? (
+            <View style={st.builderStack}>
+              <Text style={[st.rowDetail, { color: C.textMuted }]}>Choose a workout type</Text>
+              {RUN_TYPES.map(type => (
+                <BuilderRow key={type.key} label={type.label} detail={type.detail} phases={type.phases}
+                  onPress={() => { setRunType(type.key); move('configure'); }} />
+              ))}
+            </View>
+          ) : null}
+          {step === 'configure' ? (
+            <View style={st.builderStack}>
+              <Text style={[st.rowTitle, { color: C.text }]}>Workout name</Text>
+              <TextInput
+                style={[st.nameInput, { color: C.text, backgroundColor: C.card, borderColor: C.border }]}
+                accessibilityLabel="Workout name" value={customName} onChangeText={setCustomName}
+                placeholder={runTypeLabel[runType]} placeholderTextColor={C.textSubtle}
+                selectionColor={C.primary} cursorColor={C.primary} maxLength={60} returnKeyType="done"
               />
-              <Text style={[st.typeLabel, runType === rt.key && st.typeLabelActive]}>
-                {rt.label}
-              </Text>
-              <Text style={st.typeDesc}>{rt.desc}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Workout name */}
-        <View style={st.card}>
-          <Text style={st.sectionLabel}>WORKOUT NAME (OPTIONAL)</Text>
-          <TextInput
-            style={[st.nameInput, { color: C.text, backgroundColor: C.bg, borderColor: C.border }]}
-            value={customName}
-            onChangeText={setCustomName}
-            placeholder={runTypeLabel[runType]}
-            placeholderTextColor={C.textSubtle}
-            selectionColor={C.primary}
-            cursorColor={C.primary}
-            maxLength={60}
-            returnKeyType="done"
-          />
-        </View>
-
-        {/* Type-specific inputs */}
-        <View style={st.card}>
-          <Text style={st.sectionLabel}>WORKOUT PARAMETERS</Text>
-
-          {runType === 'fartlek' && (
-            <Stepper
-              label="Total Duration" sub="You control the surges"
-              value={fartlekMin} unit="min" min={10} step={5}
-              onDecrement={() => setFartlekMin(v => Math.max(10, v - 5))}
-              onIncrement={() => setFartlekMin(v => v + 5)}
-            />
-          )}
-
-          {runType === 'tempo' && (
-            <>
-              <Stepper label="Warmup" value={warmupMi} unit="mi" min={0.1} step={0.1}
-                onDecrement={() => setWarmupMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
-                onIncrement={() => setWarmupMi(v => Math.round((v + 0.1) * 10) / 10)}
-              />
-              <View style={st.divider} />
-              <Stepper label="Tempo Segment" sub="Comfortably hard effort"
-                value={tempoMi} unit="mi" min={0.1} step={0.1}
-                onDecrement={() => setTempoMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
-                onIncrement={() => setTempoMi(v => Math.round((v + 0.1) * 10) / 10)}
-              />
-              <View style={st.divider} />
-              <Stepper label="Cooldown" value={cooldownMi} unit="mi" min={0.1} step={0.1}
-                onDecrement={() => setCooldownMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
-                onIncrement={() => setCooldownMi(v => Math.round((v + 0.1) * 10) / 10)}
-              />
-            </>
-          )}
-
-          {runType === 'intervals' && (
-            <>
-              <Stepper label="Warmup" value={ivWarmupMi} unit="mi" min={0.1} step={0.1}
-                onDecrement={() => setIvWarmupMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
-                onIncrement={() => setIvWarmupMi(v => Math.round((v + 0.1) * 10) / 10)}
-              />
-              <View style={st.divider} />
-              <Stepper label="Reps" value={ivReps} unit="reps" min={1}
-                onDecrement={() => setIvReps(v => Math.max(1, v - 1))}
-                onIncrement={() => setIvReps(v => v + 1)}
-              />
-              <View style={st.divider} />
-              <Stepper label="Work Distance" sub="Per rep" value={ivWorkMi} unit="mi" min={0.1} step={0.1}
-                onDecrement={() => setIvWorkMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
-                onIncrement={() => setIvWorkMi(v => Math.round((v + 0.1) * 10) / 10)}
-              />
-              <View style={st.divider} />
-              <Stepper label="Rest Between Reps" value={ivRestMin} unit="min" min={1}
-                onDecrement={() => setIvRestMin(v => Math.max(1, v - 1))}
-                onIncrement={() => setIvRestMin(v => v + 1)}
-              />
-              <View style={st.divider} />
-              <Stepper label="Cooldown" value={ivCooldownMi} unit="mi" min={0.1} step={0.1}
-                onDecrement={() => setIvCooldownMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
-                onIncrement={() => setIvCooldownMi(v => Math.round((v + 0.1) * 10) / 10)}
-              />
-            </>
-          )}
-
-          {runType === 'long_run_strides' && (
-            <>
-              <Stepper label="Total Distance" value={lrDistanceMi} unit="mi" min={1} step={0.1}
-                onDecrement={() => setLrDistanceMi(v => Math.max(1, Math.round((v - 0.1) * 10) / 10))}
-                onIncrement={() => setLrDistanceMi(v => Math.round((v + 0.1) * 10) / 10)}
-              />
-              <View style={st.divider} />
-              <Stepper label="Strides" sub="20s hard, 45s recovery each"
-                value={lrStrides} unit="strides" min={2}
-                onDecrement={() => setLrStrides(v => Math.max(2, v - 1))}
-                onIncrement={() => setLrStrides(v => Math.min(10, v + 1))}
-              />
-            </>
-          )}
-
-          {runType !== 'custom_segments' && (
-            <TouchableOpacity style={st.addSegmentButton} onPress={customizePresetSegments} accessibilityHint="Edit each segment's time or distance and target pace">
-              <Ionicons name="options-outline" size={18} color={colors.primary} />
-              <Text style={st.addSegmentText}>Customize every segment (time or distance, pace)</Text>
-            </TouchableOpacity>
-          )}
-
-          {runType === 'custom_segments' && (
-            <View style={st.segmentStack}>
-              {structuredSegments.map((segment, index) => {
-                const targetValue = segment.target === 'time'
-                  ? String(segment.durationMinutes ?? '')
-                  : String(segment.distanceMiles ?? '');
-                return (
-                  <View key={segment.id} style={st.segmentCard}>
-                    <View style={st.segmentHeader}>
-                      <Text style={st.segmentTitle}>Segment {index + 1}</Text>
-                      <TouchableOpacity
-                        onPress={() => removeSegment(segment.id)}
-                        disabled={structuredSegments.length <= 1}
-                        style={[st.segmentIconBtn, structuredSegments.length <= 1 && { opacity: 0.35 }]}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove segment ${index + 1}`}
-                      >
-                        <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
-                      </TouchableOpacity>
-                    </View>
-                    <TextInput
-                      style={st.segmentNameInput}
-                      value={segment.label}
-                      onChangeText={label => updateSegment(segment.id, { label })}
-                      placeholder="Segment name"
-                      placeholderTextColor={colors.textSubtle}
-                      maxLength={28}
+              <PhaseStrip phases={phases} />
+              {runType === 'custom_segments' ? (
+                <Text style={[st.rowDetail, { color: C.textMuted }]}>{structuredSegments.length} segments</Text>
+              ) : (
+                <View style={[st.card, { backgroundColor: C.card }]}>
+                  {runType === 'fartlek' && (
+                    <Stepper
+                      label="Total Duration" sub="You control the surges"
+                      value={fartlekMin} unit="min" min={10} step={5}
+                      onDecrement={() => setFartlekMin(v => Math.max(10, v - 5))}
+                      onIncrement={() => setFartlekMin(v => v + 5)}
                     />
-                    <View style={st.segmentChipRow}>
-                      {(['warmup', 'run', 'recovery', 'cooldown'] as const).map(kind => {
-                        const active = segment.kind === kind;
-                        return (
-                          <TouchableOpacity
-                            key={kind}
-                            style={[st.segmentChip, active && st.segmentChipActive]}
-                            onPress={() => updateSegment(segment.id, { kind })}
-                          >
-                            <Text style={[st.segmentChipText, active && st.segmentChipTextActive]}>{displaySegmentKind(kind)}</Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                    <View style={st.segmentChipRow}>
-                      {(['time', 'distance'] as const).map(target => {
-                        const active = segment.target === target;
-                        return (
-                          <TouchableOpacity
-                            key={target}
-                            style={[st.segmentChip, active && st.segmentChipActive]}
-                            onPress={() => updateSegment(segment.id, { target })}
-                          >
-                            <Text style={[st.segmentChipText, active && st.segmentChipTextActive]}>
-                              {target === 'time' ? 'Time' : 'Distance'}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                    <View style={st.segmentGrid}>
-                      {segment.target === 'time' ? (
-                        <SegmentField
-                          label="Target time"
-                          value={targetValue}
-                          suffix="min"
-                          onChange={value => {
-                            const parsed = Number(value);
-                            updateSegment(segment.id, { durationMinutes: Number.isFinite(parsed) ? parsed : undefined });
-                          }}
-                        />
-                      ) : (
-                        <DistanceTargetField
-                          segment={segment}
-                          onChange={patch => updateSegment(segment.id, patch)}
-                        />
-                      )}
-                      <PaceTargetField
-                        segment={segment}
-                        onChange={patch => updateSegment(segment.id, patch)}
+                  )}
+
+                  {runType === 'tempo' && (
+                    <>
+                      <Stepper label="Warmup" value={warmupMi} unit="mi" min={0.1} step={0.1}
+                        onDecrement={() => setWarmupMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
+                        onIncrement={() => setWarmupMi(v => Math.round((v + 0.1) * 10) / 10)}
                       />
+                      <View style={st.divider} />
+                      <Stepper label="Tempo Segment" sub="Comfortably hard effort"
+                        value={tempoMi} unit="mi" min={0.1} step={0.1}
+                        onDecrement={() => setTempoMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
+                        onIncrement={() => setTempoMi(v => Math.round((v + 0.1) * 10) / 10)}
+                      />
+                      <View style={st.divider} />
+                      <Stepper label="Cooldown" value={cooldownMi} unit="mi" min={0.1} step={0.1}
+                        onDecrement={() => setCooldownMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
+                        onIncrement={() => setCooldownMi(v => Math.round((v + 0.1) * 10) / 10)}
+                      />
+                    </>
+                  )}
+
+                  {runType === 'intervals' && (
+                    <>
+                      <Stepper label="Warmup" value={ivWarmupMi} unit="mi" min={0.1} step={0.1}
+                        onDecrement={() => setIvWarmupMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
+                        onIncrement={() => setIvWarmupMi(v => Math.round((v + 0.1) * 10) / 10)}
+                      />
+                      <View style={st.divider} />
+                      <Stepper label="Reps" value={ivReps} unit="reps" min={1}
+                        onDecrement={() => setIvReps(v => Math.max(1, v - 1))}
+                        onIncrement={() => setIvReps(v => v + 1)}
+                      />
+                      <View style={st.divider} />
+                      <Stepper label="Work Distance" sub="Per rep" value={ivWorkMi} unit="mi" min={0.1} step={0.1}
+                        onDecrement={() => setIvWorkMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
+                        onIncrement={() => setIvWorkMi(v => Math.round((v + 0.1) * 10) / 10)}
+                      />
+                      <View style={st.divider} />
+                      <Stepper label="Rest Between Reps" value={ivRestMin} unit="min" min={1}
+                        onDecrement={() => setIvRestMin(v => Math.max(1, v - 1))}
+                        onIncrement={() => setIvRestMin(v => v + 1)}
+                      />
+                      <View style={st.divider} />
+                      <Stepper label="Cooldown" value={ivCooldownMi} unit="mi" min={0.1} step={0.1}
+                        onDecrement={() => setIvCooldownMi(v => Math.max(0.1, Math.round((v - 0.1) * 10) / 10))}
+                        onIncrement={() => setIvCooldownMi(v => Math.round((v + 0.1) * 10) / 10)}
+                      />
+                    </>
+                  )}
+
+                  {runType === 'norwegian_4x4' && (
+                    <View style={st.builderStack}>
+                      <Text style={[st.rowTitle, { color: C.text }]}>
+                        {NORWEGIAN_4X4_TEMPLATE.workIntervals} × {NORWEGIAN_4X4_TEMPLATE.workDurationMinutes} min controlled hard
+                      </Text>
+                      <Text style={[st.rowDetail, { color: C.textMuted }]}>
+                        {NORWEGIAN_4X4_TEMPLATE.recoveryDurationMinutes} min easy between reps
+                      </Text>
+                      <Text style={[st.rowDetail, { color: C.textMuted }]}>
+                        {NORWEGIAN_4X4_TEMPLATE.warmupDurationMinutes} min warm-up · {NORWEGIAN_4X4_TEMPLATE.cooldownDurationMinutes} min cool-down
+                      </Text>
                     </View>
-                    <View style={st.segmentChipRow}>
-                      {[1, 2, 3, 4, 5].map(zone => {
-                        const active = segment.targetHrZone === zone;
-                        return (
-                          <TouchableOpacity
-                            key={zone}
-                            style={[st.zoneChip, active && st.zoneChipActive]}
-                            onPress={() => updateSegment(segment.id, { targetHrZone: active ? undefined : zone as 1 | 2 | 3 | 4 | 5 })}
-                          >
-                            <Text style={[st.zoneChipText, active && st.zoneChipTextActive]}>Z{zone}</Text>
-                          </TouchableOpacity>
-                        );
-                      })}
+                  )}
+
+                  {runType === 'long_run_strides' && (
+                    <>
+                      <Stepper label="Total Distance" value={lrDistanceMi} unit="mi" min={1} step={0.1}
+                        onDecrement={() => setLrDistanceMi(v => Math.max(1, Math.round((v - 0.1) * 10) / 10))}
+                        onIncrement={() => setLrDistanceMi(v => Math.round((v + 0.1) * 10) / 10)}
+                      />
+                      <View style={st.divider} />
+                      <Stepper label="Strides" sub="20s hard, 45s recovery each"
+                        value={lrStrides} unit="strides" min={2}
+                        onDecrement={() => setLrStrides(v => Math.max(2, v - 1))}
+                        onIncrement={() => setLrStrides(v => Math.min(10, v + 1))}
+                      />
+                    </>
+                  )}
+                </View>
+              )}
+              <Button label="Edit segments" variant="secondary" trailingIcon="chevron-forward"
+                onPress={() => {
+                  if (runType !== 'custom_segments') customizePresetSegments();
+                  move('segments');
+                }} />
+              <Button label="Review workout" onPress={reviewWorkout} />
+              {editId ? <Button label="Change workout type" variant="tertiary" onPress={() => move('browse')} /> : null}
+            </View>
+          ) : null}
+          {step === 'segments' ? (
+            <View style={st.builderStack}>
+              <Text style={[st.rowDetail, { color: C.textMuted }]}>{workoutName}</Text>
+              <View>
+                {structuredSegments.map(segment => (
+                  <BuilderRow key={segment.id} label={segment.label.trim() || 'Untitled segment'}
+                    detail={`${SEGMENT_PHASES[segment.kind].label} · ${segmentSummary(segment)}`}
+                    onPress={() => openSegment(segment)} />
+                ))}
+              </View>
+              <Button label="Add segment" icon="add" variant="secondary" onPress={addSegment} />
+              <Button label="Review run" onPress={reviewWorkout} />
+            </View>
+          ) : null}
+          {step === 'review' ? (
+            <View style={st.builderStack}>
+              <Text style={[st.rowTitle, { color: C.text }]}>{workoutName}</Text>
+              <Text style={[st.rowDetail, { color: C.textMuted }]}>About {reviewEstimate.estimatedMin} min · {reviewEstimate.estimatedMi} mi</Text>
+              <PhaseStrip phases={reviewPhases.map(phase => SEGMENT_PHASES[phase.kind].tone)} />
+              {reviewPhases.map(phase => (
+                <View key={phase.segments[0]?.id} style={st.reviewPhase}>
+                  <Text accessibilityRole="header" style={[st.fieldLabel, { color: C.textMuted }]}>
+                    {SEGMENT_PHASES[phase.kind].label}
+                  </Text>
+                  {phase.segments.map(segment => (
+                    <View key={segment.id} style={[st.reviewSegment, { borderBottomColor: C.border }]}>
+                      <Text style={[st.rowTitle, { color: C.text }]}>{segment.label}</Text>
+                      <Text style={[st.rowDetail, { color: C.textMuted }]}>{segmentSummary(segment)}</Text>
                     </View>
-                  </View>
-                );
-              })}
-              <TouchableOpacity style={st.addSegmentButton} onPress={addSegment}>
-                <Ionicons name="add-circle-outline" size={18} color={colors.primary} />
-                <Text style={st.addSegmentText}>Add Segment</Text>
-              </TouchableOpacity>
+                  ))}
+                </View>
+              ))}
+              <View style={st.reviewActions}>
+                {REVIEW_ACTIONS.map(action => (
+                  <BuilderRow key={action.key} label={savingAction === action.key ? 'Saving…' : action.label}
+                    detail={action.detail} disabled={savingAction !== null}
+                    onPress={() => { void authorizeSave(action.key); }} />
+                ))}
+              </View>
+              {confirmation ? (
+                <View style={st.builderStack}>
+                  <Text accessibilityLiveRegion="polite" style={[st.confirmation, { color: C.positive }]}>
+                    {confirmation === 'today' ? 'Saved and selected for today' : 'Saved under Running → Plan → Saved Custom Runs'}
+                  </Text>
+                  <Button label="Open Running Plan" variant="secondary" onPress={() =>
+                    router.push({ pathname: '/(tabs)/training', params: { tab: 'plan' } })} />
+                </View>
+              ) : null}
             </View>
-          )}
-        </View>
-
-        {/* Duration estimate */}
-        <SummaryCard estimate={estimate} easyPaceSecPerMi={easyPaceSecPerMi} />
-
-        {/* Actions */}
-        <View style={st.actions}>
-          <TouchableOpacity style={st.btnPrimary} onPress={() => { void authorizeSave(true); }} accessibilityHint="Saves this workout for today and opens Start Run">
-            <Ionicons name="play-circle-outline" size={18} color={colors.text} />
-            <Text style={st.btnPrimaryTxt}>Save & Go to Start Run</Text>
-          </TouchableOpacity>
-
-          {saved ? (
-            <View style={st.savedRow}>
-              <Ionicons name="checkmark-circle" size={18} color={colors.positive} />
-              <Text style={st.savedTxt}>Saved and selected for today</Text>
+          ) : null}
+        </ScrollView>
+      </Animated.View>
+      <Host colorScheme={mode} seedColor={C.primary}>
+        <BottomSheet isPresented={editingSegment !== null} onDismiss={closeSegment}
+          containerColor={C.card} snapPoints={[{ fraction: 0.86 }]} contentPadding={{ top: 10, left: 16, right: 16 }}
+          testID="run-segment-editor">
+          <RNHostView>
+            <View style={st.segmentSheet}>
+              {editingSegment ? (
+                <SegmentEditorForm key={editingSegment.segment.id} edit={editingSegment} onClose={closeSegment}
+                  onApply={segment => commitSegmentEdits(editingSegment.isNew
+                    ? [...structuredSegments, segment]
+                    : structuredSegments.map(item => item.id === segment.id ? segment : item))}
+                  onRemove={!editingSegment.isNew && structuredSegments.length > 1
+                    ? () => commitSegmentEdits(structuredSegments.filter(segment => segment.id !== editingSegment.segment.id))
+                    : undefined} />
+              ) : null}
             </View>
-          ) : (
-            <TouchableOpacity style={st.btnSecondary} onPress={() => { void authorizeSave(false); }}>
-              <Ionicons name="bookmark-outline" size={18} color={colors.primary} />
-              <Text style={st.btnSecondaryTxt}>{editingRun ? 'Save Changes & Use Today' : 'Save & Use Today'}</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        <View style={{ height: spacing.screenPadBottom }} />
-      </ScrollView>
+          </RNHostView>
+        </BottomSheet>
+      </Host>
     </SafeAreaView>
   );
 }
@@ -949,69 +911,24 @@ const st = StyleSheet.create({
     flex:            1,
     backgroundColor: colors.bg,
   },
-  header: {
-    flexDirection:     'row',
-    alignItems:        'center',
-    justifyContent:    'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical:   spacing.sm,
-  },
-  backBtn: {
-    width: 40, height: 40,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  title: {
-    color:      colors.text,
-    fontSize:   FontSize.md,
-    fontWeight: FontWeight.bold,
-  },
-  scroll: {
-    paddingHorizontal: spacing.lg,
-    paddingTop:        spacing.sm,
-  },
-  typeGrid: {
-    flexDirection:  'row',
-    flexWrap:       'wrap',
-    gap:            spacing.sm,
-    marginBottom:   spacing.cardGap,
-  },
-  typeCard: {
-    width:           '47%',
-    backgroundColor: colors.card,
-    borderRadius:    Radius.md,
-    padding:         spacing.md,
-    gap:             spacing.xs,
-    borderWidth:     1,
-    borderColor:     colors.border,
-  },
-  typeCardActive: {
-    borderColor:     colors.primary,
-    backgroundColor: colors.primaryDim,
-  },
-  typeLabel: {
-    color:      colors.text,
-    fontSize:   FontSize.base,
-    fontWeight: FontWeight.bold,
-  },
-  typeLabelActive: {
-    color: colors.primary,
-  },
-  typeDesc: {
-    color:    colors.textMuted,
-    fontSize: FontSize.xs,
-  },
+  flowFrame: { flex: 1 },
+  scroll: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.screenPadBottom },
+  builderStack: { gap: 12 },
+  builderRow: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 9 },
+  rowCopy: { flex: 1, minWidth: 0, gap: 3 },
+  rowTitle: { fontSize: FontSize.base, fontWeight: FontWeight.bold },
+  rowDetail: { fontSize: FontSize.sm, flexShrink: 1 },
+  rowPhase: { width: 42, flexShrink: 0 },
+  phaseStrip: { flexDirection: 'row', gap: 3, height: 8, borderRadius: 4, overflow: 'hidden' },
+  phaseBlock: { flex: 1 },
+  reviewActions: { marginTop: 8 },
+  confirmation: { fontSize: FontSize.sm, fontWeight: FontWeight.bold },
   card: {
     backgroundColor: colors.card,
     borderRadius:    Radius.md,
     padding:         spacing.lg,
     marginBottom:    spacing.cardGap,
-  },
-  sectionLabel: {
-    color:         colors.textMuted,
-    fontSize:      10,
-    fontWeight:    FontWeight.black,
-    letterSpacing: 0.7,
-    marginBottom:  spacing.md,
   },
   nameInput: {
     color:             colors.text,
@@ -1029,203 +946,19 @@ const st = StyleSheet.create({
     backgroundColor: colors.border,
     marginVertical:  spacing.md,
   },
-  segmentStack: {
-    gap: spacing.md,
-  },
-  segmentCard: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: Radius.md,
-    padding: spacing.md,
-    backgroundColor: colors.bg,
-    gap: spacing.sm,
-  },
-  segmentHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  segmentTitle: {
-    color: colors.textMuted,
-    fontSize: FontSize.xs,
-    fontWeight: FontWeight.black,
-  },
-  segmentIconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.card,
-  },
-  segmentNameInput: {
-    minHeight: 40,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: Radius.sm,
-    paddingHorizontal: spacing.sm,
-    color: colors.text,
-    fontSize: FontSize.base,
-    fontWeight: FontWeight.bold,
-  },
-  segmentChipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-  },
-  segmentChip: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 999,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 7,
-    backgroundColor: colors.card,
-  },
-  segmentChipActive: {
-    borderColor: colors.accent,
-    backgroundColor: colors.accentDim,
-  },
-  segmentChipText: {
-    color: colors.textMuted,
-    fontSize: FontSize.xs,
-    fontWeight: FontWeight.bold,
-  },
-  segmentChipTextActive: {
-    color: colors.accent,
-  },
-  segmentGrid: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    alignItems: 'stretch',
-  },
-  segmentField: {
-    flex: 1,
-    minHeight: 64,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: Radius.sm,
-    padding: spacing.sm,
-    backgroundColor: colors.card,
-  },
-  segmentFieldWide: {
-    flex: 1,
-    minHeight: 70,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: Radius.sm,
-    padding: spacing.sm,
-    backgroundColor: colors.card,
-  },
-  segmentFieldLabel: {
-    color: colors.textDim,
-    fontSize: 9,
-    fontWeight: FontWeight.black,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-  },
-  segmentFieldRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    marginTop: 5,
-  },
-  segmentFieldInput: {
-    flex: 1,
-    color: colors.text,
-    fontSize: FontSize.md,
-    fontWeight: FontWeight.black,
-    padding: 0,
-    minWidth: 0,
-  },
-  segmentFieldSuffix: {
-    color: colors.textMuted,
-    fontSize: FontSize.xs,
-    fontWeight: FontWeight.bold,
-  },
-  distanceInputRow: {
-    gap: 7,
-    marginTop: 5,
-  },
-  unitPillRow: {
-    flexDirection: 'row',
-    gap: 5,
-  },
-  unitPill: {
-    minHeight: 26,
-    minWidth: 34,
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.bg,
-  },
-  unitPillActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primaryDim,
-  },
-  unitPillText: {
-    color: colors.textMuted,
-    fontSize: 10,
-    fontWeight: FontWeight.black,
-  },
-  unitPillTextActive: {
-    color: colors.primary,
-  },
-  pacePickerButton: {
-    minHeight: 42,
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 4,
-    marginTop: 8,
-  },
-  pacePickerValue: {
-    color: colors.text,
-    fontSize: FontSize.md,
-    fontWeight: FontWeight.black,
-  },
-  pacePickerUnit: {
-    color: colors.textMuted,
-    fontSize: FontSize.xs,
-    fontWeight: FontWeight.bold,
-    flex: 1,
-  },
-  zoneChip: {
-    width: 40,
-    height: 32,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.card,
-  },
-  zoneChipActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primaryDim,
-  },
-  zoneChipText: {
-    color: colors.textMuted,
-    fontSize: FontSize.xs,
-    fontWeight: FontWeight.black,
-  },
-  zoneChipTextActive: {
-    color: colors.primary,
-  },
-  addSegmentButton: {
-    minHeight: 44,
-    borderWidth: 1,
-    borderColor: colors.primary,
-    borderRadius: Radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  addSegmentText: {
-    color: colors.primary,
-    fontSize: FontSize.base,
-    fontWeight: FontWeight.bold,
-  },
+  segmentSheet: { flex: 1, minWidth: 0 },
+  segmentSheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingBottom: 8 },
+  sheetTitle: { flex: 1, fontFamily: 'CormorantGaramond_700Bold', fontSize: 28 },
+  sheetContent: { gap: 14, paddingBottom: 24 },
+  fieldGroup: { gap: 6 },
+  fieldLabel: { fontSize: FontSize.sm, fontWeight: FontWeight.bold },
+  segmentChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  segmentChip: { borderWidth: 1, borderRadius: 999, minHeight: 44,
+    justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6 },
+  segmentChipText: { fontSize: FontSize.sm, fontWeight: FontWeight.bold },
+  reviewPhase: { gap: 4, paddingTop: 6 },
+  reviewSegment: { minHeight: 54, justifyContent: 'center', gap: 3,
+    borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 8 },
   stepRow: {
     flexDirection:  'row',
     alignItems:     'center',
@@ -1265,102 +998,6 @@ const st = StyleSheet.create({
     color:      colors.textMuted,
     fontWeight: '400',
     fontSize:   FontSize.xs,
-  },
-  summaryCard: {
-    backgroundColor: colors.card,
-    borderRadius:    Radius.md,
-    padding:         spacing.lg,
-    marginBottom:    spacing.cardGap,
-    borderWidth:     1,
-    borderColor:     colors.primary,
-  },
-  summaryRow: {
-    flexDirection:  'row',
-    justifyContent: 'space-around',
-    marginBottom:   spacing.lg,
-  },
-  summaryCell: {
-    flex:       1,
-    alignItems: 'center',
-    gap:        4,
-  },
-  summaryValue: {
-    color:      colors.text,
-    fontSize:   FontSize.md,
-    fontWeight: FontWeight.bold,
-  },
-  summaryUnit: {
-    color:    colors.textMuted,
-    fontSize: FontSize.xs,
-  },
-  summaryDivider: {
-    width:           1,
-    height:          36,
-    backgroundColor: colors.border,
-  },
-  segRow: {
-    flexDirection:  'row',
-    justifyContent: 'space-between',
-    alignItems:     'center',
-    paddingVertical: spacing.xs,
-    borderTopWidth:  1,
-    borderTopColor:  colors.border,
-  },
-  segLabel: {
-    color:    colors.text,
-    fontSize: FontSize.sm,
-    flex:     1,
-  },
-  segPace: {
-    color:      colors.primary,
-    fontSize:   FontSize.sm,
-    fontWeight: FontWeight.medium,
-  },
-  actions: {
-    gap:          spacing.md,
-    marginBottom: spacing.cardGap,
-  },
-  btnPrimary: {
-    flexDirection:   'row',
-    alignItems:      'center',
-    justifyContent:  'center',
-    gap:             spacing.sm,
-    backgroundColor: colors.primary,
-    borderRadius:    Radius.md,
-    paddingVertical: spacing.md,
-  },
-  btnPrimaryTxt: {
-    color:      colors.text,
-    fontSize:   FontSize.base,
-    fontWeight: FontWeight.bold,
-  },
-  btnSecondary: {
-    flexDirection:   'row',
-    alignItems:      'center',
-    justifyContent:  'center',
-    gap:             spacing.sm,
-    backgroundColor: colors.card,
-    borderRadius:    Radius.md,
-    paddingVertical: spacing.md,
-    borderWidth:     1,
-    borderColor:     colors.primary,
-  },
-  btnSecondaryTxt: {
-    color:      colors.primary,
-    fontSize:   FontSize.base,
-    fontWeight: FontWeight.medium,
-  },
-  savedRow: {
-    flexDirection:  'row',
-    alignItems:     'center',
-    justifyContent: 'center',
-    gap:            spacing.sm,
-    paddingVertical: spacing.md,
-  },
-  savedTxt: {
-    color:      colors.positive,
-    fontSize:   FontSize.base,
-    fontWeight: FontWeight.medium,
   },
 });
 

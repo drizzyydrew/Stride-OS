@@ -13,6 +13,7 @@ type Props = {
   icon?: IconName;
   trailingIcon?: IconName;
   disabled?: boolean;
+  expanded?: boolean;
   busyLabel?: string;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
@@ -20,16 +21,17 @@ type Props = {
 
 export default function Button({
   label, onPress, variant = 'primary', size = 'md', icon, trailingIcon,
-  disabled = false, busyLabel, style, accessibilityLabel,
+  disabled = false, expanded, busyLabel, style, accessibilityLabel,
 }: Props) {
-  const { colors: C } = useTheme();
+  const { colors: C, mode } = useTheme();
   const busy = Boolean(busyLabel);
   const unavailable = disabled || busy;
   const text = busyLabel ?? label;
   const primary = variant === 'primary';
   const danger = variant === 'danger';
+  const dangerText = mode === 'dark' ? '#F1A89A' : C.critical;
   const fg = disabled && !busy ? C.disabledText
-    : primary ? C.textOnAccent : danger ? '#FFFFFF' : variant === 'tertiary' ? C.primary : C.text;
+    : primary ? C.textOnAccent : danger ? dangerText : variant === 'tertiary' ? C.primary : C.text;
 
   return (
     <Pressable
@@ -37,15 +39,15 @@ export default function Button({
       disabled={unavailable}
       accessibilityRole="button"
       accessibilityLabel={busy ? text : accessibilityLabel ?? label}
-      accessibilityState={{ disabled: unavailable, busy }}
+      accessibilityState={{ disabled: unavailable, busy, expanded }}
       style={({ pressed }) => [
         styles.button,
         sizeStyles[size],
         {
           backgroundColor: disabled && !busy ? C.disabledSurface
             : primary ? pressed ? C.accentPressed : C.accentPrimary
-              : danger ? pressed ? '#722923' : C.danger : pressed ? C.cardAlt : 'transparent',
-          borderColor: variant === 'secondary' ? C.border : 'transparent',
+              : pressed ? (danger ? C.criticalDim : C.cardAlt) : 'transparent',
+          borderColor: variant === 'secondary' || danger ? C.border : 'transparent',
         },
         style,
       ]}

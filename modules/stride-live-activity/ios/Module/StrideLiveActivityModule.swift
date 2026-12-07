@@ -99,6 +99,10 @@ public final class StrideLiveActivityModule: Module {
       self.observers = []
     }
 
+    AsyncFunction("playReadinessDetent") {
+      ReadinessDetentAudio.shared.play()
+    }.runOnQueue(.main)
+
     Function("isAvailable") { () -> Bool in
       if #available(iOS 16.1, *) {
         return ActivityAuthorizationInfo().areActivitiesEnabled

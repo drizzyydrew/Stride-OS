@@ -16,6 +16,8 @@ import {
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { impactAsync, ImpactFeedbackStyle } from 'expo-haptics';
+import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { useColors } from '../../../src/theme/useColors';
 import { useSettingsStore } from '../../../src/store/settingsStore';
@@ -61,7 +63,7 @@ import {
   activeStrengthElapsedSeconds,
   useActiveStrengthSessionStore,
 } from '../../../src/store/activeStrengthSessionStore';
-import { displayLabel, displayLabels } from '../../../src/utils/displayLabels';
+import { displayLabel } from '../../../src/utils/displayLabels';
 import { trainingBlockCompletionFromActiveSession } from '../../../src/utils/strengthPersistence';
 import StrengthSetEditor from '../../../src/components/strength/StrengthSetEditor';
 import {
@@ -74,7 +76,6 @@ import ExerciseAdjustment from '../../../src/components/strength/ExerciseAdjustm
 import FeatureTourTarget from '../../../src/components/featureTour/FeatureTourTarget';
 import WorkoutLibraryFilters, { LibraryViewSelector } from '../../../src/components/strength/WorkoutLibraryFilters';
 import { emptyWorkoutLibraryFilters, matchesWorkoutLibraryFilters, mobilityLibraryItem, presetLibraryItem, uniqueLibraryTags } from '../../../src/utils/workoutLibraryFilters';
-import { resolveExerciseMetadata } from '../../../src/utils/exerciseCatalog';
 import { useOnboardingStore } from '../../../src/store/onboardingStore';
 import { useCheckInStore } from '../../../src/store/checkInStore';
 import { buildStrengthPresetContext, footImpactProgressionStage, resolveStrengthPresetWorkout } from '../../../src/utils/strengthPresetProgramming';
@@ -253,6 +254,8 @@ function MobilityTabContent({ segment, setSegment, C }: {
 
         <LibraryViewSelector value={libraryView} onChange={setLibraryView} recommendedCount={recommended.length} allLabel="All mobility workouts" />
         <WorkoutLibraryFilters value={filters} onApply={setFilters}
+          countMatches={draft => (libraryView === 'recommended' ? recommended : MOBILITY_WORKOUTS)
+            .filter(workout => matchesWorkoutLibraryFilters(libraryItems.find(item => item.id === workout.id)!, draft)).length}
           categories={CATEGORY_FILTERS.map(value => ({ value, label: MOBILITY_CATEGORY_LABELS[value] }))}
           muscles={uniqueLibraryTags(libraryItems.flatMap(item => item.muscles))} />
         <Text style={[styles.cardLabel, { color: C.textDim, marginBottom: 8 }]}>{libraryView === 'recommended' ? 'RECOMMENDED FOR YOU' : 'ALL MOBILITY WORKOUTS'} · {filteredWorkouts.length}</Text>
@@ -266,19 +269,42 @@ function MobilityTabContent({ segment, setSegment, C }: {
   );
 }
 
-// ─── Strength preset library segment ───────────────────────────────────────────
-//
-// Read-only presentation over STRENGTH_PRESET_WORKOUTS. Mirrors the mobility
-// library pattern above (one selected list, draft/apply filters and cards).
-// The Training Block Workout segment (default tab) remains the primary,
-// personalized program; this is a browsable static library alongside it.
-// Does not touch strengthStore or any engine — Codex wires launch/logging.
-
 const PRESET_CATEGORY_FILTERS: StrengthPresetCategory[] = [ 'gym_barbell', 'dumbbell', 'kettlebell', 'bodyweight',
   'full_body', 'upper_body', 'lower_body', 'runner_strength',
   'pre_run', 'post_run_recovery', 'problem_area',
   'foot_ankle', 'hiking', 'downhill_skiing', 'snowboarding', 'cross_country_skiing', 'mountaineering',
 ];
+
+function PresetFitReveal({ open, C }: { open: boolean; C: ReturnType<typeof useColors> }) {
+  const height = useSharedValue(0);
+  const progress = useSharedValue(0);
+
+  useEffect(() => {
+    progress.value = withTiming(open ? 1 : 0, {
+      duration: 2000,
+      easing: Easing.bezier(0.77, 0, 0.175, 1),
+      reduceMotion: ReduceMotion.System,
+    });
+  }, [open, progress]);
+
+  const clipStyle = useAnimatedStyle(() => ({ height: height.value * progress.value }));
+  const slideStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: height.value * (progress.value - 1) }],
+  }));
+
+  return (
+    <Animated.View style={[presetStyles.fitClip, clipStyle]}
+      accessibilityElementsHidden={!open} importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}>
+      <Animated.View
+        onLayout={event => { height.value = event.nativeEvent.layout.height; }}
+        style={[presetStyles.fitPanel, { backgroundColor: C.cardAlt, borderColor: C.border }, slideStyle]}>
+        <Text style={[presetStyles.fitText, { color: C.textMuted }]}>
+          This workout matches a goal in your training plan.
+        </Text>
+      </Animated.View>
+    </Animated.View>
+  );
+}
 
 function PresetsTabContent({ segment, setSegment, C }: {
   segment: Segment;
@@ -287,7 +313,8 @@ function PresetsTabContent({ segment, setSegment, C }: {
 }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const [libraryView, setLibraryView] = useState<'recommended' | 'all'>('all');
+  const [libraryView, setLibraryView] = useState<'recommended' | 'all'>('recommended');
+  const [openFitId, setOpenFitId] = useState<string | null>(null);
   const [filters, setFilters] = useState(emptyWorkoutLibraryFilters);
   const onboarding = useOnboardingStore(s => s.data);
   const fatigueScore = useAthleteStore(s => s.fatigueScore);
@@ -306,8 +333,6 @@ function PresetsTabContent({ segment, setSegment, C }: {
   const resolvedPresets = useMemo(() => STRENGTH_PRESET_WORKOUTS.map(workout => resolveStrengthPresetWorkout(workout, presetContext)), [presetContext]);
   const allPresets = useMemo(() => resolvedPresets.map(result => result.workout), [resolvedPresets]);
   const libraryItems = useMemo(() => allPresets.map(presetLibraryItem), [allPresets]);
-  const [openPresetId, setOpenPresetId] = useState<string | null>(null);
-  const completedSessions = useStrengthStore(s => s.completedSessions);
 
   const recommended = useMemo(
     () => resolvedPresets.filter(result => result.recommended || result.canStart && result.workout.goalProfiles?.some(profile=>goalPriorities?.includes(profile))).map(result => result.workout),
@@ -317,57 +342,30 @@ function PresetsTabContent({ segment, setSegment, C }: {
     .filter(workout => matchesWorkoutLibraryFilters(libraryItems.find(item => item.id === workout.id)!, filters)),
     [libraryView, recommended, allPresets, filters, libraryItems]);
 
-  function renderPresetCard(preset: PresetStrengthWorkout, key: string) {
-    const open = openPresetId === preset.id;
+  const matchingGoal = libraryView === 'recommended'
+    ? filteredPresets.find(workout => workout.goalProfiles?.some(profile => goalPriorities?.includes(profile)))
+    : undefined;
+  const featured = libraryView === 'recommended' ? matchingGoal ?? filteredPresets[0] : undefined;
+  const catalog = featured ? filteredPresets.filter(workout => workout.id !== featured.id) : filteredPresets;
+  const fitOpen = matchingGoal != null && openFitId === matchingGoal.id;
+
+  function renderPresetRow(preset: PresetStrengthWorkout, isFeatured = false) {
     return (
       <TouchableOpacity
-        key={key}
-        style={[styles.card, { backgroundColor: C.card, borderColor: C.border, marginBottom: 10 }]}
+        key={preset.id}
+        accessibilityRole="button"
+        accessibilityHint="Opens workout details"
+        style={[presetStyles.row, { borderColor: C.border }, isFeatured && presetStyles.featuredRow]}
         activeOpacity={0.8}
-        onPress={() => setOpenPresetId(open ? null : preset.id)}
+        onPress={() => router.push({ pathname: '/(tabs)/strength/preset/[id]', params: { id: preset.id } })}
       >
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-          <View style={{ flex: 1, paddingRight: 10 }}>
-            <Text style={[styles.subTitle, { color: C.text }]}>{preset.title}</Text>
-            <Text style={[{ fontSize: 12, color: C.textMuted, marginTop: 3, lineHeight: 17 }]}>{preset.description}</Text>
-          </View>
-          <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={C.textMuted} />
-        </View>
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-          <Text style={[{ fontSize: 11, color: C.textDim }]}>{preset.durationMin} min</Text>
-          <Text style={[{ fontSize: 11, color: C.textDim }]}>·</Text>
-          <Text style={[{ fontSize: 11, color: C.textDim }]}>{preset.exercises.length} exercises</Text>
-          <Text style={[{ fontSize: 11, color: C.textDim }]}>·</Text>
-          <Text style={[{ fontSize: 11, color: C.textDim, flexShrink: 1 }]} numberOfLines={1}>
-            {displayLabels(preset.equipment)}
+        <View style={presetStyles.rowText}>
+          <Text style={[styles.subTitle, { color: C.text }]}>{preset.title}</Text>
+          <Text style={{ fontSize: 13, color: C.textMuted }}>
+            {preset.durationMin} min · {preset.exercises.length} exercises
           </Text>
         </View>
-        <Text style={{ color: C.textMuted, fontSize: 12, marginTop: 8 }}>{(libraryItems.find(item => item.id === preset.id)?.muscles ?? []).map(displayLabel).join(' · ')}</Text>
-        {open && (
-          <View style={{ marginTop: 10, borderTopWidth: 1, borderTopColor: C.border, paddingTop: 10, gap: 6 }}>
-            {preset.exercises.map(e => (
-              <View key={e.name} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 12, color: C.textMuted }}>{e.name}</Text>
-                  <Text style={{ fontSize: 11, color: C.textDim, marginTop: 2 }}>{resolveExerciseMetadata({ name: e.name }).primaryMuscles.map(displayLabel).join(' · ')}</Text>
-                </View>
-                <Text style={[{ fontSize: 12, fontWeight: '700', color: C.text }]}>{e.sets} × {e.reps}</Text>
-              </View>
-            ))}
-            <TouchableOpacity
-              style={{ marginTop: 8, minHeight: 42, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: C.primary }}
-              onPress={event => {
-                event.stopPropagation();
-                router.push({ pathname: '/(tabs)/strength/preset/[id]', params: { id: preset.id } } as never);
-              }}
-            >
-              <Text style={{ color: C.onPrimary, fontSize: 13, fontWeight: '700' }}>View Preset Details</Text>
-            </TouchableOpacity>
-            {completedSessions.some(id => id.startsWith(`preset_${preset.id}_`)) ? (
-              <Text style={{ color: C.positive, fontSize: 11, marginTop: 2 }}>Previously completed</Text>
-            ) : null}
-          </View>
-        )}
+        <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
       </TouchableOpacity>
     );
   }
@@ -389,25 +387,81 @@ function PresetsTabContent({ segment, setSegment, C }: {
         contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: LAYOUT.screenPadBottom }}
         showsVerticalScrollIndicator={false}
       >
-        <View style={[styles.card, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
-          <Text style={[{ fontSize: 12, color: C.textMuted, lineHeight: 18 }]}>
-            Choose a ready-made session for today. Use filters to find one that fits your muscles, equipment and available time.
-          </Text>
+        <View style={presetStyles.controls}>
+          <View accessibilityRole="tablist" style={presetStyles.tabs}>
+            {(['recommended', 'all'] as const).map(value => {
+              const selected = value === libraryView;
+              return (
+                <TouchableOpacity key={value}
+                  accessibilityRole="tab" accessibilityState={{ selected }}
+                  onPress={() => { setLibraryView(value); setOpenFitId(null); }}
+                  style={[segStyles.btn, presetStyles.tab, {
+                    backgroundColor: selected ? C.primaryDim : C.cardAlt,
+                    borderColor: selected ? C.primary : C.border,
+                  }]}>
+                  <Text style={{ color: selected ? C.text : C.textMuted, fontWeight: '700' }}>
+                    {value === 'recommended' ? 'Recommended' : 'All'}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          {matchingGoal ? (
+            <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: fitOpen }}
+              accessibilityHint={fitOpen ? 'Hides the explanation below the featured workout' : 'Shows the explanation below the featured workout'}
+              onPress={() => {
+                if (useSettingsStore.getState().workoutHapticsEnabled) {
+                  void impactAsync(ImpactFeedbackStyle.Light).catch(() => undefined);
+                }
+                setOpenFitId(fitOpen ? null : matchingGoal.id);
+              }} style={presetStyles.fitButton}>
+              <Text style={{ color: fitOpen ? C.text : C.primary, fontSize: 13, fontWeight: '700' }}>Why this fits</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
-
-        <LibraryViewSelector value={libraryView} onChange={setLibraryView} recommendedCount={recommended.length} allLabel="All presets" />
+        {featured ? (
+          <View style={presetStyles.featureGroup}>
+            <View style={[presetStyles.featured, { backgroundColor: C.card, borderColor: C.border }]}>
+              {renderPresetRow(featured, true)}
+            </View>
+            {matchingGoal ? <PresetFitReveal key={matchingGoal.id} open={fitOpen} C={C} /> : null}
+          </View>
+        ) : null}
         <WorkoutLibraryFilters value={filters} onApply={setFilters}
+          countMatches={draft => (libraryView === 'recommended' ? recommended : allPresets)
+            .filter(workout => matchesWorkoutLibraryFilters(libraryItems.find(item => item.id === workout.id)!, draft)).length}
           categories={PRESET_CATEGORY_FILTERS.map(value => ({ value, label: STRENGTH_PRESET_CATEGORY_LABELS[value] }))}
           muscles={uniqueLibraryTags(libraryItems.flatMap(item => item.muscles))}
           equipment={uniqueLibraryTags(libraryItems.flatMap(item => item.equipment))} />
-        <Text style={[styles.cardLabel, { color: C.textDim, marginBottom: 8 }]}>{libraryView === 'recommended' ? 'RECOMMENDED FOR YOU' : 'ALL PRESETS'} · {filteredPresets.length}</Text>
-        {!filteredPresets.length ? <Text style={{ color: C.textMuted, marginBottom: 16, lineHeight: 19 }}>No presets match these filters. Open Filters to change or clear your choices.</Text> : null}
+        {!filteredPresets.length ? (
+          <Text style={{ color: C.textMuted, marginBottom: 16, lineHeight: 19 }}>
+            {libraryView === 'recommended' && !recommended.length
+              ? 'No recommended presets right now. Browse All to find a workout.'
+              : 'No presets match these filters. Open Filters to change or clear your choices.'}
+          </Text>
+        ) : null}
 
-        {filteredPresets.map(w => renderPresetCard(w, w.id))}
+        {catalog.map(preset => renderPresetRow(preset))}
       </ScrollView>
     </View>
   );
 }
+
+const presetStyles = StyleSheet.create({
+  controls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, marginBottom: 12 },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  tab: { paddingHorizontal: 10, borderWidth: 1 },
+  featureGroup: { marginBottom: 12 },
+  featured: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14 },
+  row: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  featuredRow: { minHeight: 64, borderBottomWidth: 0 },
+  rowText: { flex: 1, gap: 3 },
+  fitButton: { marginLeft: 'auto', minHeight: 44, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: 4 },
+  fitClip: { marginHorizontal: 8, overflow: 'hidden' },
+  fitPanel: { position: 'absolute', top: 0, left: 0, right: 0, padding: 12,
+    borderWidth: 1, borderTopWidth: 0, borderBottomLeftRadius: 12, borderBottomRightRadius: 12 },
+  fitText: { fontSize: 13, lineHeight: 19 },
+});
 
 type ExDef = {
   id: string;

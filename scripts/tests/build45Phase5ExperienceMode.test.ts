@@ -97,17 +97,18 @@ test('bottom tab visual contract is centralized and uniform', () => {
   assert.match(tabs, /includeFontPadding:\s*false/);
 });
 
-test('Today daily check-in is collapsed behind a disclosure and header stays outside scrolling', () => {
+test('Today daily check-in opens from a compact row and header stays outside scrolling', () => {
   const dashboard = read('app/(tabs)/dashboard/index.tsx');
   const todayStart = dashboard.indexOf('export default function TodayScreen');
   const returnSection = dashboard.slice(dashboard.indexOf('  return (', todayStart), dashboard.indexOf('<WeatherCard', todayStart));
   assert.match(dashboard, /checkInOpen/);
-  assert.match(dashboard, /accessibilityState=\{\{ expanded: checkInOpen \}\}/);
-  assert.match(dashboard, /<ReadinessCheckInCard[\s\S]*embedded/);
+  assert.match(dashboard, /<TodayCheckInRow/);
+  assert.match(dashboard, /checkInOpen && <ReadinessCheckInCard/);
   assert.match(dashboard, /styles\.fixedHeader/);
   assert.match(returnSection, /<View style=\{\[styles\.screen/);
   const scrollStart = returnSection.search(/<(?:FeatureTour)?ScrollView\b/);
   assert.ok(scrollStart > returnSection.indexOf('styles.fixedHeader'), 'fixed Today header precedes the scrolling body');
+  assert.ok(returnSection.indexOf('<TodayWeekProgress') < returnSection.indexOf('targetId="today.workout"'));
   if (returnSection.includes('<FeatureTourScrollView')) {
     const wrapper = read('src/components/featureTour/FeatureTourScrollView.tsx');
     assert.match(wrapper, /import \{ ScrollView,.*\} from 'react-native'/);

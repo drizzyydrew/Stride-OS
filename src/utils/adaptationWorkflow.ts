@@ -345,6 +345,12 @@ function intentPreservedFor(action: AdaptationAction, original: ScheduledSession
   return false;
 }
 
+export function canMoveScheduledWorkout(session: ScheduledSession): boolean {
+  return session.activityType !== 'rest' && session.activityType !== 'race'
+    && !session.completedActivityId && !session.completionState
+    && !['in_progress', 'completed', 'partial', 'skipped'].includes(session.status);
+}
+
 export function createAdaptationPreview(
   weekKey: string,
   sessions: ScheduledSession[],

@@ -116,8 +116,14 @@ test('route editor separates two-finger camera gestures from held marker moves a
   assert.match(map, /numberOfPointers === 2 && \(x \|\| y\)\) scheduleOnRN\(moveCamera/);
   assert.match(map, /Gesture\.Pinch\(\)[\s\S]*?numberOfPointers !== 2[\s\S]*?scheduleOnRN\(scaleCamera/);
   assert.match(map, /MARKER_HOLD_MS = 1000/);
-  assert.match(map, /activateAfterLongPress\(MARKER_HOLD_MS\)[\s\S]*?scheduleOnRN\(lift\)/);
-  assert.match(map, /drag\.blocksExternalGesture\(editor\.mapTap\)/);
+  assert.match(map, /activateAfterLongPress\(MARKER_HOLD_MS\)[\s\S]*?scheduleOnRN\(startDrag/);
+  assert.match(map, /onTouchesDown[\s\S]*?event.numberOfTouches !== 1[\s\S]*?scheduleOnRN\(cancelDrag/);
+  assert.match(map, /pointerEvents="none">\{map\}<\/View>[\s\S]*?<GestureDetector gesture=\{editor.gesture\}>\s*<View style=\{StyleSheet.absoluteFill\}/);
+  const marker = map.slice(map.indexOf('export function EditableRouteMarker'), map.indexOf('export function Marker('));
+  assert.doesNotMatch(marker, /GestureDetector/);
+  assert.match(editor, /text: 'Move point'/);
+  assert.match(editor, /Tap the map to move/);
+  assert.match(editor, /waypointHistory.current.pop\(\)/);
   assert.match(editor, /editableRoute/);
   assert.match(editor, /onLift=.*impactAsync\(ImpactFeedbackStyle\.Light\)/);
   assert.match(editor, /setStatsExpanded\(expanded => !expanded\);\s+void selectionAsync\(\)/);

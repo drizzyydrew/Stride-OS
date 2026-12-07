@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 import { AppState, Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountAsyncStorage, findOtherLocalAccountSlot, initializeLocalAccountSlots, isLocalAccountSwitchFenced, localAccountKey } from './localAccountSlots';
 import type { Session } from '@supabase/supabase-js';
 import { captureOwnerLease, ownerLeaseIsCurrent, configureLocalDataOwner, LOCAL_DATA_OWNER_KEY } from './localDataOwner';
 import {
@@ -15,12 +15,18 @@ import {
 export type { SupabaseAvailability, SupabaseUnavailableReason } from './supabaseAvailability';
 
 export const localDataOwner = configureLocalDataOwner({
-  getItem: async key => Platform.OS === 'web' ? globalThis.localStorage?.getItem(key) ?? null : SecureStore.getItemAsync(key),
+  getItem: async key => {
+    await initializeLocalAccountSlots();
+    return Platform.OS === 'web' ? globalThis.localStorage?.getItem(key) ?? null : SecureStore.getItemAsync(localAccountKey(key));
+  },
   setItem: async (key, value) => {
     if (Platform.OS === 'web') {
       if (!globalThis.localStorage) throw new Error('Local ownership storage is unavailable');
       globalThis.localStorage.setItem(key, value);
-    } else await SecureStore.setItemAsync(key, value);
+    } else {
+      await initializeLocalAccountSlots();
+      await SecureStore.setItemAsync(localAccountKey(key), value);
+    }
   },
 });
 
@@ -53,12 +59,15 @@ function serializeCredentialWrite<T>(work: () => Promise<T>): Promise<T> {
 export async function drainSupabaseCredentialWrites(): Promise<void> { await credentialWrites; }
 
 const SecureStoreAdapter = {
-  getItem: async (key: string) => Platform.OS === 'web' ? globalThis.localStorage?.getItem(key) ?? null : SecureStore.getItemAsync(key),
+  getItem: async (key: string) => {
+    await initializeLocalAccountSlots();
+    return Platform.OS === 'web' ? globalThis.localStorage?.getItem(key) ?? null : SecureStore.getItemAsync(localAccountKey(key));
+  },
   setItem: async (key: string, value: string) => {
     const writeAttempt = activeAuthAttempt;
     const generation = localDataOwner.accessGeneration;
     const current = () => writeAttempt
-      ? writeAttempt === activeAuthAttempt && writeAttempt()
+      ? writeAttempt === activeAuthAttempt && writeAttempt() && !isLocalAccountSwitchFenced()
       : generation === localDataOwner.accessGeneration && localDataOwner.permitsCredentialWrites
         && !localDataOwner.logoutFenced && !isExplicitAuthAttempt();
     return serializeCredentialWrite(async () => {
@@ -68,24 +77,28 @@ const SecureStoreAdapter = {
       if (key === sessionKey || key === `${sessionKey}-user`) {
         const candidate = JSON.parse(value) as Partial<Session>;
         if (localDataOwner.ownerUserId && candidate.user?.id !== localDataOwner.ownerUserId) return;
+        if (!localDataOwner.ownerUserId && candidate.user?.id
+          && await findOtherLocalAccountSlot(LOCAL_DATA_OWNER_KEY, candidate.user.id)) return;
+        if (!current()) return;
       }
       try {
         if (Platform.OS === 'web') globalThis.localStorage?.setItem(key, value);
-        else await SecureStore.setItemAsync(key, value);
+        else await SecureStore.setItemAsync(localAccountKey(key), value);
       } finally {
         // All SDK keys, including PKCE and auxiliary user cache, participate in
         // the queue. Cancellation during native I/O removes its own late write
         // before a newer exchange or account cleanup can proceed.
         if (!current()) {
           if (Platform.OS === 'web') globalThis.localStorage?.removeItem(key);
-          else await SecureStore.deleteItemAsync(key);
+          else await SecureStore.deleteItemAsync(localAccountKey(key));
         }
       }
     });
   },
   removeItem: async (key: string) => serializeCredentialWrite(async () => {
+    await initializeLocalAccountSlots();
     if (Platform.OS === 'web') globalThis.localStorage?.removeItem(key);
-    else await SecureStore.deleteItemAsync(key);
+    else await SecureStore.deleteItemAsync(localAccountKey(key));
   }),
 };
 
@@ -115,7 +128,8 @@ export function supabaseSessionStorageKey(): string | null {
 export async function readCachedSupabaseSession(): Promise<Session | null> {
   const key = supabaseSessionStorageKey();
   if (!key) return null;
-  const raw = Platform.OS === 'web' ? globalThis.localStorage?.getItem(key) : await SecureStore.getItemAsync(key);
+  await initializeLocalAccountSlots();
+  const raw = Platform.OS === 'web' ? globalThis.localStorage?.getItem(key) : await SecureStore.getItemAsync(localAccountKey(key));
   if (!raw) return null;
   const session = JSON.parse(raw) as Session;
   if (!session.user?.id || !session.access_token || !session.refresh_token) throw new Error('Saved session is unreadable');
@@ -126,9 +140,10 @@ export async function clearCachedSupabaseSession(): Promise<void> {
   const key = supabaseSessionStorageKey();
   if (!key) return;
   await serializeCredentialWrite(async () => {
+    await initializeLocalAccountSlots();
     for (const item of [key, `${key}-user`, `${key}-code-verifier`]) {
       if (Platform.OS === 'web') globalThis.localStorage?.removeItem(item);
-      else await SecureStore.deleteItemAsync(item);
+      else await SecureStore.deleteItemAsync(localAccountKey(item));
     }
   });
 }
@@ -143,11 +158,11 @@ export async function hasRetainedLocalData(): Promise<boolean> {
     'mobility-store': ['completions', 'recommendedWorkoutIds', 'recommendationSourceId'], 'checkin-store': ['checkIns'],
     'readiness-store': ['history', 'todayReadiness', 'restDays', 'pointCheckIns'],
   };
-  const keys = (await AsyncStorage.getAllKeys()).filter(key => !benign.has(key) && key !== LOCAL_DATA_OWNER_KEY
+  const keys = (await accountAsyncStorage.getAllKeys()).filter(key => !benign.has(key) && key !== LOCAL_DATA_OWNER_KEY
     && (key.includes('-store') || key.startsWith('active-') || key.startsWith('goal-archives:') || key.startsWith('goal-transition:') || key.startsWith('strength-templates:')
       || key === 'hydration-planner-inputs' || key === 'strideos-run-completion-journal-v1'));
   for (const key of keys) {
-    const raw = await AsyncStorage.getItem(key);
+    const raw = await accountAsyncStorage.getItem(key);
     if (raw === null) continue;
     const parsed = JSON.parse(raw);
     if (key.startsWith('goal-archives:') && Array.isArray(parsed) && parsed.length === 0) continue;

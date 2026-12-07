@@ -1,3 +1,4 @@
+import { originalAccountSlots } from './helpers/originalAccountSlots';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
@@ -558,7 +559,7 @@ test('actual Training Run freeze rejects post-failure backdated sensor arrivals 
 
 function authHarness(options: { cachedId?: string | null; sessionError?: unknown; storage?: ReturnType<typeof memoryStorage>;
   hasExistingData?: boolean; cachedReadFails?: boolean; recover?: () => Promise<void>;
-  credentials?: () => Promise<void>; apple?: () => Promise<unknown>; browser?: () => Promise<unknown> } = {}) {
+  credentials?: () => Promise<void>; apple?: () => Promise<unknown>; browser?: () => Promise<unknown>; switchTo?: (id: string) => Promise<void> } = {}) {
   const storage = options.storage ?? memoryStorage();
   const owner = new LocalDataOwner(storage);
   const sessionFor = (id: string) => ({ user: { id }, access_token: 'synthetic-access', refresh_token: 'synthetic-refresh', expires_at: 1 });
@@ -586,6 +587,11 @@ function authHarness(options: { cachedId?: string | null; sessionError?: unknown
     signInWithOAuth: async () => ({ data: { url: 'https://example.test/auth' }, error: null }),
   } };
   const exported = loadSource('src/store/authStore.ts', {
+    '../lib/localAccountSlots': originalAccountSlots(),
+    '../lib/switchLocalAccount': { switchToVerifiedAccount: async (session: { user: { id: string } }) => {
+      await options.switchTo?.(session.user.id);
+    } },
+    'react-native': { Platform: { OS: 'ios' } },
     '@supabase/supabase-js': { createClient: () => client, isAuthRetryableFetchError: (error: any) => error?.name === 'AuthRetryableFetchError' },
     'expo-apple-authentication': { signInAsync: async ({ state }: { state: string }) => ({
       ...await options.apple?.() as object, authorizationCode: 'synthetic-apple-code', state,
@@ -687,16 +693,18 @@ test('actual auth distinguishes invalid refresh and inaccessible storage from of
   assert.equal(locked.store.getState().canAccessLocalData, false);
 });
 
-test('actual offline logout clears credentials and its durable fence blocks restart or B adoption', async () => {
+test('actual offline logout stays fenced after restart and a verified second account cannot adopt the mounted profile', async () => {
   const harness = authHarness();
   await harness.store.getState().initialize();
   await harness.store.getState().signOut();
   assert.equal(harness.clearCalls(), 1);
   assert.equal(harness.store.getState().canAccessLocalData, false);
-  const restarted = authHarness({ storage: harness.storage, cachedId: 'A' });
+  const switched: string[] = [];
+  const restarted = authHarness({ storage: harness.storage, cachedId: 'A', switchTo: async id => { switched.push(id); } });
   await restarted.store.getState().initialize();
   assert.equal(restarted.store.getState().canAccessLocalData, false);
-  assert.match(await restarted.store.getState().signIn('B', 'synthetic'), /another account/);
+  assert.equal(await restarted.store.getState().signIn('B', 'synthetic'), null);
+  assert.deepEqual(switched, ['b']);
   assert.equal(restarted.store.getState().canAccessLocalData, false);
   assert.equal(restarted.store.getState().user, null);
   assert.equal(restarted.store.getState().session, null);
@@ -711,6 +719,7 @@ test('SDK storage establishes ownership before a new login can replace the legac
   secure.values.set(key, JSON.stringify(session('A')));
   let adapter: any;
   const exported = loadSource('src/lib/supabase.ts', {
+    './localAccountSlots': originalAccountSlots({ ...local, getAllKeys: async () => [...local.values.keys()] }),
     'react-native': { Platform: { OS: 'ios' }, AppState: { addEventListener: () => ({ remove: () => {} }) } },
     'expo-secure-store': { getItemAsync: secure.getItem, setItemAsync: secure.setItem, deleteItemAsync: secure.removeItem },
     '@react-native-async-storage/async-storage': { ...local, getAllKeys: async () => [...local.values.keys()] },
@@ -744,6 +753,7 @@ test('real credential queue binds storage to active A, never queued current B, i
     const key = 'sb-example-auth-token';
     let adapter: any;
     const exported = loadSource('src/lib/supabase.ts', {
+      './localAccountSlots': originalAccountSlots({ ...local, getAllKeys: async () => [...local.values.keys()] }),
       'react-native': { Platform: { OS: 'ios' }, AppState: { addEventListener: () => ({ remove() {} }) } },
       'expo-secure-store': { getItemAsync: secure.getItem, setItemAsync: secure.setItem, deleteItemAsync: secure.removeItem },
       '@react-native-async-storage/async-storage': { ...local, getAllKeys: async () => [] },
@@ -797,6 +807,7 @@ test('actual ownership discovery allows startup preferences but quarantines read
     stravaConnected: false, stravaTokenExpiry: null } }));
   local.values.set('readiness-store', JSON.stringify({ state: { schemaVersion: 1, history: [], todayReadiness: null, reminderEnabled: false } }));
   const exported = loadSource('src/lib/supabase.ts', {
+    './localAccountSlots': originalAccountSlots({ ...local, getAllKeys: async () => [...local.values.keys()] }),
     'react-native': { Platform: { OS: 'ios' }, AppState: {} },
     'expo-secure-store': { getItemAsync: secure.getItem, setItemAsync: secure.setItem }, '@supabase/supabase-js': {},
     '@react-native-async-storage/async-storage': { ...local, getAllKeys: async () => [...local.values.keys()] },

@@ -1,10 +1,9 @@
 import * as FileSystem from 'expo-file-system/legacy';
 
-import { resolveDocumentUri, toRelativeDocumentPath } from './mediaPaths';
+import { documentRoot, resolveDocumentUri, toRelativeDocumentPath } from './mediaPaths';
 import { getSupabaseAvailability, supabaseUnavailableMessage } from './supabase';
 import { assertMovementLabWork, recheckMovementLabWork, type MovementLabWork } from './movementLabAccess';
 
-const VIDEO_DIR = `${FileSystem.documentDirectory}movement-videos/`;
 
 function extensionFrom(value?: string): string {
   const clean = value?.split('?')[0].split('#')[0];
@@ -55,6 +54,7 @@ export async function copyVideoToMovementStorage(
   fileNameOrUri?: string,
 ): Promise<{ localUri: string; ext: string; contentType: string }> {
   const ext = extensionFrom(fileNameOrUri ?? sourceUri);
+  const VIDEO_DIR = `${documentRoot()}movement-videos/`;
   const localUri = `${VIDEO_DIR}${videoId}.${ext}`;
 
   await FileSystem.makeDirectoryAsync(VIDEO_DIR, { intermediates: true });
@@ -73,10 +73,10 @@ export async function copyVideoToMovementStorage(
 // system may purge at any time. Saved analyses must keep their media, so the
 // analyzed still (or clip) is copied into the app's document directory.
 
-const ANALYSIS_DIR = `${FileSystem.documentDirectory}movement-analyses/`;
 
 export async function copyAnalysisMediaToStorage(sourceUri: string, analysisKey: string): Promise<string> {
   const ext = extensionFrom(sourceUri);
+  const ANALYSIS_DIR = `${documentRoot()}movement-analyses/`;
   const localUri = `${ANALYSIS_DIR}${analysisKey}.${ext}`;
 
   await FileSystem.makeDirectoryAsync(ANALYSIS_DIR, { intermediates: true });
@@ -88,7 +88,7 @@ export async function copyAnalysisMediaToStorage(sourceUri: string, analysisKey:
 // Only removes files this module created — never touches library/cache URIs.
 export async function deleteAnalysisMediaIfStored(uri: string): Promise<void> {
   const resolvedUri = resolveDocumentUri(uri);
-  if (!resolvedUri?.startsWith(ANALYSIS_DIR)) return;
+  if (!resolvedUri?.startsWith(`${documentRoot()}movement-analyses/`)) return;
   await FileSystem.deleteAsync(resolvedUri, { idempotent: true }).catch(() => {});
 }
 
@@ -106,7 +106,8 @@ export async function uploadMovementVideo(
   }
 
   const { client: supabase } = supabaseState;
-  const resolvedUri = resolveDocumentUri(localUri) ?? localUri;
+  const resolvedUri = resolveDocumentUri(localUri);
+  if (!resolvedUri) throw new Error('The video is outside this account’s local storage.');
   const base64 = await FileSystem.readAsStringAsync(resolvedUri, {
     encoding: FileSystem.EncodingType.Base64,
   });

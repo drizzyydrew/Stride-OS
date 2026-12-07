@@ -38,29 +38,40 @@ function IdentityField({ label, value, onChange, username = false, disabled }: {
   </FieldLabel>;
 }
 
-export default function ProfileIdentityFields({ draft, onChange, disabled = false }: {
-  draft: ProfileIdentityDraft; onChange: (patch: Partial<ProfileIdentityDraft>) => void; disabled?: boolean;
+export default function ProfileIdentityFields({ draft, onChange, disabled = false, grouped = false }: {
+  draft: ProfileIdentityDraft; onChange: (patch: Partial<ProfileIdentityDraft>) => void; disabled?: boolean; grouped?: boolean;
 }) {
   const C = useColors();
   const mode = useThemeMode();
+  const showNameControl = <Host matchContents={{ vertical: true }} colorScheme={mode} seedColor={C.primary}
+    style={{ width: '100%' }} ignoreSafeArea="all">
+    <Switch label="Show my name" value={draft.showName} onValueChange={showName => onChange({ showName })} disabled={disabled} />
+  </Host>;
+  const signInNote = <Text style={[s.copy, { color: C.textMuted }]}>Your username is a display alias. Sign in with your email.</Text>;
+
   return <View style={{ gap: 12, minWidth: 0 }}>
+    {grouped ? <Text accessibilityRole="header" style={[s.section, { color: C.textMuted }]}>Identity</Text> : null}
     <IdentityField label="First name" value={draft.firstName} onChange={firstName => onChange({ firstName })} disabled={disabled} />
     <IdentityField label="Last name" value={draft.lastName} onChange={lastName => onChange({ lastName })} disabled={disabled} />
-    <Host matchContents={{ vertical: true }} colorScheme={mode} seedColor={C.primary} style={{ width: '100%' }} ignoreSafeArea="all">
-      <Switch label="Show my name" value={draft.showName} onValueChange={showName => onChange({ showName })} disabled={disabled} />
-    </Host>
+    {!grouped ? showNameControl : null}
     <IdentityField label="Username" value={draft.username} onChange={username => onChange({ username })} username disabled={disabled} />
+    {grouped ? <>
+      {signInNote}
+      <Text accessibilityRole="header" style={[s.section, { color: C.textMuted }]}>Display</Text>
+      {showNameControl}
+    </> : null}
     <Host matchContents={{ vertical: true }} colorScheme={mode} seedColor={C.primary} style={{ width: '100%' }} ignoreSafeArea="all">
       <Switch label="Show my username" value={draft.showUsername} onValueChange={showUsername => onChange({ showUsername })} disabled={disabled} />
     </Host>
-    <Text style={[s.copy, { color: C.textMuted }]}>Your username is a display alias. Sign in with your email.</Text>
-    <GoalDisclosure label="About profile visibility">
+    {!grouped ? signInNote : null}
+    <GoalDisclosure label="About profile visibility" compact={grouped}>
       <Text style={[s.copy, { color: C.textMuted }]}>Choose which labels appear in your profile, greetings and new AI Coach context. You can still edit hidden details here. Your photo is separate, and earlier messages or shared content stay unchanged.</Text>
       <Text style={[s.copy, { color: C.textMuted }]}>Your username is saved on this device and is not checked for availability.</Text>
     </GoalDisclosure>
   </View>;
 }
 const s = StyleSheet.create({
+  section: { fontSize: 13, fontWeight: '700', marginTop: 4 },
   label: { fontSize: 14, fontWeight: '600' },
   copy: { fontSize: 13, lineHeight: 20 },
 });

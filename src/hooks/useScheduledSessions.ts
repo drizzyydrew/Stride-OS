@@ -55,11 +55,11 @@ export function useScheduledSessions(weekPlan: WeekPlan, now = new Date()) {
       scheduledSessionsForWeek(weekPlan, activeBeginnerPlan, weekPlan.weekStartDate, now),
       activities,
     ).map(session => ({ ...session, trainingBlockId: programmingKey })), [activeBeginnerPlan, activities, now, weekPlan, programmingKey]);
-  const weekSessionsRaw = useMemo(() => open ? [] : applyAdaptationOverlays(
-    canonicalWeekSessions,
-    confirmedAdaptation?.overlays.filter(overlay => !programmingStartedAt
-      || (overlay.createdAt >= programmingStartedAt && overlay.original.trainingBlockId === programmingKey)),
-  ), [open, canonicalWeekSessions, confirmedAdaptation?.overlays, programmingStartedAt, programmingKey]);
+  const activeOverlays = useMemo(() => confirmedAdaptation?.overlays.filter(overlay => !programmingStartedAt
+    || (overlay.createdAt >= programmingStartedAt && overlay.original.trainingBlockId === programmingKey)),
+  [confirmedAdaptation?.overlays, programmingStartedAt, programmingKey]);
+  const weekSessionsRaw = useMemo(() => open ? [] : applyAdaptationOverlays(canonicalWeekSessions, activeOverlays),
+    [open, canonicalWeekSessions, activeOverlays]);
   // Reschedule ("move date") is applied per-day against the whole known week
   // so a session moved off one day and onto another shows up exactly once,
   // on its new day, everywhere this hook is consumed.
@@ -69,8 +69,14 @@ export function useScheduledSessions(weekPlan: WeekPlan, now = new Date()) {
       ...legacyOverridesToMoveLedger(dateOverrides),
       ...moveLedger,
     };
-    const effectiveLedger = Object.fromEntries(Object.entries(retainedLedger).filter(([, entry]) => !programmingStartedAt
-      || (!!entry && entry.movedAt >= programmingStartedAt && entry.snapshot?.trainingBlockId === programmingKey)));
+    // A newer confirmed move supersedes a saved date from older builds. Keep
+    // the older entry so undoing the confirmed move restores its prior date.
+    const confirmedMoveTimes = new Map(activeOverlays?.filter(overlay => overlay.action === 'moved')
+      .map(overlay => [overlay.scheduledSessionId, overlay.createdAt]));
+    const effectiveLedger = Object.fromEntries(Object.entries(retainedLedger).filter(([id, entry]) => {
+      if (!entry || entry.movedAt <= (confirmedMoveTimes.get(id) ?? -1)) return false;
+      return !programmingStartedAt || (entry.movedAt >= programmingStartedAt && entry.snapshot?.trainingBlockId === programmingKey);
+    }));
     if (Object.keys(effectiveLedger).length === 0) return weekSessionsRaw;
     const planStartDate = toYMD(weekPlan.weekStartDate);
     const planEndDate = toYMD(addDays(weekPlan.weekStartDate, 6));
@@ -82,7 +88,7 @@ export function useScheduledSessions(weekPlan: WeekPlan, now = new Date()) {
     return validateAdaptationSchedule(candidate, { planStartDate, planEndDate, lockedDates }).length > 0
       ? weekSessionsRaw
       : candidate;
-  }, [open, availableDays, dateOverrides, moveLedger, weekPlan.weekStartDate, weekSessionsRaw, programmingStartedAt, programmingKey]);
+  }, [open, availableDays, dateOverrides, moveLedger, weekPlan.weekStartDate, weekSessionsRaw, activeOverlays, programmingStartedAt, programmingKey]);
   const todaySessions = useMemo(
     () => weekSessions.filter(session => session.date === todayYMD),
     [todayYMD, weekSessions],

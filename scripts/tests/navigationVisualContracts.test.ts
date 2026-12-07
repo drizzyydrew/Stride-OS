@@ -27,6 +27,7 @@ test('bottom navigation declares exactly the five approved primary destinations'
     'more/gear',
     'more/stride-report',
     'more/achievements',
+    'more/achievement-collection',
     'more/achievement-detail',
   ]);
   assert.equal(existsSync('app/(tabs)/activity/_layout.tsx'), true);
@@ -79,8 +80,9 @@ test('legacy training-history links open unified Activity', () => {
 });
 
 test('Settings uses subpages for voice/workout controls, diagnostics are removed, and Health Sync UI stays removed', () => {
+  const settings = read('app/(tabs)/settings/index.tsx');
   const directory = read('src/components/settings/settingsDirectory.ts');
-  const settings = read('app/(tabs)/settings/details.tsx');
+  const details = read('app/(tabs)/settings/details.tsx');
   const voice = read('app/(tabs)/settings/voice-coaching.tsx');
   const workout = read('app/(tabs)/settings/workout-intelligence.tsx');
   const more = read('app/(tabs)/more/index.tsx');
@@ -94,7 +96,7 @@ test('Settings uses subpages for voice/workout controls, diagnostics are removed
   assert.doesNotMatch(settings, /Show Advanced Diagnostics/);
   assert.doesNotMatch(settings, /showLiveActivityDiagnostics/);
   assert.doesNotMatch(settings, /Health Workout Sync/);
-  assert.doesNotMatch(settings, /health-sync/);
+  assert.doesNotMatch(settings + details + directory, /health-sync/);
   assert.doesNotMatch(more, /Health Sync/);
   assert.doesNotMatch(tabs, /more\/health-sync/);
   assert.equal(existsSync('app/(tabs)/more/health-sync.tsx'), false);

@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountAsyncStorage } from '../lib/localAccountSlots';
 import { Platform } from 'react-native';
 import { createJSONStorage, type StateStorage } from 'zustand/middleware';
 import { createHydrationSafeStorage, type HydrationSafeStorage } from './hydrationSafeStorage';
@@ -25,7 +25,7 @@ export function getAppStorage(): AppStorage {
   }
   if (!appStorage) {
     void initializeAccountDeletionControl().catch(() => undefined);
-    const hydrated = createHydrationSafeStorage(AsyncStorage);
+    const hydrated = createHydrationSafeStorage(accountAsyncStorage);
     const guarded = accountStorageBarrier.wrap({
       getItem: async key => await hydrated.getItem(key),
       setItem: async (key, value) => { await hydrated.setItem(key, value); },

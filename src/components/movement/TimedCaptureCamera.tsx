@@ -8,7 +8,7 @@ import Modal from '../ui/RecoverableModal';
 // reversed.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   CameraView,
   type CameraType,
@@ -17,6 +17,8 @@ import {
 } from 'expo-camera';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
+import { useReducedMotion } from 'react-native-reanimated';
+import { playNavigationHaptic } from '../layout/PageMotion';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../layout/PageSafeAreaView';
 
 import { useColors } from '../../theme/useColors';
@@ -78,6 +80,9 @@ export default function TimedCaptureCamera({
   const C = useColors();
   const s = makeStyles(C);
   const insets = useSafeAreaInsets();
+  const reduceMotion = useReducedMotion();
+  const guideOpacity = useRef(new Animated.Value(1)).current;
+  const cameraCurtain = useRef(new Animated.Value(0)).current;
   const [cameraPermission, requestCameraPermission, getCameraPermission] = useCameraPermissions();
   const [micPermission, requestMicPermission, getMicPermission] = useMicrophonePermissions();
 
@@ -113,9 +118,12 @@ export default function TimedCaptureCamera({
   const invalidateCapture = useCallback(() => {
     operationIdRef.current += 1;
     clearTimers();
+    guideOpacity.stopAnimation();
+    cameraCurtain.stopAnimation();
+    cameraCurtain.setValue(0);
     if (capturePromiseRef.current && captureMode === 'video') cameraRef.current?.stopRecording();
     capturePromiseRef.current = false;
-  }, [captureMode, clearTimers]);
+  }, [cameraCurtain, captureMode, clearTimers, guideOpacity]);
 
   const restartCameraSession = useCallback(() => {
     const next = cameraSessionIdRef.current + 1;
@@ -214,20 +222,39 @@ export default function TimedCaptureCamera({
   }
 
   function beginCountdown() {
-    if (!canStartCapture(stage, cameraReady, capturePromiseRef.current)) return;
+    if (!canStartCapture(stage, cameraReady, capturePromiseRef.current) || countdownIntervalRef.current) return;
     clearTimers();
-    setCountdown(countdownSec);
+    const operationId = operationIdRef.current;
+    let secondsLeft = countdownSec;
+    guideOpacity.setValue(1);
+    setCountdown(secondsLeft);
     setStage('countdown');
+    playNavigationHaptic();
+
+    function startCapture() {
+      if (operationIdRef.current !== operationId || !cameraActiveRef.current || !mountedRef.current) return;
+      void performCapture();
+    }
+
     countdownIntervalRef.current = setInterval(() => {
-      setCountdown(previous => {
-        if (previous <= 1) {
-          if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-          countdownIntervalRef.current = null;
-          void performCapture();
-          return 0;
-        }
-        return previous - 1;
-      });
+      secondsLeft -= 1;
+      if (secondsLeft > 0) {
+        setCountdown(secondsLeft);
+        return;
+      }
+      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+      if (reduceMotion) {
+        startCapture();
+        return;
+      }
+      Animated.timing(guideOpacity, { toValue: 0, duration: 220, useNativeDriver: true })
+        .start(({ finished }) => {
+          if (!finished || operationIdRef.current !== operationId) return;
+          cameraCurtain.setValue(1);
+          startCapture();
+          Animated.timing(cameraCurtain, { toValue: 0, duration: 220, useNativeDriver: true }).start();
+        });
     }, 1000);
   }
 
@@ -240,6 +267,7 @@ export default function TimedCaptureCamera({
     const operationId = operationIdRef.current + 1;
     operationIdRef.current = operationId;
     capturePromiseRef.current = true;
+    playNavigationHaptic();
 
     if (captureMode === 'photo') {
       setStage('capturing_photo');
@@ -256,6 +284,7 @@ export default function TimedCaptureCamera({
           captureMetadata: captureMetadataForFacing(facing),
         });
         setStage('review');
+        playNavigationHaptic();
       } catch {
         if (!shouldCommitCaptureOperation(operationIdRef.current, operationId)) return;
         capturePromiseRef.current = false;
@@ -288,6 +317,7 @@ export default function TimedCaptureCamera({
         captureMetadata: captureMetadataForFacing(facing),
       });
       setStage('review');
+      playNavigationHaptic();
     } catch {
       if (!shouldCommitCaptureOperation(operationIdRef.current, operationId)) return;
       clearTimers();
@@ -328,10 +358,9 @@ export default function TimedCaptureCamera({
   const cameraVisible = ['setup', 'countdown', 'recording', 'capturing_photo'].includes(stage);
   const progress = stage === 'recording' ? 1 - remaining / Math.max(1, durationSec) : 0;
   const viewLabel = dion.viewLabel.replace('lateral', 'side').replace('frontal', 'front').replace('posterior', 'back');
-  const requiredJoints = dion.mustBeVisible.slice(0, 5).join(', ');
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={closeSafely}>
+    <Modal visible={visible} animationType="fade" presentationStyle="fullScreen" onShow={playNavigationHaptic} onRequestClose={closeSafely}>
       <View style={s.root}>
         {stage === 'requesting_permission' ? (
           <View style={s.centerWrap}><Text style={s.permissionTxt}>Preparing camera preview…</Text></View>
@@ -400,11 +429,8 @@ export default function TimedCaptureCamera({
 
             {stage === 'setup' ? (
               <View style={[s.setupPanel, { bottom: insets.bottom + spacing.md }]}>
-                <Text style={s.setupHeading}>Position the phone before you start</Text>
-                <Text style={s.setupText}>Keep your full body visible, including your head and both feet. Keep the phone stable and use the required direct view.</Text>
-                {requiredJoints ? <Text style={s.setupMeta}>Visible joints: {requiredJoints}</Text> : null}
-                <Text style={s.setupMeta}>Dion reference: match the {viewLabel.toLowerCase()} framing without covering the live preview.</Text>
-                <Text style={s.setupMeta}>{captureMode === 'video' ? `${durationSec}-second recording` : 'Automatic photo'} · {facing === 'front' ? 'Front camera' : 'Rear camera'} · saved unmirrored</Text>
+                <Text style={s.setupHeading}>Frame your full body</Text>
+                <Text style={s.setupMeta}>{facing === 'front' ? 'Front camera' : 'Rear camera'} · {captureMode === 'video' ? `${durationSec}s clip` : 'Photo'}</Text>
                 <Pressable style={[s.captureBtn, !cameraReady && s.disabled]} onPress={beginCountdown} disabled={!cameraReady}>
                   <Ionicons name={captureMode === 'video' ? 'videocam' : 'camera'} size={20} color={C.onPrimary} />
                   <Text style={s.primaryBtnTxt}>{captureMode === 'video' ? 'Start Recording' : 'Take Photo'}</Text>
@@ -413,9 +439,21 @@ export default function TimedCaptureCamera({
             ) : null}
 
             {stage === 'countdown' ? (
-              <View style={s.countdownWrap} pointerEvents="none">
-                <Text style={s.countdownDigit}>{countdown}</Text>
-                <Text style={s.countdownHint}>Get into position…</Text>
+              <View style={s.guideBackdrop}>
+                <Animated.View style={[s.guideContent, { opacity: guideOpacity }]}>
+                  <Text style={s.countdownHint}>{title} · {viewLabel}</Text>
+                  {dion.primary.image ? (
+                    <Image source={dion.primary.image} style={s.guideImage} resizeMode="contain"
+                      accessibilityIgnoresInvertColors accessibilityLabel={dion.primary.alt} />
+                  ) : (
+                    <Text style={s.countdownHint}>Keep your head and feet in frame.</Text>
+                  )}
+                  <Text style={s.countdownDigit} accessibilityLabel={`${countdown} seconds`}>{countdown}</Text>
+                </Animated.View>
+                <Pressable style={[s.guideCancel, { bottom: insets.bottom + spacing.sm }]} onPress={cancelActiveCapture}
+                  accessibilityRole="button">
+                  <Text style={s.countdownHint}>Cancel</Text>
+                </Pressable>
               </View>
             ) : null}
 
@@ -430,6 +468,7 @@ export default function TimedCaptureCamera({
                 <View style={s.progressTrack}><View style={[s.progressFill, { width: `${Math.min(100, progress * 100)}%` }]} /></View>
               </View>
             ) : null}
+            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, s.blackCurtain, { opacity: cameraCurtain }]} />
           </View>
         ) : null}
 
@@ -469,12 +508,16 @@ function makeStyles(C: Palette) {
     overlaySub: { color: 'rgba(255,255,255,0.78)', fontSize: FontSize.xs, textTransform: 'capitalize' },
     setupPanel: { position: 'absolute', left: spacing.md, right: spacing.md, bottom: spacing.xxl, borderRadius: Radius.md, backgroundColor: 'rgba(0,0,0,0.7)', padding: spacing.md, gap: spacing.xs },
     setupHeading: { color: '#fff', fontSize: FontSize.base, fontWeight: FontWeight.bold },
-    setupText: { color: 'rgba(255,255,255,0.88)', fontSize: FontSize.sm, lineHeight: 19 },
     setupMeta: { color: 'rgba(255,255,255,0.7)', fontSize: FontSize.xs, lineHeight: 16 },
     captureBtn: { marginTop: spacing.sm, backgroundColor: C.primary, borderRadius: Radius.sm, paddingVertical: spacing.md, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm },
     disabled: { opacity: 0.45 },
     countdownWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: 'rgba(0,0,0,0.15)' },
-    countdownDigit: { color: '#fff', fontSize: 96, fontWeight: FontWeight.black },
+    guideBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: '#000', paddingBottom: 65 },
+    guideContent: { flex: 1, padding: spacing.md, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
+    guideImage: { flex: 1, width: '100%', minHeight: 0 },
+    guideCancel: { position: 'absolute', alignSelf: 'center', minHeight: 44, paddingHorizontal: spacing.md, justifyContent: 'center' },
+    blackCurtain: { backgroundColor: '#000' },
+    countdownDigit: { color: '#fff', fontSize: 80, fontWeight: FontWeight.black, fontVariant: ['tabular-nums'] },
     countdownHint: { color: '#fff', fontSize: FontSize.base, fontWeight: FontWeight.bold },
     recordingWrap: { position: 'absolute', bottom: 0, left: 0, right: 0, padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.sm, backgroundColor: 'rgba(0,0,0,0.38)' },
     recDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#E0453D', alignSelf: 'center' },

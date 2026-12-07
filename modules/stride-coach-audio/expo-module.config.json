@@ -1,0 +1,8 @@
+{
+  "platforms": ["apple"],
+  "apple": {
+    "modules": ["StrideCoachAudioModule"],
+    "podspecPath": "ios/StrideCoachAudio.podspec",
+    "swiftModuleName": "StrideCoachAudio"
+  }
+}

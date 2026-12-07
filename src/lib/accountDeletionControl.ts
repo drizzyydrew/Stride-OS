@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountAsyncStorage, initializeLocalAccountSlots, isLocalAccountSwitchFenced, localAccountKey, localAccountMediaRoot } from './localAccountSlots';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { accountStorageBarrier, runLocalAccountCleanup } from './localAccountCleanup';
@@ -23,15 +23,15 @@ let writes: Promise<unknown> = Promise.resolve();
 let cleanup: Promise<void> | null = null;
 const secure = {
   getItem: async (key: string) => Platform.OS === 'web'
-    ? key === ACCOUNT_DELETION_CONTROL_KEY ? null : globalThis.localStorage?.getItem(key) ?? null : SecureStore.getItemAsync(key),
+    ? key === ACCOUNT_DELETION_CONTROL_KEY ? null : globalThis.localStorage?.getItem(key) ?? null : SecureStore.getItemAsync(localAccountKey(key)),
   setItem: async (key: string, value: string) => {
     if (Platform.OS === 'web') {
       if (key === ACCOUNT_DELETION_CONTROL_KEY) throw new Error('Secure deletion receipts require the native app');
       if (!globalThis.localStorage) throw new Error('Secure receipt storage is unavailable');
       globalThis.localStorage.setItem(key, value);
-    } else await SecureStore.setItemAsync(key, value);
+    } else await SecureStore.setItemAsync(localAccountKey(key), value);
   },
-  removeItem: async (key: string) => { if (Platform.OS === 'web') globalThis.localStorage?.removeItem(key); else await SecureStore.deleteItemAsync(key); },
+  removeItem: async (key: string) => { if (Platform.OS === 'web') globalThis.localStorage?.removeItem(key); else await SecureStore.deleteItemAsync(localAccountKey(key)); },
 };
 
 function decode(raw: string): DeletionControlRecord {
@@ -48,7 +48,7 @@ function publish(mode: DeletionControlSnapshot['mode'], error: string | null = n
   state = { mode, request: record?.request ?? null, ownerUserId: record?.ownerUserId ?? null, error };
   listeners.forEach(fn => fn());
 }
-setLocalOwnerAccessGuard(() => state.mode === 'open');
+setLocalOwnerAccessGuard(() => state.mode === 'open' && !isLocalAccountSwitchFenced());
 configureLocalOwnerBootstrap(initializeAccountDeletionControl);
 export const accountDeletionControl = { getSnapshot: () => state, subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; } };
 
@@ -92,16 +92,19 @@ async function verifyCredentials() {
 async function mediaPaths() {
   const fs = await import('expo-file-system/legacy');
   if (!fs.documentDirectory || !fs.cacheDirectory) throw new Error('App-owned media storage is not available to verify');
-  const reports = (await fs.readDirectoryAsync(fs.cacheDirectory)).filter(name => /^strideos-[a-z0-9_-]+\.png$/i.test(name));
-  return { fs, paths: [...ACCOUNT_DOCUMENT_DIRS.map(dir => `${fs.documentDirectory}${dir}/`), ...ACCOUNT_CACHE_DIRS.map(dir => `${fs.cacheDirectory}${dir}/`),
-    ...reports.map(name => `${fs.cacheDirectory}${name}`)] };
+  const documentRoot = localAccountMediaRoot(fs.documentDirectory);
+  const cacheRoot = localAccountMediaRoot(fs.cacheDirectory);
+  const reports = cacheRoot === fs.cacheDirectory || (await fs.getInfoAsync(cacheRoot)).exists
+    ? (await fs.readDirectoryAsync(cacheRoot)).filter(name => /^strideos-[a-z0-9_-]+\.png$/i.test(name)) : [];
+  return { fs, paths: [...ACCOUNT_DOCUMENT_DIRS.map(dir => `${documentRoot}${dir}/`), ...ACCOUNT_CACHE_DIRS.map(dir => `${cacheRoot}${dir}/`),
+    ...reports.map(name => `${cacheRoot}${name}`)] };
 }
 async function verifyMedia() {
   const { fs, paths } = await mediaPaths();
   for (const path of paths) if ((await fs.getInfoAsync(path)).exists) throw new Error('App-owned media remains. Cleanup will retry.');
 }
 async function verifyAbsent(owner: string) {
-  if (accountCleanupKeys(await AsyncStorage.getAllKeys(), owner).length) throw new Error('Local account records remain. Cleanup will retry.');
+  if (accountCleanupKeys(await accountAsyncStorage.getAllKeys(), owner).length) throw new Error('Local account records remain. Cleanup will retry.');
   await verifyCredentials();
   await verifyMedia();
 }
@@ -110,6 +113,7 @@ export function initializeAccountDeletionControl(): Promise<void> {
   if (bootstrap) return bootstrap;
   bootstrap = (async () => {
     try {
+      await initializeLocalAccountSlots();
       const raw = await secure.getItem(ACCOUNT_DELETION_CONTROL_KEY);
       record = raw ? decode(raw) : null;
       if (!record || record.phase === 'released') { publish('open'); return; }
@@ -213,8 +217,8 @@ export function completeLocalAccountCleanup(): Promise<void> {
         const [strava, supabase] = await Promise.all([import('./strava'), import('./supabase')]);
         await Promise.all([accountStorageBarrier.drain(), strava.drainStravaCredentialWrites(), supabase.drainSupabaseCredentialWrites()]);
       },
-      keys: async () => [...await AsyncStorage.getAllKeys()],
-      removeKey: key => AsyncStorage.removeItem(key), readKey: key => AsyncStorage.getItem(key),
+      keys: async () => [...await accountAsyncStorage.getAllKeys()],
+      removeKey: key => accountAsyncStorage.removeItem(key), readKey: key => accountAsyncStorage.getItem(key),
       removeCredentials: async () => { for (const key of await sessionKeys()) await secure.removeItem(key); },
       verifyCredentials,
       removeMedia: async () => { const { fs, paths } = await mediaPaths(); for (const path of paths) await fs.deleteAsync(path, { idempotent: true }); },

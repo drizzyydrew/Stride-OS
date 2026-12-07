@@ -1,10 +1,11 @@
 import Button from '../../../src/components/ui/Button';
 import { assertProAccess, requireProAccess } from '../../../src/lib/pro-access';
 import FeatureTourScrollView from '../../../src/components/featureTour/FeatureTourScrollView';
-import { LegacyBackControl } from '../../../src/components/layout/NavigationEscape';
+import Animated, { FadeIn, FadeInDown, ReduceMotion } from 'react-native-reanimated';
+import { LegacyBackControl, useFixedBackAction } from '../../../src/components/layout/NavigationEscape';
 import Modal from '../../../src/components/ui/RecoverableModal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { Alert, AppState, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,6 +18,8 @@ import WatchConnectionStatus, { useWatchStartRequest } from '../../../src/compon
 import { createWatchStartCoordinator } from '../../../src/utils/watchAvailability';
 import GpsSignalChip from '../../../src/components/activity/GpsSignalChip';
 import RaceEventPicker from '../../../src/components/activity/RaceEventPicker';
+import RunningAutoPauseControl from '../../../src/components/running/RunningAutoPauseControl';
+import { playNavigationHaptic } from '../../../src/components/layout/PageMotion';
 import type { RaceEventSnapshot } from '../../../src/types/raceLink';
 import { createRaceActivityLink, raceEventSnapshot } from '../../../src/utils/raceLink';
 import { todayDateOnly } from '../../../src/utils/dateOnly';
@@ -488,6 +491,7 @@ function PlanTab() {
   const notTodayLogIds = useCustomWorkoutStore(s => s.notTodayLogIds);
   const markNotToday = useCustomWorkoutStore(s => s.markNotToday);
   const restoreLegacyLogToday = useCustomWorkoutStore(s => s.restoreLegacyLogToday);
+  const [showAllSavedRuns, setShowAllSavedRuns] = useState(false);
   const customRuns = useCustomWorkoutStore(s => s.customRuns);
   const selectedTodayCustomRunId = useCustomWorkoutStore(s => s.selectedTodayCustomRunId);
   const selectedTodayDate = useCustomWorkoutStore(s => s.selectedTodayDate);
@@ -762,7 +766,7 @@ function PlanTab() {
         <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
           <Text style={[styles.cardLabel, { color: C.textDim }]}>SAVED CUSTOM RUNS</Text>
           <View style={{ gap: 8, marginTop: 8 }}>
-            {customRuns.slice(0, 5).map(run => (
+            {(showAllSavedRuns ? customRuns : customRuns.slice(0, 5)).map(run => (
               <View
                 key={run.id}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 9, paddingHorizontal: 10, borderRadius: 8, backgroundColor: C.cardAlt }}
@@ -777,8 +781,16 @@ function PlanTab() {
                   <Text style={{ color: C.textMuted, fontSize: 11, marginTop: 2 }}>{run.durationMinutes} min · {run.distanceMiles.toFixed(2)} mi · Select for today</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
+                  onPress={() => router.push({ pathname: '/(tabs)/training/run-creator', params: { editId: run.id } })}
+                  style={styles.savedRunAction}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${run.name} in Build a Run`}
+                >
+                  <Ionicons name="create-outline" size={18} color={C.primary} />
+                </TouchableOpacity>
+                <TouchableOpacity
                   onPress={() => confirmDeleteCustomRun(run.id, run.name)}
-                  hitSlop={10}
+                  style={styles.savedRunAction}
                   accessibilityRole="button"
                   accessibilityLabel={`Delete ${run.name}`}
                 >
@@ -786,6 +798,11 @@ function PlanTab() {
                 </TouchableOpacity>
               </View>
             ))}
+            {customRuns.length > 5 ? (
+              <Button label={showAllSavedRuns ? 'Show fewer workouts' : `Show all ${customRuns.length} workouts`}
+                variant="tertiary" size="sm" expanded={showAllSavedRuns}
+                onPress={() => setShowAllSavedRuns(value => !value)} />
+            ) : null}
           </View>
         </View>
       ) : null}
@@ -862,10 +879,12 @@ function liveRunCompletionKey(
   return runCompletionKey(workoutInstanceId, startedAt);
 }
 
-function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activityRunMode }: {
+function ActiveTab({ onFinished, onOpenRoutes, fullScreen = false, requestedSessionId, requestedCustomRunId, activityRunMode }: {
   onFinished?: (activityId?: string) => void;
+  onOpenRoutes?: () => void;
   fullScreen?: boolean;
   requestedSessionId?: string;
+  requestedCustomRunId?: string;
   activityRunMode?: string;
 }) {
   const C = useColors();
@@ -961,15 +980,15 @@ function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activit
     : activeScheduled.activeTodayRun;
   const todayPlannedSession = isActive
     ? (activeScheduledSessionId ? activeScheduled.getSessionById(activeScheduledSessionId) : null)
-    : requestedSession;
+    : requestedCustomRunId ? null : requestedSession;
   const todayPlannedWorkout = todayPlannedSession?.richWorkout ?? null;
   const todayYMD = toYMD(new Date());
   const customRuns = useCustomWorkoutStore(s => s.customRuns);
   const selectedTodayCustomRunId = useCustomWorkoutStore(s => s.selectedTodayCustomRunId);
   const selectedTodayDate = useCustomWorkoutStore(s => s.selectedTodayDate);
-  const selectedCustomRun = !activityRunMode && !requestedSessionId && selectedTodayDate === todayYMD
-    ? customRuns.find(run => run.id === selectedTodayCustomRunId) ?? null
-    : null;
+  const selectedRunId = requestedCustomRunId
+    ?? (!activityRunMode && !requestedSessionId && selectedTodayDate === todayYMD ? selectedTodayCustomRunId : null);
+  const selectedCustomRun = customRuns.find(run => run.id === selectedRunId) ?? null;
   const selectedCustomWorkout = useMemo(
     () => selectedCustomRun ? customRunToRichWorkout(selectedCustomRun) : null,
     [selectedCustomRun],
@@ -986,6 +1005,21 @@ function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activit
   const detachRouteFromToday = useRouteStore(s => s.detachRouteFromToday);
   const reverseAttachedRoute = useRouteStore(s => s.reverseAttachedRoute);
   const liveSensorReadings = useLiveSensorStore(s => s.readings);
+  const [runOptionsOpen, setRunOptionsOpen] = useState(false);
+  const openRunOptions = () => {
+    playNavigationHaptic();
+    setRunOptionsOpen(true);
+  };
+  const closeRunOptions = useCallback(() => setRunOptionsOpen(false), []);
+  useFixedBackAction(runOptionsOpen ? closeRunOptions : undefined);
+  useEffect(() => {
+    if (!runOptionsOpen) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeRunOptions();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [closeRunOptions, runOptionsOpen]);
   const [showRouteActions, setShowRouteActions] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [watchStatus, setWatchStatus] = useState<StrideWatchStatus>(() => getStrideWatchStatus());
@@ -993,7 +1027,7 @@ function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activit
   const [permission, setPermission] = useState<TrackingPermissionState>({ foreground: 'unknown', background: 'unknown' });
   const [turnGuidance, setTurnGuidance] = useState<RouteGuidancePlan | null>(null);
   const [turnGuidanceProgress, setTurnGuidanceProgress] = useState<RouteGuidanceProgress | null>(null);
-  const [pendingMode, setPendingMode] = useState<RunMode>(() => (requestedSessionId || selectedCustomWorkout ? 'workout' : 'quick'));
+  const [pendingMode, setPendingMode] = useState<RunMode>(() => (requestedSessionId || requestedCustomRunId || selectedCustomWorkout ? 'workout' : 'quick'));
   useEffect(() => {
     if (isActive || !raceParams.raceId || selectedRaceParam.current === raceParams.raceId) return;
     const event = raceEvents.find(item => item.id === raceParams.raceId);
@@ -1001,12 +1035,11 @@ function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activit
     selectedRaceParam.current = event.id;
     setPendingRaceEvent(event); setPendingMode('race');
   }, [isActive, raceEvents, raceParams.raceId]);
-  // "Save & use today" from the builder selects a custom run for today; the
-  // Active tab must then be ready to run it, not fall back to Quick Start.
+  // An explicit library preview takes precedence over the daily selection.
   useEffect(() => {
-    if ((requestedSessionId || selectedCustomWorkout?.id) && !isActive && !raceParams.raceId) setPendingMode('workout');
-  }, [requestedSessionId, selectedCustomWorkout?.id, isActive, raceParams.raceId]);
-  const requestedWorkoutUnavailable = Boolean(requestedSessionId && pendingMode === 'workout' && !workoutForStart && !runWalkForStart);
+    if ((requestedSessionId || requestedCustomRunId || selectedCustomWorkout?.id) && !isActive && !raceParams.raceId) setPendingMode('workout');
+  }, [requestedSessionId, requestedCustomRunId, selectedCustomWorkout?.id, isActive, raceParams.raceId]);
+  const requestedWorkoutUnavailable = Boolean((requestedSessionId || requestedCustomRunId) && pendingMode === 'workout' && !workoutForStart && !runWalkForStart);
   const [pendingEnvironment, setPendingEnvironment] = useState<RunEnvironment>(() => activityRunMode ? 'outdoor' : lastEnvironmentPreference);
   useEffect(() => {
     if (activityRunMode && !isActive) {
@@ -1210,7 +1243,9 @@ function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activit
 
   async function start(confirmedRaceDate?: string) {
     if (requestedWorkoutUnavailable) {
-      Alert.alert('Workout unavailable', 'Check Calendar for the latest schedule, or choose another run mode.');
+      Alert.alert('Workout unavailable', requestedCustomRunId
+        ? 'Open your saved workouts to choose a run.'
+        : 'Check Calendar for the latest schedule, or choose another run mode.');
       return;
     }
     if (!activeSessionStoresHydrated()) {
@@ -1320,6 +1355,10 @@ function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activit
     }
     if (customStartLease) {
       if (!ownerLeaseIsCurrent(customStartLease, true)) return;
+      if (selectedCustomRun && !useCustomWorkoutStore.getState().customRuns.includes(selectedCustomRun)) {
+        Alert.alert('Workout changed', 'Review the current workout before starting.');
+        return;
+      }
       try { assertProAccess('custom-workouts'); }
       catch (error) { Alert.alert('StrideOS Pro', error instanceof Error ? error.message : 'Membership could not be verified.'); return; }
     }
@@ -2267,26 +2306,110 @@ function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activit
     );
   }
 
-  // Idle setup with Indoor selected: never mount the map (it requests
-  // location permission via showsUserLocation) — show a neutral placeholder.
-  const showIndoorSetupPlaceholder = runState === 'idle' && pendingEnvironment === 'indoor';
+  const idleSetup = runState === 'idle';
+  const setupIsOutdoor = pendingEnvironment === 'outdoor';
+  const showMap = !idleSetup || setupIsOutdoor;
+  const setupTitle = pendingMode === 'workout' ? workoutForStart?.title ?? todayPlannedSession?.title ?? 'Workout'
+    : RUN_MODE_OPTIONS.find(option => option.key === pendingMode)?.label;
+  const startLabel = pendingMode === 'race' ? 'Start race'
+    : pendingMode === 'quick' && activityRunMode !== 'run_walk' ? 'Quick start' : 'Start run';
+
+  const voiceControls = (
+    <>
+      <TouchableOpacity
+        style={[styles.voiceDisclosure, { backgroundColor: C.cardAlt, borderColor: C.border }]}
+        onPress={() => setVoicePanelOpen(open => !open)}
+        activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: voicePanelOpen }}
+        accessibilityLabel="Voice coaching controls"
+      >
+        <View>
+          <Text style={[styles.metricLabel, { color: C.textDim }]}>VOICE COACHING</Text>
+          <Text style={[styles.voiceDisclosureText, { color: C.text }]}>
+            {RUN_VOICE_OPTIONS.filter(option => shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, option.key)).length} cues on{(runState === 'idle' ? pendingEnvironment : environment) === 'outdoor' && shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, 'pace') ? ` · splits every ${voiceDistanceUpdateInterval === 'half' ? '0.5' : '1'} ${imp ? 'mi' : 'km'}` : ''}
+          </Text>
+        </View>
+        <Ionicons name={voicePanelOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.primary} />
+      </TouchableOpacity>
+      <DisclosureBody open={voicePanelOpen}>
+        <View style={[styles.voicePanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
+          {RUN_VOICE_OPTIONS.map(option => (
+            <View key={option.key} style={[styles.voiceRow, { borderBottomColor: C.border }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.voiceLabel, { color: C.text }]}>{option.label}</Text>
+                <Text style={[styles.voiceDetail, { color: C.textMuted }]}>{option.detail}</Text>
+              </View>
+              <Switch
+                value={shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, option.key)}
+                disabled={!voiceCueModeAllows(voiceCueMode, option.key)}
+                onValueChange={enabled => setVoiceCuePreference(option.key, enabled)}
+                trackColor={{ false: C.border, true: C.primaryDim }}
+                thumbColor={shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, option.key) ? C.primary : C.textMuted}
+              />
+            </View>
+          ))}
+          <View style={[styles.voiceRow, { borderBottomColor: C.border }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.voiceLabel, { color: C.text }]}>Announce auto-pause</Text>
+              <Text style={[styles.voiceDetail, { color: C.textMuted }]}>Say “pausing workout” when movement stops.</Text>
+            </View>
+            <Switch
+              value={announceAutoPause}
+              onValueChange={setAnnounceAutoPause}
+              trackColor={{ false: C.border, true: C.primaryDim }}
+              thumbColor={announceAutoPause ? C.primary : C.textMuted}
+            />
+          </View>
+          <View style={styles.voiceRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.voiceLabel, { color: C.text }]}>Announce auto-resume</Text>
+              <Text style={[styles.voiceDetail, { color: C.textMuted }]}>Say “resuming workout” when movement resumes.</Text>
+            </View>
+            <Switch
+              value={announceAutoResume}
+              onValueChange={setAnnounceAutoResume}
+              trackColor={{ false: C.border, true: C.primaryDim }}
+              thumbColor={announceAutoResume ? C.primary : C.textMuted}
+            />
+          </View>
+          <TouchableOpacity
+            style={[styles.inlineDetailButton, { backgroundColor: C.card, borderColor: C.border }]}
+            onPress={() => router.push({ pathname: '/(tabs)/training/hydration', params: { view: 'reminders' } })}
+            accessibilityRole="button"
+            accessibilityLabel="Open hydration reminder settings"
+          >
+            <Text style={[styles.inlineDetailText, { color: C.text }]}>Hydration + Fuel Timing</Text>
+            <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
+          </TouchableOpacity>
+        </View>
+      </DisclosureBody>
+    </>
+  );
+  const watchControls = (
+        <View style={[styles.watchStatusPanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
+          {watchConnection}
+          {__DEV__ && showWatchSyncDetails ? <WatchStatusDiagnostics status={{ ...watchStatus, lastError: null }} mutedColor={C.textMuted} warningColor={C.warning} detailed /> : null}
+        </View>
+  );
 
   return (
-    <FeatureTourScrollView
-      key={`setup:${pendingEnvironment}:${runState === 'idle' ? 'idle' : 'session'}`}
-      style={{ flex: 1, backgroundColor: panelBg }}
-      contentContainerStyle={[styles.activeIdleContent, { paddingTop: fullScreen ? insets.top : 0, paddingBottom: (fullScreen ? insets.bottom : 0) + LAYOUT.screenPadBottom }]}
-      showsVerticalScrollIndicator={false}
-    >
-      <FeatureTourTarget targetId="running.live" style={styles.activeMapShellIdle}>
-        {showIndoorSetupPlaceholder ? (
-          <View style={[styles.activeRunMapFill, { alignItems: 'center', justifyContent: 'center', backgroundColor: softPanelBg }]}>
-            <Ionicons name="walk-outline" size={40} color={C.textMuted} />
-            <Text style={[styles.mapOverlayTitle, { color: C.text, marginTop: spacing.sm }]}>Indoor (Treadmill) selected</Text>
-            <Text style={[styles.mapOverlayCopy, { color: C.textMuted }]}>No GPS or map for this run.</Text>
-          </View>
-        ) : (
-          <>
+    <View style={[styles.activeRunRoot, { backgroundColor: panelBg }]}>
+      <FeatureTourScrollView
+        key={`setup:${pendingEnvironment}:${runState === 'idle' ? 'idle' : 'session'}`}
+        style={{ flex: 1 }}
+        contentContainerStyle={[styles.activeIdleContent, { paddingTop: fullScreen ? insets.top : 0, paddingBottom: (fullScreen ? insets.bottom : 0) + LAYOUT.screenPadBottom }]}
+        showsVerticalScrollIndicator={false}
+        scrollEnabled={!runOptionsOpen}
+        accessibilityElementsHidden={runOptionsOpen}
+        importantForAccessibility={runOptionsOpen ? 'no-hide-descendants' : 'auto'}
+      >
+        {showMap ? (
+          <FeatureTourTarget targetId="running.live" style={[
+            styles.activeMapShellIdle,
+            idleSetup ? styles.setupMap : {},
+            { backgroundColor: softPanelBg, borderColor: C.border },
+          ]}>
             {mapNode(isActive)}
             <View style={styles.mapToolStack}>
               <TouchableOpacity
@@ -2308,368 +2431,83 @@ function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activit
                 <Ionicons name="layers-outline" size={19} color={mapType === 'hybrid' ? C.primary : C.text} />
               </TouchableOpacity>
             </View>
-          </>
-        )}
-        {!showIndoorSetupPlaceholder && permission.background !== 'granted' ? (
-          <View style={[styles.mapOverlay, { backgroundColor: mode === 'light' ? C.card : C.cardElevated }]}>
-            <Ionicons name="location-outline" size={32} color={C.accent} />
-            <Text style={[styles.mapOverlayTitle, { color: C.text }]}>
-              Enable background location
-            </Text>
-            <Text style={[styles.mapOverlayCopy, { color: C.textMuted }]}>
-              This keeps recording when the phone locks. In Settings &gt; StrideOS &gt; Location, choose Always and enable Precise Location. GPS recording works without cellular service.
-            </Text>
-            <TouchableOpacity
-              style={[styles.mapOverlayBtn, { backgroundColor: C.primary }]}
-              onPress={async () => setPermission(await requestTrackingPermissionState())}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.mapOverlayButtonText, { color: C.onPrimary }]}>Enable GPS Tracking</Text>
-            </TouchableOpacity>
-          </View>
+          </FeatureTourTarget>
         ) : null}
-      </FeatureTourTarget>
-
-      <FeatureTourTarget targetId="running.voice" style={[styles.runControlPanel, styles.runControlPanelFlow, { backgroundColor: panelBg, borderTopColor: C.border, paddingBottom: spacing.md }]}>
-        <RunPrimaryMetrics time={fmt(elapsed)} distance={distStr} unit={distUnit} />
-        <View style={[styles.runDivider, { backgroundColor: C.border }]} />
-        <View style={styles.runSecondaryRow}>
-          {secondaryMetrics.map(metric => (
-            <RunStat key={metric.label} {...metric} color={C.text} muted={C.textMuted} />
-          ))}
-        </View>
-        <TouchableOpacity
-          style={[styles.voiceDisclosure, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-          onPress={() => setVoicePanelOpen(open => !open)}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: voicePanelOpen }}
-          accessibilityLabel="Voice coaching controls"
-        >
-          <View>
-            <Text style={[styles.metricLabel, { color: C.textDim }]}>VOICE COACHING</Text>
-            <Text style={[styles.voiceDisclosureText, { color: C.text }]}>
-              {RUN_VOICE_OPTIONS.filter(option => shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, option.key)).length} cues on{environment === 'outdoor' && shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, 'pace') ? ` · splits every ${voiceDistanceUpdateInterval === 'half' ? '0.5' : '1'} ${imp ? 'mi' : 'km'}` : ''}
-            </Text>
-          </View>
-          <Ionicons name={voicePanelOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.primary} />
-        </TouchableOpacity>
-        <DisclosureBody open={voicePanelOpen}>
-          <View style={[styles.voicePanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
-            {RUN_VOICE_OPTIONS.map(option => (
-              <View key={option.key} style={[styles.voiceRow, { borderBottomColor: C.border }]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.voiceLabel, { color: C.text }]}>{option.label}</Text>
-                  <Text style={[styles.voiceDetail, { color: C.textMuted }]}>{option.detail}</Text>
-                </View>
-                <Switch
-                  value={shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, option.key)}
-                  disabled={!voiceCueModeAllows(voiceCueMode, option.key)}
-                  onValueChange={enabled => setVoiceCuePreference(option.key, enabled)}
-                  trackColor={{ false: C.border, true: C.primaryDim }}
-                  thumbColor={shouldSpeakVoiceCue(voiceCueMode, voiceCuePreferences, option.key) ? C.primary : C.textMuted}
-                />
-              </View>
-            ))}
-            <View style={[styles.voiceRow, { borderBottomColor: C.border }]}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.voiceLabel, { color: C.text }]}>Announce auto-pause</Text>
-                <Text style={[styles.voiceDetail, { color: C.textMuted }]}>Say “pausing workout” when movement stops.</Text>
-              </View>
-              <Switch
-                value={announceAutoPause}
-                onValueChange={setAnnounceAutoPause}
-                trackColor={{ false: C.border, true: C.primaryDim }}
-                thumbColor={announceAutoPause ? C.primary : C.textMuted}
-              />
-            </View>
-            <View style={styles.voiceRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.voiceLabel, { color: C.text }]}>Announce auto-resume</Text>
-                <Text style={[styles.voiceDetail, { color: C.textMuted }]}>Say “resuming workout” when movement resumes.</Text>
-              </View>
-              <Switch
-                value={announceAutoResume}
-                onValueChange={setAnnounceAutoResume}
-                trackColor={{ false: C.border, true: C.primaryDim }}
-                thumbColor={announceAutoResume ? C.primary : C.textMuted}
-              />
-            </View>
-            <TouchableOpacity
-              style={[styles.inlineDetailButton, { backgroundColor: C.card, borderColor: C.border }]}
-              onPress={() => router.push('/(tabs)/training/hydration' as never)}
-              accessibilityRole="button"
-              accessibilityLabel="Open hydration reminder settings"
-            >
-              <Text style={[styles.inlineDetailText, { color: C.text }]}>Hydration + Fuel Timing</Text>
-              <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
-            </TouchableOpacity>
-          </View>
-        </DisclosureBody>
-        <View style={[styles.watchStatusPanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
-          {watchConnection}
-          {__DEV__ && showWatchSyncDetails ? <WatchStatusDiagnostics status={{ ...watchStatus, lastError: null }} mutedColor={C.textMuted} warningColor={C.warning} detailed /> : null}
-        </View>
-        {environment === 'outdoor' ? (
-          <GpsSignalChip active={isActive} paused={isPaused} lastGoodFixAt={lastGoodFixAt} startedAt={startTime} />
-        ) : null}
-        {goalPanel}
-        {runState === 'active' && heartRateBpm ? (
-          <View style={styles.runStatusChipRow}>
-            <View style={[styles.runStatusChip, { backgroundColor: zoneToneColor + '22', borderColor: zoneToneColor }]}>
-              <Text style={[styles.runStatusChipText, { color: zoneToneColor }]}>{zoneStatus.label} · {zoneStatus.detail} · {heartRateSourceLabel}</Text>
-            </View>
-          </View>
-        ) : null}
-        {runState === 'idle' ? (
-          <>
-            {/* Run mode selector */}
-            <FeatureTourTarget targetId="running.options" style={styles.modeRow}>
-              {RUN_MODE_OPTIONS.map(option => {
-                const active = pendingMode === option.key;
-                return (
-                  <TouchableOpacity
-                    key={option.key}
-                    style={[
-                      styles.modeChip,
-                      {
-                        backgroundColor: active ? C.primaryDim : C.cardAlt,
-                        borderColor: active ? C.primary : C.border,
-                      },
-                    ]}
-                    onPress={() => setPendingMode(option.key)}
-                    activeOpacity={0.8}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${option.label} run mode`}
-                  >
-                    <Ionicons name={option.icon} size={16} color={active ? C.primary : C.textMuted} />
-                    <Text style={[styles.modeChipText, { color: active ? C.primary : C.textMuted }]}>{activityRunMode === 'run_walk' && option.key === 'quick' ? 'Run / Walk' : option.label}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </FeatureTourTarget>
-            <Text style={[styles.modeDesc, { color: C.textDim }]}>
-              {RUN_MODE_OPTIONS.find(o => o.key === pendingMode)?.desc}
-            </Text>
-
+        {idleSetup ? (
+          <View style={styles.setupControls}>
             {/* Outdoor / Indoor (Treadmill) toggle — applies to every run mode. */}
-            <View style={styles.modeRow}>
+            <View style={[styles.setupSegment, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
               {(['outdoor', 'indoor'] as const).map(env => {
                 const active = pendingEnvironment === env;
                 return (
                   <TouchableOpacity
                     key={env}
                     style={[
-                      styles.modeChip,
-                      { backgroundColor: active ? C.primaryDim : C.cardAlt, borderColor: active ? C.primary : C.border },
+                      styles.setupSegmentButton,
+                      { backgroundColor: active ? C.primaryDim : 'transparent' },
                     ]}
                     onPress={() => setPendingEnvironment(env)}
                     activeOpacity={0.8}
-                    accessibilityRole="button"
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
                     accessibilityLabel={env === 'outdoor' ? 'Outdoor GPS run' : 'Indoor treadmill run'}
                   >
                     <Ionicons name={env === 'outdoor' ? 'earth-outline' : 'walk-outline'} size={16} color={active ? C.primary : C.textMuted} />
                     <Text style={[styles.modeChipText, { color: active ? C.primary : C.textMuted }]}>
-                      {env === 'outdoor' ? 'Outdoor' : 'Indoor (Treadmill)'}
+                      {env === 'outdoor' ? 'Outdoor' : 'Treadmill'}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
-            {pendingEnvironment === 'indoor' ? (
-              <>
-                <Text style={[styles.modeDesc, { color: C.textDim }]}>
-                  No GPS, no map. Distance is labeled by source and can be corrected against the treadmill display when you finish.
-                </Text>
-                <Text style={[styles.modeDesc, { color: C.textMuted, marginTop: spacing.sm }]}>
-                  Where will your phone be during this workout?
-                </Text>
-                <View style={styles.modeRow}>
-                  {TREADMILL_PLACEMENT_OPTIONS.map(option => {
-                    const active = pendingTreadmillPlacement === option.key;
-                    return (
-                      <TouchableOpacity
-                        key={option.key}
-                        style={[
-                          styles.modeChip,
-                          { backgroundColor: active ? C.primaryDim : C.cardAlt, borderColor: active ? C.primary : C.border },
-                        ]}
-                        onPress={() => setPendingTreadmillPlacement(option.key)}
-                        activeOpacity={0.8}
-                        accessibilityRole="button"
-                        accessibilityLabel={option.label}
-                      >
-                        <Ionicons name={option.icon} size={16} color={active ? C.primary : C.textMuted} />
-                        <Text style={[styles.modeChipText, { color: active ? C.primary : C.textMuted }]}>{option.label}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-                <Text style={[styles.modeDesc, { color: C.textDim }]}>
-                  {TREADMILL_PLACEMENT_OPTIONS.find(option => option.key === pendingTreadmillPlacement)?.desc}
-                  {' '}
-                  Distance: {labelForMetricSource(pendingTreadmillAvailability.distance)}. Cadence: {labelForMetricSource(pendingTreadmillAvailability.cadence)}.
-                </Text>
-              </>
+            {setupIsOutdoor && permission.background !== 'granted' ? (
+              <Button label="Enable GPS for locked-screen tracking" icon="location-outline"
+                variant="tertiary" size="sm"
+                onPress={() => { void requestTrackingPermissionState().then(setPermission); }} />
             ) : null}
-
-            {/* Mode configuration */}
-            {pendingMode === 'time' ? (
-              <TouchableOpacity
-                style={[styles.goalConfigRow, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-                onPress={() => setGoalPickerFor('time')}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.goalConfigLabel, { color: C.textMuted }]}>Duration</Text>
-                <Text style={[styles.goalConfigValue, { color: C.text }]}>{goalMinutesInput} min ›</Text>
-              </TouchableOpacity>
+            {setupIsOutdoor && selectedRoute ? (
+              <Button label={selectedRoute.name} icon="map-outline" trailingIcon="chevron-forward"
+                variant="secondary" size="sm" onPress={() => setShowRouteActions(true)} />
             ) : null}
-            {pendingMode === 'distance' ? (
-              <TouchableOpacity
-                style={[styles.goalConfigRow, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-                onPress={() => setGoalPickerFor('distance')}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.goalConfigLabel, { color: C.textMuted }]}>Distance</Text>
-                <Text style={[styles.goalConfigValue, { color: C.text }]}>{goalMilesInput} {distUnit} ›</Text>
-              </TouchableOpacity>
+            {pendingMode !== 'quick' ? (
+              <Text style={[styles.setupCurrentMode, { color: C.textMuted }]}>{setupTitle}</Text>
             ) : null}
-            {pendingMode === 'race' ? (
-              <>
-                {activeAthleteId === 'athlete_default' ? <RaceEventPicker
-                  events={raceEvents} value={pendingRaceEvent?.id ?? null} onChange={setPendingRaceEvent} label="Race event · optional" /> : null}
-                {pendingRaceEvent ? <Text style={[styles.modeDesc, { color: C.textDim }]}>
-                  Start at the race start line. Finish race records your elapsed result; Stop race early keeps the run without a finish time.
-                </Text> : null}
-                <TouchableOpacity
-                  style={[styles.goalConfigRow, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-                  onPress={() => { if (!pendingRaceEvent) setGoalPickerFor('raceDist'); }}
-                  disabled={Boolean(pendingRaceEvent)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.goalConfigLabel, { color: C.textMuted }]}>Race distance</Text>
-                  <Text style={[styles.goalConfigValue, { color: C.text }]}>{pendingRaceEvent ? (pendingRaceEvent.distanceMeters / (imp ? 1609.344 : 1000)).toFixed(2) : raceMilesInput} {distUnit}{pendingRaceEvent ? '' : ' ›'}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.goalConfigRow, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-                  onPress={() => setGoalPickerFor('racePace')}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.goalConfigLabel, { color: C.textMuted }]}>Target pace</Text>
-                  <Text style={[styles.goalConfigValue, { color: C.text }]}>{paceLabel(racePaceSecInput)} {imp ? '/mi' : '/km'} ›</Text>
-                </TouchableOpacity>
-                <Text style={[styles.modeDesc, { color: C.textDim }]}>
-                  Goal finish ~{fmtClockDuration((pendingRaceEvent ? pendingRaceEvent.distanceMeters / (imp ? 1609.344 : 1000) : raceMilesInput) * racePaceSecInput)} · hydration every {plannerReminder.hydrationReminderIntervalMin} min · fuel every {plannerReminder.fuelReminderIntervalMin} min
-                </Text>
-              </>
-            ) : null}
-            {pendingMode === 'workout' ? (
-              workoutForStart || runWalkForStart ? (
-                <View style={[styles.workoutDetailCard, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
-                  <View style={{ flex: 1, gap: 6 }}>
-                    <Text style={[styles.goalConfigValue, { color: C.text }]}>{workoutForStart?.title ?? todayPlannedSession?.title}</Text>
-                    <Text style={[styles.goalConfigLabel, { color: C.textMuted }]}>
-                      {workoutForStart?.purpose ?? todayPlannedSession?.purpose}
-                    </Text>
-                    {runWalkForStart ? (
-                      <Text style={[styles.workoutDetailText, { color: C.textMuted }]}>
-                        {runWalkForStart.totalMinutes} min · {runWalkForStart.rounds} rounds · RPE {runWalkForStart.rpe}
-                      </Text>
-                    ) : workoutForStart ? (
-                      <Text style={[styles.workoutDetailText, { color: C.textMuted }]}>
-                        {workoutForStart.durationMinutes} min · Zone {workoutForStart.hrZoneTarget} · RPE {workoutForStart.rpeRange[0]}-{workoutForStart.rpeRange[1]}
-                      </Text>
-                    ) : null}
-                    <Text style={[styles.workoutDetailText, { color: C.textMuted }]} numberOfLines={2}>
-                      {(usingCustomWorkout ? undefined : todayPlannedSession?.mainSet) ?? workoutForStart?.mainSet.map(segment => segment.instructions).join(' ')}
-                    </Text>
-                    {!usingCustomWorkout && todayPlannedSession ? (
-                      <>
-                        <TouchableOpacity
-                          style={[styles.inlineDetailButton, { backgroundColor: C.card, borderColor: C.border }]}
-                          onPress={() => router.push({ pathname: '/(tabs)/training/workout-detail', params: { scheduledSessionId: todayPlannedSession?.scheduledSessionId } } as never)}
-                          accessibilityRole="button"
-                          accessibilityLabel="View workout details"
-                        >
-                          <Text style={[styles.inlineDetailText, { color: C.text }]}>View Workout Details</Text>
-                          <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={[styles.inlineCompletionButton, { backgroundColor: C.primary }]}
-                          onPress={() => {
-                            if (todayPlannedSession?.completedActivityId) {
-                              router.push({ pathname: '/(tabs)/activity/[activityId]', params: { activityId: todayPlannedSession.completedActivityId } } as never);
-                              return;
-                            }
-                            router.push({ pathname: '/(tabs)/activity/manual', params: { scheduledSessionId: todayPlannedSession?.scheduledSessionId, activityType: todayPlannedSession?.activityType, mode: 'complete' } } as never);
-                          }}
-                          accessibilityLabel={todayPlannedSession?.completedActivityId ? 'View completed running activity' : 'Log completion for scheduled running workout'}
-                          accessibilityRole="button"
-                        >
-                          <Text style={[styles.inlineCompletionText, { color: C.onPrimary }]}>
-                            {todayPlannedSession?.completedActivityId ? 'View Completed Activity' : 'Log Completion'}
-                          </Text>
-                        </TouchableOpacity>
-                      </>
-                    ) : (
-                      <TouchableOpacity
-                        style={[styles.inlineDetailButton, { backgroundColor: C.card, borderColor: C.border }]}
-                        onPress={() => router.push({ pathname: '/(tabs)/training/run-creator', params: { editId: selectedCustomRun?.id } } as never)}
-                        accessibilityRole="button"
-                        accessibilityLabel="Edit custom workout"
-                      >
-                        <Text style={[styles.inlineDetailText, { color: C.text }]}>Edit Custom Workout</Text>
-                        <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                </View>
-              ) : (
-                <View style={[styles.workoutDetailCard, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
-                  <Text style={[styles.goalConfigValue, { color: C.text }]}>
-                    {requestedSessionId ? 'Workout unavailable' : 'No workout selected'}
-                  </Text>
-                  <Text style={[styles.workoutDetailText, { color: C.textMuted }]}>
-                    {requestedSessionId ? 'Check Calendar for the latest schedule, or choose another run mode.'
-                      : 'Build a time, distance, pace, and HR-zone workout for outdoor runs or treadmill sessions.'}
-                  </Text>
-                  <TouchableOpacity
-                    style={[styles.inlineCompletionButton, { backgroundColor: C.primary }]}
-                    onPress={() => router.push(requestedSessionId ? '/(tabs)/calendar' : '/(tabs)/training/run-creator')}
-                    accessibilityRole="button"
-                  >
-                    <Text style={[styles.inlineCompletionText, { color: C.onPrimary }]}>{requestedSessionId ? 'Open Calendar' : 'Build Workout'}</Text>
-                  </TouchableOpacity>
-                </View>
-              )
-            ) : null}
-
             <FeatureTourTarget targetId="running.start">
-            <TouchableOpacity
-              style={[styles.startRunPill, { backgroundColor: C.primary }, requestedWorkoutUnavailable && { opacity: 0.45 }]}
-              disabled={requestedWorkoutUnavailable}
-              onPress={() => { void start(); }}
-              activeOpacity={0.82}
-              accessibilityRole="button"
-              accessibilityLabel="Start run"
-              accessibilityState={{ disabled: requestedWorkoutUnavailable }}
-            >
-              <Ionicons name="play" size={20} color={C.onPrimary} />
-              <Text style={[styles.resumePillText, { color: C.onPrimary }]}>
-                {pendingMode === 'race' ? 'START RACE' : 'START RUN'}
-              </Text>
-            </TouchableOpacity>
+              <Button label={startLabel} icon="play" onPress={() => { void start(); }} disabled={requestedWorkoutUnavailable} />
             </FeatureTourTarget>
-          </>
+            <FeatureTourTarget targetId="running.options" onActivate={openRunOptions}>
+              <Button label="Run type & options" variant="secondary" trailingIcon="chevron-forward"
+                onPress={openRunOptions} expanded={runOptionsOpen} />
+            </FeatureTourTarget>
+          </View>
         ) : (
-          <>
+          <FeatureTourTarget targetId="running.voice" style={[styles.runControlPanel, styles.runControlPanelFlow,
+            { backgroundColor: panelBg, borderTopColor: C.border, paddingBottom: spacing.md }]}>
+            <RunPrimaryMetrics time={fmt(elapsed)} distance={distStr} unit={distUnit} />
+            <View style={[styles.runDivider, { backgroundColor: C.border }]} />
+            <View style={styles.runSecondaryRow}>
+              {secondaryMetrics.map(metric => <RunStat key={metric.label} {...metric} color={C.text} muted={C.textMuted} />)}
+            </View>
+            {voiceControls}
+            {watchControls}
+            {environment === 'outdoor' ? (
+              <GpsSignalChip active={isActive} paused={isPaused} lastGoodFixAt={lastGoodFixAt} startedAt={startTime} />
+            ) : null}
+            {goalPanel}
+            {runState === 'active' && heartRateBpm ? (
+              <View style={styles.runStatusChipRow}>
+                <View style={[styles.runStatusChip, { backgroundColor: zoneToneColor + '22', borderColor: zoneToneColor }]}>
+                  <Text style={[styles.runStatusChipText, { color: zoneToneColor }]}>{zoneStatus.label} · {zoneStatus.detail} · {heartRateSourceLabel}</Text>
+                </View>
+              </View>
+            ) : null}
             <TouchableOpacity
               style={[styles.pauseCircle, { backgroundColor: C.primary }]}
               onPress={pause}
               activeOpacity={0.82}
               accessibilityRole="button"
               accessibilityLabel="Pause run"
-            >
+                >
               <Ionicons name="pause" size={28} color={C.onPrimary} />
             </TouchableOpacity>
             <TouchableOpacity
@@ -2678,70 +2516,290 @@ function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activit
               activeOpacity={0.82}
               accessibilityRole="button"
               accessibilityLabel={raceLink ? 'End race, choose outcome' : 'Stop run'}
-            >
+                >
               <Ionicons name="stop-circle" size={18} color="#FFFFFF" />
               <Text style={styles.stopRunPillText}>{raceLink ? 'END RACE' : 'STOP RUN'}</Text>
             </TouchableOpacity>
-          </>
+            {selectedRoute&&geographicSections.find(section=>routeProgress*1609.344>=section.startMeters&&routeProgress*1609.344<section.endMeters)?(()=>{
+              const section=geographicSections.find(section=>routeProgress*1609.344>=section.startMeters&&routeProgress*1609.344<section.endMeters)!;
+              return <View style={[styles.relocatedRoutePanel,{backgroundColor:C.cardAlt,borderColor:C.border}]}><Text style={[styles.metricLabel,{color:C.textDim}]}>ROUTE SEGMENT</Text><Text style={[styles.routeProgressTitle,{color:C.text}]}>{section.name}</Text><Text style={[styles.metricUnit,{color:C.textMuted}]}>{((section.endMeters-section.startMeters)/(imp?1609.344:1000)).toFixed(2)} {imp?'mi':'km'} · {routeSectionTarget(section,imp)||'By feel'}</Text></View>;
+            })():null}
+            {selectedRoute && turnInstructionText ? (
+              <TouchableOpacity
+                style={[styles.relocatedRoutePanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}
+                onPress={() => setShowRouteActions(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`Route guidance for ${selectedRoute.name}`}
+              >
+                <Text style={[styles.metricLabel, { color: C.textDim }]}>NEXT TURN</Text>
+                <Text style={[styles.routeProgressTitle, { color: C.text }]}>{turnInstructionText}</Text>
+                <Text style={[styles.metricUnit, { color: C.textMuted }]}>
+                  {routeProgress.toFixed(2)} / {selectedRoute.distanceMiles.toFixed(1)} mi route progress
+                </Text>
+                <Ionicons name="ellipsis-horizontal-circle-outline" size={20} color={C.primary} style={{ position: 'absolute', right: 12, top: 12 }} />
+              </TouchableOpacity>
+            ) : selectedRoute && nextSegment ? (
+              <TouchableOpacity
+                style={[styles.relocatedRoutePanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}
+                onPress={() => setShowRouteActions(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`Route actions for ${selectedRoute.name}`}
+              >
+                <Text style={[styles.metricLabel, { color: C.textDim }]}>NEXT SEGMENT</Text>
+                <Text style={[styles.routeProgressTitle, { color: C.text }]}>
+                  Segment {nextSegment.label} · {Math.max(0, nextSegment.distanceMiles - routeProgress).toFixed(2)} mi away
+                </Text>
+                <Text style={[styles.metricUnit, { color: C.textMuted }]}>
+                  {routeProgress.toFixed(2)} / {selectedRoute.distanceMiles.toFixed(1)} mi route progress
+                </Text>
+                <Ionicons name="ellipsis-horizontal-circle-outline" size={20} color={C.primary} style={{ position: 'absolute', right: 12, top: 12 }} />
+              </TouchableOpacity>
+            ) : selectedRoute ? (
+              <TouchableOpacity
+                style={[styles.relocatedRoutePanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}
+                onPress={() => setShowRouteActions(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`Route actions for ${selectedRoute.name}`}
+              >
+                <Text style={[styles.metricLabel, { color: C.textDim }]}>SELECTED ROUTE</Text>
+                <Text style={[styles.routeProgressTitle, { color: C.text }]}>{selectedRoute.name}</Text>
+                <Text style={[styles.metricUnit, { color: C.textMuted }]}>
+                  {selectedRoute.distanceMiles.toFixed(1)} mi · +{selectedRoute.elevationGainFt} ft · {selectedRoute.estimatedMinutes} min
+                </Text>
+                <Ionicons name="ellipsis-horizontal-circle-outline" size={20} color={C.primary} style={{ position: 'absolute', right: 12, top: 12 }} />
+              </TouchableOpacity>
+            ) : null}
+          </FeatureTourTarget>
         )}
-        {!isActive ? (
-          <View style={styles.activeMetaRow}>
-            <Text style={[styles.activeMetaText, { color: C.textMuted }]}>
-              GPS ready when background permission is enabled.
-            </Text>
-          </View>
-        ) : null}
-        {selectedRoute&&geographicSections.find(section=>routeProgress*1609.344>=section.startMeters&&routeProgress*1609.344<section.endMeters)?(()=>{
-          const section=geographicSections.find(section=>routeProgress*1609.344>=section.startMeters&&routeProgress*1609.344<section.endMeters)!;
-          return <View style={[styles.relocatedRoutePanel,{backgroundColor:C.cardAlt,borderColor:C.border}]}><Text style={[styles.metricLabel,{color:C.textDim}]}>ROUTE SEGMENT</Text><Text style={[styles.routeProgressTitle,{color:C.text}]}>{section.name}</Text><Text style={[styles.metricUnit,{color:C.textMuted}]}>{((section.endMeters-section.startMeters)/(imp?1609.344:1000)).toFixed(2)} {imp?'mi':'km'} · {routeSectionTarget(section,imp)||'By feel'}</Text></View>;
-        })():null}
-        {selectedRoute && turnInstructionText ? (
-          <TouchableOpacity
-            style={[styles.relocatedRoutePanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-            onPress={() => setShowRouteActions(true)}
-            accessibilityRole="button"
-            accessibilityLabel={`Route guidance for ${selectedRoute.name}`}
-          >
-            <Text style={[styles.metricLabel, { color: C.textDim }]}>NEXT TURN</Text>
-            <Text style={[styles.routeProgressTitle, { color: C.text }]}>{turnInstructionText}</Text>
-            <Text style={[styles.metricUnit, { color: C.textMuted }]}>
-              {routeProgress.toFixed(2)} / {selectedRoute.distanceMiles.toFixed(1)} mi route progress
-            </Text>
-            <Ionicons name="ellipsis-horizontal-circle-outline" size={20} color={C.primary} style={{ position: 'absolute', right: 12, top: 12 }} />
-          </TouchableOpacity>
-        ) : selectedRoute && nextSegment ? (
-          <TouchableOpacity
-            style={[styles.relocatedRoutePanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-            onPress={() => setShowRouteActions(true)}
-            accessibilityRole="button"
-            accessibilityLabel={`Route actions for ${selectedRoute.name}`}
-          >
-            <Text style={[styles.metricLabel, { color: C.textDim }]}>NEXT SEGMENT</Text>
-            <Text style={[styles.routeProgressTitle, { color: C.text }]}>
-              Segment {nextSegment.label} · {Math.max(0, nextSegment.distanceMiles - routeProgress).toFixed(2)} mi away
-            </Text>
-            <Text style={[styles.metricUnit, { color: C.textMuted }]}>
-              {routeProgress.toFixed(2)} / {selectedRoute.distanceMiles.toFixed(1)} mi route progress
-            </Text>
-            <Ionicons name="ellipsis-horizontal-circle-outline" size={20} color={C.primary} style={{ position: 'absolute', right: 12, top: 12 }} />
-          </TouchableOpacity>
-        ) : selectedRoute ? (
-          <TouchableOpacity
-            style={[styles.relocatedRoutePanel, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-            onPress={() => setShowRouteActions(true)}
-            accessibilityRole="button"
-            accessibilityLabel={`Route actions for ${selectedRoute.name}`}
-          >
-            <Text style={[styles.metricLabel, { color: C.textDim }]}>SELECTED ROUTE</Text>
-            <Text style={[styles.routeProgressTitle, { color: C.text }]}>{selectedRoute.name}</Text>
-            <Text style={[styles.metricUnit, { color: C.textMuted }]}>
-              {selectedRoute.distanceMiles.toFixed(1)} mi · +{selectedRoute.elevationGainFt} ft · {selectedRoute.estimatedMinutes} min
-            </Text>
-            <Ionicons name="ellipsis-horizontal-circle-outline" size={20} color={C.primary} style={{ position: 'absolute', right: 12, top: 12 }} />
-          </TouchableOpacity>
-        ) : null}
-      </FeatureTourTarget>
-
+      </FeatureTourScrollView>
+      {runOptionsOpen && idleSetup ? (
+        <Animated.View entering={FadeIn.duration(180).reduceMotion(ReduceMotion.System)}
+          style={styles.runOptionsOverlay} accessibilityViewIsModal onAccessibilityEscape={closeRunOptions}>
+          <Pressable accessibilityElementsHidden importantForAccessibility="no"
+            style={StyleSheet.absoluteFill} onPress={closeRunOptions} />
+          <Animated.View entering={FadeInDown.duration(210).reduceMotion(ReduceMotion.System)}
+            style={[styles.runOptionsSheet, { backgroundColor: C.bg, borderColor: C.border }]}>
+            <View style={[styles.runOptionsHeader, { borderBottomColor: C.border }]}>
+              <Text accessibilityRole="header" style={[styles.subTitle, { color: C.text, flex: 1 }]}>Run type &amp; options</Text>
+              <Button label="Done" onPress={closeRunOptions} variant="tertiary" size="sm" />
+            </View>
+            <ScrollView contentContainerStyle={styles.runOptionsContent} keyboardShouldPersistTaps="handled">
+              <Text style={[styles.metricLabel, { color: C.textMuted }]}>RUN TYPE</Text>
+              {/* Run mode selector */}
+              <View style={styles.modeRow}>
+                {RUN_MODE_OPTIONS.map(option => {
+                  const active = pendingMode === option.key;
+                  return (
+                    <TouchableOpacity
+                      key={option.key}
+                      style={[
+                        styles.modeChip,
+                        {
+                          backgroundColor: active ? C.primaryDim : C.cardAlt,
+                          borderColor: active ? C.primary : C.border,
+                        },
+                      ]}
+                      onPress={() => setPendingMode(option.key)}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${option.label} run mode`}
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Ionicons name={option.icon} size={16} color={active ? C.primary : C.textMuted} />
+                      <Text style={[styles.modeChipText, { color: active ? C.primary : C.textMuted }]}>{activityRunMode === 'run_walk' && option.key === 'quick' ? 'Run / Walk' : option.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <Text style={[styles.modeDesc, { color: C.textDim }]}>
+                {RUN_MODE_OPTIONS.find(o => o.key === pendingMode)?.desc}
+              </Text>
+              {/* Mode configuration */}
+              {pendingMode === 'time' ? (
+                <TouchableOpacity
+                  style={[styles.goalConfigRow, { backgroundColor: C.cardAlt, borderColor: C.border }]}
+                  onPress={() => setGoalPickerFor('time')}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.goalConfigLabel, { color: C.textMuted }]}>Duration</Text>
+                  <Text style={[styles.goalConfigValue, { color: C.text }]}>{goalMinutesInput} min ›</Text>
+                </TouchableOpacity>
+              ) : null}
+              {pendingMode === 'distance' ? (
+                <TouchableOpacity
+                  style={[styles.goalConfigRow, { backgroundColor: C.cardAlt, borderColor: C.border }]}
+                  onPress={() => setGoalPickerFor('distance')}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.goalConfigLabel, { color: C.textMuted }]}>Distance</Text>
+                  <Text style={[styles.goalConfigValue, { color: C.text }]}>{goalMilesInput} {distUnit} ›</Text>
+                </TouchableOpacity>
+              ) : null}
+              {pendingMode === 'race' ? (
+                <>
+                  {activeAthleteId === 'athlete_default' ? <RaceEventPicker
+                    events={raceEvents} value={pendingRaceEvent?.id ?? null} onChange={setPendingRaceEvent} label="Race event · optional" /> : null}
+                  {pendingRaceEvent ? <Text style={[styles.modeDesc, { color: C.textDim }]}>
+                    Start at the race start line. Finish race records your elapsed result; Stop race early keeps the run without a finish time.
+                  </Text> : null}
+                  <TouchableOpacity
+                    style={[styles.goalConfigRow, { backgroundColor: C.cardAlt, borderColor: C.border }]}
+                    onPress={() => { if (!pendingRaceEvent) setGoalPickerFor('raceDist'); }}
+                    disabled={Boolean(pendingRaceEvent)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.goalConfigLabel, { color: C.textMuted }]}>Race distance</Text>
+                    <Text style={[styles.goalConfigValue, { color: C.text }]}>{pendingRaceEvent ? (pendingRaceEvent.distanceMeters / (imp ? 1609.344 : 1000)).toFixed(2) : raceMilesInput} {distUnit}{pendingRaceEvent ? '' : ' ›'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.goalConfigRow, { backgroundColor: C.cardAlt, borderColor: C.border }]}
+                    onPress={() => setGoalPickerFor('racePace')}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.goalConfigLabel, { color: C.textMuted }]}>Target pace</Text>
+                    <Text style={[styles.goalConfigValue, { color: C.text }]}>{paceLabel(racePaceSecInput)} {imp ? '/mi' : '/km'} ›</Text>
+                  </TouchableOpacity>
+                  <Text style={[styles.modeDesc, { color: C.textDim }]}>
+                    Goal finish ~{fmtClockDuration((pendingRaceEvent ? pendingRaceEvent.distanceMeters / (imp ? 1609.344 : 1000) : raceMilesInput) * racePaceSecInput)} · hydration every {plannerReminder.hydrationReminderIntervalMin} min · fuel every {plannerReminder.fuelReminderIntervalMin} min
+                  </Text>
+                </>
+              ) : null}
+              {pendingMode === 'workout' ? (
+                workoutForStart || runWalkForStart ? (
+                  <View style={[styles.workoutDetailCard, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
+                    <View style={{ flex: 1, gap: 6 }}>
+                      <Text style={[styles.goalConfigValue, { color: C.text }]}>{workoutForStart?.title ?? todayPlannedSession?.title}</Text>
+                      <Text style={[styles.goalConfigLabel, { color: C.textMuted }]}>
+                        {workoutForStart?.purpose ?? todayPlannedSession?.purpose}
+                      </Text>
+                      {runWalkForStart ? (
+                        <Text style={[styles.workoutDetailText, { color: C.textMuted }]}>
+                          {runWalkForStart.totalMinutes} min · {runWalkForStart.rounds} rounds · RPE {runWalkForStart.rpe}
+                        </Text>
+                      ) : workoutForStart ? (
+                        <Text style={[styles.workoutDetailText, { color: C.textMuted }]}>
+                          {workoutForStart.durationMinutes} min · Zone {workoutForStart.hrZoneTarget} · RPE {workoutForStart.rpeRange[0]}-{workoutForStart.rpeRange[1]}
+                        </Text>
+                      ) : null}
+                      <Text style={[styles.workoutDetailText, { color: C.textMuted }]} numberOfLines={2}>
+                        {(usingCustomWorkout ? undefined : todayPlannedSession?.mainSet) ?? workoutForStart?.mainSet.map(segment => segment.instructions).join(' ')}
+                      </Text>
+                      {!usingCustomWorkout && todayPlannedSession ? (
+                        <>
+                          <TouchableOpacity
+                            style={[styles.inlineDetailButton, { backgroundColor: C.card, borderColor: C.border }]}
+                            onPress={() => router.push({ pathname: '/(tabs)/training/workout-detail', params: { scheduledSessionId: todayPlannedSession?.scheduledSessionId } } as never)}
+                            accessibilityRole="button"
+                            accessibilityLabel="View workout details"
+                          >
+                            <Text style={[styles.inlineDetailText, { color: C.text }]}>View Workout Details</Text>
+                            <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.inlineCompletionButton, { backgroundColor: C.primary }]}
+                            onPress={() => {
+                              if (todayPlannedSession?.completedActivityId) {
+                                router.push({ pathname: '/(tabs)/activity/[activityId]', params: { activityId: todayPlannedSession.completedActivityId } } as never);
+                                return;
+                              }
+                              router.push({ pathname: '/(tabs)/activity/manual', params: { scheduledSessionId: todayPlannedSession?.scheduledSessionId, activityType: todayPlannedSession?.activityType, mode: 'complete' } } as never);
+                            }}
+                            accessibilityLabel={todayPlannedSession?.completedActivityId ? 'View completed running activity' : 'Log completion for scheduled running workout'}
+                            accessibilityRole="button"
+                          >
+                            <Text style={[styles.inlineCompletionText, { color: C.onPrimary }]}>
+                              {todayPlannedSession?.completedActivityId ? 'View Completed Activity' : 'Log Completion'}
+                            </Text>
+                          </TouchableOpacity>
+                        </>
+                      ) : (
+                        <TouchableOpacity
+                          style={[styles.inlineDetailButton, { backgroundColor: C.card, borderColor: C.border }]}
+                          onPress={() => router.push({ pathname: '/(tabs)/training/run-creator', params: { editId: selectedCustomRun?.id } } as never)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Edit custom workout"
+                        >
+                          <Text style={[styles.inlineDetailText, { color: C.text }]}>Edit Custom Workout</Text>
+                          <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </View>
+                ) : (
+                  <View style={[styles.workoutDetailCard, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
+                    <Text style={[styles.goalConfigValue, { color: C.text }]}>
+                      {requestedSessionId || requestedCustomRunId ? 'Workout unavailable' : 'No workout selected'}
+                    </Text>
+                    <Text style={[styles.workoutDetailText, { color: C.textMuted }]}>
+                      {requestedCustomRunId ? 'This run is unavailable in your saved workouts.'
+                        : requestedSessionId ? 'Check Calendar for the latest schedule, or choose another run mode.'
+                        : 'Build a time, distance, pace, and HR-zone workout for outdoor runs or treadmill sessions.'}
+                    </Text>
+                    <TouchableOpacity
+                      style={[styles.inlineCompletionButton, { backgroundColor: C.primary }]}
+                      onPress={() => {
+                        if (requestedCustomRunId) { closeRunOptions(); onFinished?.(); }
+                        else router.push(requestedSessionId ? '/(tabs)/calendar' : '/(tabs)/training/run-creator');
+                      }}
+                      accessibilityRole="button"
+                    >
+                      <Text style={[styles.inlineCompletionText, { color: C.onPrimary }]}>{requestedCustomRunId ? 'Open Running Plan' : requestedSessionId ? 'Open Calendar' : 'Build Workout'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                )
+              ) : null}
+              {pendingEnvironment === 'indoor' ? (
+                <>
+                  <Text style={[styles.modeDesc, { color: C.textDim }]}>
+                    No GPS, no map. Distance is labeled by source and can be corrected against the treadmill display when you finish.
+                  </Text>
+                  <Text style={[styles.modeDesc, { color: C.textMuted, marginTop: spacing.sm }]}>
+                    Where will your phone be during this workout?
+                  </Text>
+                  <View style={styles.modeRow}>
+                    {TREADMILL_PLACEMENT_OPTIONS.map(option => {
+                      const active = pendingTreadmillPlacement === option.key;
+                      return (
+                        <TouchableOpacity
+                          key={option.key}
+                          style={[
+                            styles.modeChip,
+                            { backgroundColor: active ? C.primaryDim : C.cardAlt, borderColor: active ? C.primary : C.border },
+                          ]}
+                          onPress={() => setPendingTreadmillPlacement(option.key)}
+                          activeOpacity={0.8}
+                          accessibilityRole="button"
+                          accessibilityLabel={option.label}
+                        >
+                          <Ionicons name={option.icon} size={16} color={active ? C.primary : C.textMuted} />
+                          <Text style={[styles.modeChipText, { color: active ? C.primary : C.textMuted }]}>{option.label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  <Text style={[styles.modeDesc, { color: C.textDim }]}>
+                    {TREADMILL_PLACEMENT_OPTIONS.find(option => option.key === pendingTreadmillPlacement)?.desc}
+                    {' '}
+                    Distance: {labelForMetricSource(pendingTreadmillAvailability.distance)}. Cadence: {labelForMetricSource(pendingTreadmillAvailability.cadence)}.
+                  </Text>
+                </>
+              ) : null}
+              {setupIsOutdoor ? (
+                <>
+                  <Text style={[styles.metricLabel, { color: C.textMuted }]}>ROUTE</Text>
+                  {selectedRoute ? <Button label={selectedRoute.name} icon="map-outline" variant="secondary" size="sm"
+                    onPress={() => setShowRouteActions(true)} trailingIcon="chevron-forward" /> : null}
+                  {onOpenRoutes ? <Button label={selectedRoute ? 'Choose another route' : 'Choose a route'} variant="secondary"
+                    onPress={() => { closeRunOptions(); onOpenRoutes(); }} trailingIcon="chevron-forward" size="sm" /> : null}
+                </>
+              ) : null}
+              {watchControls}
+              <FeatureTourTarget targetId="running.voice">{voiceControls}</FeatureTourTarget>
+              {setupIsOutdoor ? <RunningAutoPauseControl compact /> : null}
+            </ScrollView>
+          </Animated.View>
+        </Animated.View>
+      ) : null}
       <Modal visible={showRouteActions} transparent animationType="slide" onRequestClose={() => setShowRouteActions(false)}>
         <TouchableOpacity style={styles.pointMenuOverlay} activeOpacity={1} onPress={() => setShowRouteActions(false)}>
           <View style={[styles.pointMenuSheet, { backgroundColor: C.card, borderColor: C.border, paddingBottom: insets.bottom + 18 }]}>
@@ -2815,7 +2873,7 @@ function ActiveTab({ onFinished, fullScreen = false, requestedSessionId, activit
         onConfirm={v => { setRacePaceSecInput(v); setGoalPickerFor(null); }}
         onClose={() => setGoalPickerFor(null)}
       />
-    </FeatureTourScrollView>
+    </View>
   );
 }
 
@@ -3770,7 +3828,7 @@ export default function RunningScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const navigation = useNavigation();
-  const params = useLocalSearchParams<{ tab?: string; scheduledSessionId?: string; raceId?: string; activityRunMode?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; scheduledSessionId?: string; raceId?: string; activityRunMode?: string; customRunId?: string }>();
   const [tab, setTab] = useState<RunTab>('plan');
   useFeatureTour('running', targetId => {
     if (targetId !== 'running.tabs' && targetId !== 'running.tab.active') setTab('active');
@@ -3810,12 +3868,14 @@ export default function RunningScreen() {
     if (params.tab === 'routes') setTab('routes');
     if (params.tab === 'hydration') setTab('hydration');
     if (params.tab === 'plan') setTab('plan');
-  }, [params.tab, params.scheduledSessionId, params.activityRunMode]);
+  }, [params.tab, params.scheduledSessionId, params.activityRunMode, params.customRunId]);
 
   function returnToPlan(activityId?: string) {
     setTab('plan');
     if (activityId) router.push({ pathname: '/(tabs)/activity/[activityId]', params: { activityId, justSaved: 'new' } });
-    if (params.scheduledSessionId || params.activityRunMode) router.setParams({ tab: 'plan', scheduledSessionId: undefined, activityRunMode: undefined });
+    if (params.scheduledSessionId || params.activityRunMode || params.customRunId) {
+      router.setParams({ tab: 'plan', scheduledSessionId: undefined, activityRunMode: undefined, customRunId: undefined });
+    }
   }
 
   if (isRunning) {
@@ -3858,7 +3918,7 @@ export default function RunningScreen() {
       {/* Content */}
       <View style={{ flex: 1, paddingHorizontal: 16, paddingBottom: LAYOUT.tabBarPadBottom }}>
         {tab === 'plan'      && <PlanTab />}
-        {tab === 'active'    && <ActiveTab onFinished={returnToPlan} requestedSessionId={params.scheduledSessionId} activityRunMode={params.activityRunMode} />}
+        {tab === 'active'    && <ActiveTab onFinished={returnToPlan} onOpenRoutes={() => setTab('routes')} requestedSessionId={params.scheduledSessionId} requestedCustomRunId={params.customRunId} activityRunMode={params.activityRunMode} />}
         {tab === 'hydration' && <HydrationTab />}
         {tab === 'routes'    && <RoutesTab onStartRoute={() => setTab('active')} />}
       </View>
@@ -3921,6 +3981,16 @@ const styles = StyleSheet.create({
     flex: 1,
     overflow: 'hidden',
   },
+  savedRunAction: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  setupMap: { borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  setupControls: { paddingTop: 12, gap: 10 },
+  setupSegment: { flexDirection: 'row', borderWidth: 1, borderRadius: 13, padding: 4, gap: 4 },
+  setupSegmentButton: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 6, borderRadius: 10 },
+  setupCurrentMode: { fontSize: 14, textAlign: 'center', paddingVertical: 4, fontWeight: '600' },
+  runOptionsOverlay: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end', backgroundColor: '#00000088' },
+  runOptionsSheet: { borderWidth: StyleSheet.hairlineWidth, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '96%', overflow: 'hidden' },
+  runOptionsHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth },
+  runOptionsContent: { padding: 16, paddingBottom: 24, gap: 10 },
   activeIdleContent: {
     minHeight: '100%',
   },

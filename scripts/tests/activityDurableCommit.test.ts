@@ -1,3 +1,4 @@
+import { originalAccountSlots } from './helpers/originalAccountSlots';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -89,6 +90,7 @@ async function harness(options: { throwStatistics?: boolean; distanceFailure?: '
   // Native receipt bootstrap is outside this synthetic Health/storage harness;
   // admit the fresh real barrier without loading SecureStore or React Native.
   const persistence = loadSource<typeof import('../../src/store/persistStorage')>('src/store/persistStorage.ts', {
+    '../lib/localAccountSlots': originalAccountSlots(nativeStorage),
     '@react-native-async-storage/async-storage': nativeStorage, 'react-native': platform,
     '../lib/localAccountCleanup': cleanup,
     '../lib/accountDeletionControl': { initializeAccountDeletionControl: async () => { cleanup.accountStorageBarrier.setMode('open'); } },

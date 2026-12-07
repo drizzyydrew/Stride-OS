@@ -22,11 +22,11 @@ function run(meters: number): Activity {
 }
 
 function actualHubSelector() {
-  const filename = 'app/(tabs)/more/achievements.tsx';
+  const filename = 'app/(tabs)/more/achievement-collection.tsx';
   const source = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const selector = source.statements.find((node): node is ts.FunctionDeclaration =>
     ts.isFunctionDeclaration(node) && node.name?.text === 'canonicalListForFilter');
-  assert.ok(selector, 'test the actual hub selection used by totals and progress rows');
+  assert.ok(selector, 'test the actual collection selection used by the badge grid');
   const context = { badgeFamilyPresentationRows, select: undefined as undefined | ((rows: EvaluatedAchievement[], filter: string) => EvaluatedAchievement[]) };
   vm.runInNewContext(ts.transpileModule(`${selector.getText(source)}\nselect = canonicalListForFilter;`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },

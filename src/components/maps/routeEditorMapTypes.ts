@@ -6,5 +6,5 @@ export type RouteMarkerProps = {
   children: ReactNode;
   onLift: () => void;
   onMove: (coordinate: { latitude: number; longitude: number }) => void;
-  onRemove: () => void;
+  onSelect: () => void;
 };

@@ -68,6 +68,8 @@ export default function PresetStrengthDetailScreen() {
   mainSetsRef.current = mainSets;
   const { units } = useSettingsStore();
   const catalogWorkout = getStrengthPresetWorkout(String(id));
+  const previouslyCompleted = useStrengthStore(state =>
+    state.completedSessions.some(sessionId => sessionId.startsWith('preset_' + String(id) + '_')));
   const active = useActiveStrengthSessionStore(state => state.session);
   const startSession = useActiveStrengthSessionStore(state => state.startSession);
   const onboarding = useOnboardingStore(state => state.data);
@@ -243,6 +245,7 @@ export default function PresetStrengthDetailScreen() {
           <Text style={[styles.meta, { color: C.textMuted }]}> 
             {workout.durationMin} min · {workout.exercises.length} exercises · {displayLabels(workout.equipment)}
           </Text>
+          {previouslyCompleted ? <Text style={[styles.meta, { color: C.positive }]}>Previously completed</Text> : null}
           {workout.planningNote ? <Text style={[styles.body, { color: C.textMuted }]}>{workout.planningNote}</Text> : null}
           {STRENGTH_PRESET_PRIORITY_MAINS[workout.id]?.length && resolved?.mode !== 'captured' ? <>
             <Text style={[styles.detailLabel, { color: C.textDim }]}>WORKING SETS PER MAIN LIFT</Text>

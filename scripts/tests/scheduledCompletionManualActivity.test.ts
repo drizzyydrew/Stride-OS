@@ -175,7 +175,7 @@ test('Calendar exposes completion and linked-activity actions from scheduled ses
   const calendar = read('app/(tabs)/calendar/index.tsx');
   assert.equal([...calendar.matchAll(/mode: 'complete'/g)].length, 1);
   assert.match(calendar, /Log completed workout/);
-  assert.match(calendar, /handleEntryPress\(entry, toYMD\(selectedDate\)\)/);
+  assert.match(calendar, /handleEntryPress\(entry, dateYMD\)/);
   assert.match(calendar, /<DisclosureBody open=\{actionsOpen\}/);
   assert.doesNotMatch(calendar, /Choose how to use this scheduled session/);
   assert.match(calendar, /activityId: entry\.completedActivityId/);

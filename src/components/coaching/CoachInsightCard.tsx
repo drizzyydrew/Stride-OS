@@ -3,8 +3,7 @@ import { useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import Card from '../ui/Card';
-import { colors } from '../../theme/colors';
-import { spacing } from '../../theme/spacing';
+import { spacing, useColors, type Palette } from '../../theme';
 import { FontSize, FontWeight, Radius } from '../../theme/tokens';
 import type { CoachInsight, InsightSeverity } from '../../types/coaching';
 
@@ -13,22 +12,6 @@ type Props = {
 };
 
 // ─── Visual config ────────────────────────────────────────────────────────────
-
-const SEVERITY_COLOR: Record<InsightSeverity, string> = {
-  info:     colors.textDim,
-  positive: colors.positive,
-  caution:  colors.warning,
-  warning:  colors.warning,
-  critical: colors.critical,
-};
-
-const SEVERITY_BG: Record<InsightSeverity, string> = {
-  info:     colors.border,
-  positive: colors.positiveDim,
-  caution:  colors.warningDim,
-  warning:  colors.warningDim,
-  critical: colors.criticalDim,
-};
 
 const SEVERITY_LABEL: Record<InsightSeverity, string> = {
   info:     'INFO',
@@ -43,8 +26,12 @@ const SEVERITY_LABEL: Record<InsightSeverity, string> = {
 export default function CoachInsightCard({ insight }: Props) {
   const [expanded, setExpanded] = useState(false);
 
-  const accentColor = SEVERITY_COLOR[insight.severity];
-  const badgeBg     = SEVERITY_BG[insight.severity];
+  const C = useColors();
+  const styles = makeStyles(C);
+  const accentColor = insight.severity === 'critical' ? C.critical : insight.severity === 'positive' ? C.positive
+    : insight.severity === 'info' ? C.textDim : C.warning;
+  const badgeBg = insight.severity === 'critical' ? C.criticalDim : insight.severity === 'positive' ? C.positiveDim
+    : insight.severity === 'info' ? C.border : C.warningDim;
 
   return (
     <Card style={styles.card}>
@@ -52,6 +39,8 @@ export default function CoachInsightCard({ insight }: Props) {
       <TouchableOpacity
         onPress={() => setExpanded(e => !e)}
         activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
         style={styles.header}
       >
         {/* Left accent bar */}
@@ -63,7 +52,7 @@ export default function CoachInsightCard({ insight }: Props) {
               {insight.title}
             </Text>
             <View style={[styles.badge, { backgroundColor: badgeBg }]}>
-              <Text style={[styles.badgeText, { color: accentColor }]}>
+              <Text style={styles.badgeText}>
                 {SEVERITY_LABEL[insight.severity]}
               </Text>
             </View>
@@ -76,7 +65,7 @@ export default function CoachInsightCard({ insight }: Props) {
             {insight.body}
           </Text>
 
-          <Text style={[styles.expandHint, { color: accentColor }]}>
+          <Text style={styles.expandHint}>
             {expanded ? '↑ less' : '↓ why this matters'}
           </Text>
         </View>
@@ -93,7 +82,7 @@ export default function CoachInsightCard({ insight }: Props) {
 
           {/* Action */}
           <View style={[styles.expandBlock, styles.actionBlock, { borderColor: accentColor + '40' }]}>
-            <Text style={[styles.expandLabel, { color: accentColor }]}>YOUR NEXT ACTION</Text>
+            <Text style={styles.expandLabel}>YOUR NEXT ACTION</Text>
             <Text style={[styles.expandBody, styles.actionText]}>{insight.action}</Text>
           </View>
         </View></DisclosureBody>
@@ -104,91 +93,95 @@ export default function CoachInsightCard({ insight }: Props) {
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
-  card: {
-    padding: 0,
-    overflow: 'hidden',
-  },
-  header: {
-    flexDirection: 'row',
-    padding:       spacing.xl,
-    gap:           spacing.md,
-  },
-  accentBar: {
-    width:        3,
-    borderRadius: 2,
-    alignSelf:    'stretch',
-    flexShrink:   0,
-  },
-  headerContent: {
-    flex: 1,
-    gap:  spacing.xs,
-  },
-  titleRow: {
-    flexDirection:  'row',
-    justifyContent: 'space-between',
-    alignItems:     'flex-start',
-    gap:            spacing.sm,
-  },
-  title: {
-    flex:       1,
-    color:      colors.text,
-    fontSize:   FontSize.base,
-    fontWeight: FontWeight.black,
-    lineHeight: 20,
-  },
-  badge: {
-    paddingHorizontal: 7,
-    paddingVertical:   3,
-    borderRadius:      Radius.sm,
-    flexShrink:        0,
-  },
-  badgeText: {
-    fontSize:      9,
-    fontWeight:    FontWeight.black,
-    letterSpacing: 0.7,
-  },
-  body: {
-    color:      colors.textDim,
-    fontSize:   FontSize.sm,
-    lineHeight: 19,
-  },
-  expandHint: {
-    fontSize:   11,
-    fontWeight: FontWeight.medium,
-    marginTop:  spacing.xs,
-  },
+function makeStyles(C: Palette) {
+  return StyleSheet.create({
+    card: {
+      padding: 0,
+      overflow: 'hidden',
+    },
+    header: {
+      flexDirection: 'row',
+      padding:       spacing.xl,
+      gap:           spacing.md,
+    },
+    accentBar: {
+      width:        3,
+      borderRadius: 2,
+      alignSelf:    'stretch',
+      flexShrink:   0,
+    },
+    headerContent: {
+      flex: 1,
+      gap:  spacing.xs,
+    },
+    titleRow: {
+      flexDirection:  'row',
+      justifyContent: 'space-between',
+      alignItems:     'flex-start',
+      gap:            spacing.sm,
+    },
+    title: {
+      flex:       1,
+      color:      C.text,
+      fontSize:   FontSize.base,
+      fontWeight: FontWeight.black,
+      lineHeight: 20,
+    },
+    badge: {
+      paddingHorizontal: 7,
+      paddingVertical:   3,
+      borderRadius:      Radius.sm,
+      flexShrink:        0,
+    },
+    badgeText: {
+      color: C.text,
+      fontSize:      9,
+      fontWeight:    FontWeight.black,
+      letterSpacing: 0.7,
+    },
+    body: {
+      color:      C.textDim,
+      fontSize:   FontSize.sm,
+      lineHeight: 19,
+    },
+    expandHint: {
+      color: C.textMuted,
+      fontSize:   11,
+      fontWeight: FontWeight.medium,
+      marginTop:  spacing.xs,
+    },
 
-  // Expanded section
-  expandedSection: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingHorizontal: spacing.xl,
-    paddingTop:        spacing.lg,
-    paddingBottom:     spacing.xl,
-    gap:               spacing.lg,
-  },
-  expandBlock: {
-    gap: spacing.xs,
-  },
-  expandLabel: {
-    color:         colors.textMuted,
-    fontSize:      10,
-    fontWeight:    FontWeight.black,
-    letterSpacing: 0.7,
-    marginBottom:  spacing.xs,
-  },
-  expandBody: {
-    color:      colors.textDim,
-    fontSize:   FontSize.sm,
-    lineHeight: 20,
-  },
-  actionBlock: {
-    borderWidth:   1,
-    borderRadius:  Radius.sm,
-    padding:       spacing.md,
-  },
-  actionText: {
-    color: colors.text,
-  },
-});
+    // Expanded section
+    expandedSection: {
+      borderTopWidth: 1,
+      borderTopColor: C.border,
+      paddingHorizontal: spacing.xl,
+      paddingTop:        spacing.lg,
+      paddingBottom:     spacing.xl,
+      gap:               spacing.lg,
+    },
+    expandBlock: {
+      gap: spacing.xs,
+    },
+    expandLabel: {
+      color:         C.textMuted,
+      fontSize:      10,
+      fontWeight:    FontWeight.black,
+      letterSpacing: 0.7,
+      marginBottom:  spacing.xs,
+    },
+    expandBody: {
+      color:      C.textDim,
+      fontSize:   FontSize.sm,
+      lineHeight: 20,
+    },
+    actionBlock: {
+      borderWidth:   1,
+      borderRadius:  Radius.sm,
+      padding:       spacing.md,
+    },
+    actionText: {
+      color: C.text,
+    },
+  });
+}

@@ -5,11 +5,10 @@ import ProAccessNotice from '../../../src/components/subscription/ProAccessNotic
 import FeatureTourScrollView from '../../../src/components/featureTour/FeatureTourScrollView';
 import Modal from '../../../src/components/ui/RecoverableModal';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Pressable, ActivityIndicator, Alert, Linking, StyleSheet, Text, TouchableOpacity, View, type DimensionValue, type ScrollView } from 'react-native';
+import { AppState, Pressable, ActivityIndicator, Linking, StyleSheet, Text, TouchableOpacity, View, type DimensionValue, type ScrollView } from 'react-native';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import Svg, { Circle, Line, Path, Polyline, Rect } from 'react-native-svg';
 
 import { useColors } from '../../../src/theme/useColors';
 import { useWeather } from '../../../src/hooks/useWeather';
@@ -18,18 +17,20 @@ import { useSettingsStore } from '../../../src/store/settingsStore';
 import { useReadinessStore } from '../../../src/store/readinessStore';
 import { useActivityStore } from '../../../src/store/activityStore';
 import { useAchievementStore } from '../../../src/store/achievementStore';
-import { useRecalculationStore } from '../../../src/store/recalculationStore';
 import TrainingProgressCard from '../../../src/components/today/TrainingProgressCard';
 import { calendarOffset, trainingDay, trainingPointsSummary } from '../../../src/utils/trainingRewards';
+import { formatReadinessAnswer } from '../../../src/utils/readinessCheckInAnswers';
 import { scheduledWeekProgress } from '../../../src/utils/calendarPresentation';
 import { useTrainingPlanStore } from '../../../src/store/trainingPlanStore';
+import TodayWeekProgress from '../../../src/components/today/TodayWeekProgress';
+import TodayCheckInRow from '../../../src/components/today/TodayCheckInRow';
 import ReadinessCheckInCard from '../../../src/components/today/ReadinessCheckInCard';
 import { useLiveWorkoutShortcut, useTodayScrollToTop } from '../../../src/components/layout/NavigationEscape';
 import GoalLifecycleCard from '../../../src/components/goals/GoalLifecycleCard';
 import { StreakBadge, StreakProgress, buildCurrentStreakSummary } from '../../../src/achievements/streaks';
 import FeatureTourTarget from '../../../src/components/featureTour/FeatureTourTarget';
 import { useFeatureTour } from '../../../src/components/featureTour/FeatureTourProvider';
-import ForecastChartDetailModal from '../../../src/components/performance/ForecastChartDetailModal';
+import ForecastOverview from '../../../src/components/performance/ForecastOverview';
 import { LAYOUT } from '../../../src/constants/layout';
 import { usePlanTimeline } from '../../../src/hooks/usePlanTimeline';
 import { useWeekPlan } from '../../../src/hooks/useWeekPlan';
@@ -43,7 +44,7 @@ import { useScheduledSessionSelectionStore } from '../../../src/store/scheduledS
 import { parseYMD } from '../../../src/utils/calendarEngine';
 import { spacingTokens, typographyTokens } from '../../../src/theme/tokens';
 import { US_AQI_BANDS, aqiVoiceOverLabel, getAqiScalePosition } from '../../../src/utils/aqi';
-import { buildPerformanceForecast, buildTrainingOutlook, type PerformanceForecastMetric } from '../../../src/utils/trainingOutlook';
+import { useForecastOverview } from '../../../src/hooks/useForecastOverview';
 
 function lastUpdatedLabel(fetchedAt: number | null): string | null {
   if (fetchedAt === null) return null;
@@ -85,15 +86,6 @@ const STRESS_LABELS: Record<number, string> = {
   5: 'Very low',
 };
 
-function formatReadinessSleep(totalMinutes: number): string {
-  const safe = Math.max(0, Math.round(Number.isFinite(totalMinutes) ? totalMinutes : 0));
-  const hours = Math.floor(safe / 60);
-  const minutes = safe % 60;
-  if (hours === 0) return `${minutes} min`;
-  if (minutes === 0) return `${hours} hr`;
-  return `${hours} hr ${minutes} min`;
-}
-
 function readinessChoiceLabel(labels: Record<number, string>, value: unknown): string {
   return typeof value === 'number' && labels[Math.round(value)] ? labels[Math.round(value)] : 'Not recorded';
 }
@@ -103,78 +95,6 @@ function recentTrainingLabel(value: number): string {
   if (value >= 60) return 'Manageable';
   if (value >= 40) return 'Demanding';
   return 'High';
-}
-
-function forecastIconName(key: string): keyof typeof Ionicons.glyphMap {
-  if (key === 'peak_window') return 'calendar-outline';
-  if (key === 'race_readiness') return 'speedometer-outline';
-  return 'analytics-outline';
-}
-
-function ForecastMiniChart({
-  metric,
-  color,
-  positive,
-  muted,
-}: {
-  metric: PerformanceForecastMetric;
-  color: string;
-  positive: string;
-  muted: string;
-}) {
-  const values = metric.chartValues.length > 0 ? metric.chartValues : [0];
-  const maxValue = Math.max(1, ...values);
-
-  if (metric.key === 'peak_window') {
-    const points = values.map((value, index) => {
-      const x = 18 + (index * (112 / Math.max(1, values.length - 1)));
-      const y = 42 - (Math.min(maxValue, value) / maxValue) * 28;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-    return (
-      <Svg width="100%" height="100%" viewBox="0 0 148 56">
-        <Line x1="14" y1="44" x2="134" y2="44" stroke={muted} strokeWidth="1.2" opacity={0.26} strokeLinecap="round" />
-        <Rect x="74" y="12" width="34" height="34" rx="9" fill={color} opacity={0.12} />
-        <Polyline points={points} stroke={color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={0.78} />
-        {points.split(' ').map(point => {
-          const [x, y] = point.split(',');
-          return <Circle key={point} cx={x} cy={y} r="3.2" fill={color} opacity={0.9} />;
-        })}
-      </Svg>
-    );
-  }
-
-  if (metric.key === 'race_readiness') {
-    const readiness = Math.min(100, Math.max(0, values[values.length - 1] ?? 0));
-    const needleX = 74 + Math.cos(Math.PI - (readiness / 100) * Math.PI) * 42;
-    const needleY = 44 - Math.sin((readiness / 100) * Math.PI) * 32;
-    return (
-      <Svg width="100%" height="100%" viewBox="0 0 148 56">
-        <Path d="M24 44a50 50 0 0 1 100 0" stroke={muted} strokeWidth="6" opacity={0.22} fill="none" strokeLinecap="round" />
-        <Path d={`M24 44a50 50 0 0 1 ${Math.max(24, Math.min(124, needleX + 16)).toFixed(1)} ${Math.max(10, needleY + 4).toFixed(1)}`} stroke={color} strokeWidth="6" opacity={0.58} fill="none" strokeLinecap="round" />
-        <Line x1="74" y1="44" x2={needleX.toFixed(1)} y2={needleY.toFixed(1)} stroke={color} strokeWidth="3" opacity={0.86} strokeLinecap="round" />
-        <Circle cx="74" cy="44" r="4.5" fill={color} opacity={0.9} />
-        {values.slice(0, 4).map((value, index) => (
-          <Rect key={`${metric.key}-${index}`} x={28 + index * 23} y={42 - Math.max(5, value / 3)} width="9" height={Math.max(5, value / 3)} rx="4.5" fill={color} opacity={0.22 + index * 0.13} />
-        ))}
-      </Svg>
-    );
-  }
-
-  const bars = values.map((value, index) => {
-    const height = 8 + (Math.min(maxValue, value) / maxValue) * 30;
-    return { x: 32 + index * 34, y: 44 - height, height, key: `${index}-${value}` };
-  });
-  return (
-    <Svg width="100%" height="100%" viewBox="0 0 148 56">
-      <Line x1="10" y1="44" x2="138" y2="44" stroke={muted} strokeWidth="1.5" opacity={0.22} strokeLinecap="round" />
-      {bars.map(bar => (
-        <Rect key={bar.key} x={bar.x} y={bar.y} width="13" height={bar.height} rx="6.5" fill={positive} opacity={0.34 + bar.x / 360} />
-      ))}
-      <Polyline points={bars.map(bar => `${bar.x + 6.5},${bar.y}`).join(' ')} stroke={positive} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={0.74} />
-      <Path d="M24 42c23-2 34-8 51-6 21 2 35-12 53-15" stroke={positive} strokeWidth="9" opacity={0.08} fill="none" strokeLinecap="round" />
-    </Svg>
-  );
 }
 
 // Live local weather card. Every displayed value is real fetched weather —
@@ -383,14 +303,17 @@ export default function TodayScreen() {
   const goalEndDate = useTrainingPlanStore(s => s.goalEndDate ?? s.goalIntent?.eventDate ??
     s.races.find(race => race.id === s.goalRaceId)?.date);
   const [checkInOpen, setCheckInOpen] = useState(false);
-  const [editingCheckIn, setEditingCheckIn] = useState(false);
+  const { checkIn } = useLocalSearchParams<{ checkIn?: string }>();
+  useEffect(() => {
+    if (checkIn !== '1') return;
+    setCheckInOpen(true);
+    router.setParams({ checkIn: undefined });
+  }, [checkIn, router]);
   const [whyOpen, setWhyOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [outlookOpen, setOutlookOpen] = useState(false);
   const [outlookRationaleOpen, setOutlookRationaleOpen] = useState(false);
   const [outlookHistoryOpen, setOutlookHistoryOpen] = useState(false);
-  const [forecastDetailsOpen, setForecastDetailsOpen] = useState(false);
-  const [forecastChartMetric, setForecastChartMetric] = useState<PerformanceForecastMetric | null>(null);
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
   const [openOptionSection, setOpenOptionSection] = useState<'today' | 'plan' | 'help' | null>(null);
   const experienceMode = useExperienceMode();
@@ -399,7 +322,6 @@ export default function TodayScreen() {
   const scheduled = useScheduledSessions(weekPlan);
   const activities = useActivityStore(s => s.activities);
   const awarded = useAchievementStore(s => s.awarded);
-  const decisionSnapshot = useRecalculationStore(s => s.decisionSnapshot);
   const beforeStart = weekPlan.metadata.currentWeek === 0;
   const openTraining = weekPlan.metadata.trainingMode === 'open';
   const startsOn = weekPlan.metadata.startsOn;
@@ -423,6 +345,7 @@ export default function TodayScreen() {
   const points = useMemo(() => trainingPointsSummary(activities, restDays, awarded.map(item => item.id),
     now, pointCheckIns), [activities, restDays, awarded, now, pointCheckIns]);
   const planProgress = scheduledWeekProgress(scheduled.weekSessions, localDate);
+  const weekComplete = planProgress.planned > 0 && planProgress.completed >= planProgress.planned;
   const weekStartDate = weekPlan.weekStartDate.getTime();
   const completedThisWeek = useMemo(() => activities.filter(item => item.status === 'completed'
     && item.startTime >= weekStartDate && trainingDay(item.startTime).date <= localDate),
@@ -450,41 +373,11 @@ export default function TodayScreen() {
   const currentStreak = useMemo(() => buildCurrentStreakSummary(points.streak), [points.streak]);
   const hasCheckedInToday = todayReadiness?.date === localDate;
   const readiness = hasCheckedInToday ? todayReadiness!.score : null;
-  const showCheckInForm = !hasCheckedInToday || editingCheckIn;
   const recommendation = hasCheckedInToday ? todayReadiness!.details : null;
   const showBalancedDetails = experienceModeAllows(experienceMode, 'balanced') || tourTarget === 'today.forecast';
   const showDataRichDetails = experienceModeAllows(experienceMode, 'data_rich');
-  const trainingOutlook = useMemo(() => buildTrainingOutlook({
-    activities,
-    currentWeek: weekPlan.metadata.currentWeek,
-    trainingPhase: weekPlan.metadata.trainingPhase,
-    focus: weekPlan.metadata.focus,
-    weeksToRace: weekPlan.metadata.weeksToRace,
-    readinessLabel: recommendation?.label,
-    readinessScore: readiness ?? undefined,
-    decisionSnapshot,
-  }), [
-    activities,
-    weekPlan.metadata.currentWeek,
-    weekPlan.metadata.trainingPhase,
-    weekPlan.metadata.focus,
-    weekPlan.metadata.weeksToRace,
-    recommendation?.label,
-    readiness,
-    decisionSnapshot,
-  ]);
-  const performanceForecast = useMemo(() => buildPerformanceForecast(trainingOutlook, {
-    weeksToRace: weekPlan.metadata.weeksToRace,
-    trainingPhase: weekPlan.metadata.trainingPhase,
-    readinessScore: readiness ?? undefined,
-    decisionSnapshot,
-  }), [
-    trainingOutlook,
-    weekPlan.metadata.weeksToRace,
-    weekPlan.metadata.trainingPhase,
-    readiness,
-    decisionSnapshot,
-  ]);
+  const { outlook: trainingOutlook, reports } = useForecastOverview(weekPlan.metadata, timeline, now);
+
   function openTrainingEntry(session: ScheduledSession) {
     if (session.completedActivityId) {
       router.push({ pathname: '/(tabs)/activity/[activityId]', params: { activityId: session.completedActivityId } });
@@ -572,6 +465,7 @@ export default function TodayScreen() {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
+      <TodayWeekProgress completed={planProgress.completed} planned={planProgress.planned} />
       <FeatureTourTarget targetId="today.workout" style={styles.trainingSection}>
         {liveWorkout ? (
           <TrainingBrief label="In progress" title={liveWorkout.name} icon="time-outline">
@@ -603,16 +497,13 @@ export default function TodayScreen() {
             note={primarySession.adaptationReason}
             icon={trainingIcon(primarySession.activityType)}
           >
-            {primarySetup ? (
-              <>
-                <TrainingBriefAction label="Open workout setup" onPress={() => router.push(primarySetup)} />
-                <TrainingBriefLink label="View workout details" onPress={() => openTrainingEntry(primarySession)} />
-              </>
-            ) : <TrainingBriefAction label="Review workout" onPress={() => openTrainingEntry(primarySession)} />}
+            <TrainingBriefAction label={primarySetup ? 'Open workout setup' : 'Review workout'}
+              onPress={() => primarySetup ? router.push(primarySetup) : openTrainingEntry(primarySession)} />
           </TrainingBrief>
         ) : (
           <TrainingBrief label="Training plan"
-            title={restEligible ? 'Rest day' : dayEntries.length ? 'No workouts remaining' : 'No workout scheduled'}
+            title={restEligible ? 'Rest day' : weekComplete ? 'Weekly goal reached' : dayEntries.length ? 'No workouts remaining' : 'No workout scheduled'}
+            meta={weekComplete && !restEligible ? 'All scheduled workouts for this week are complete.' : undefined}
             icon={dayEntries.length ? 'list-outline' : 'calendar-outline'}>
             {restEligible && !restCompleted ? (
               <TrainingBriefAction label="Mark rest day complete" icon="checkmark-circle-outline" onPress={() => {
@@ -625,11 +516,22 @@ export default function TodayScreen() {
             ) : (
               <TrainingBriefAction label="Open calendar" onPress={() => router.push('/(tabs)/calendar')} />
             )}
-            <TrainingBriefLink label={restEligible ? "Open calendar" : "Log a completed workout"}
-              onPress={() => router.push(restEligible ? '/(tabs)/calendar' : '/(tabs)/activity/manual')} />
+
           </TrainingBrief>
         )}
       </FeatureTourTarget>
+
+      <FeatureTourTarget targetId="today.readiness">
+        <TodayCheckInRow saved={hasCheckedInToday} onOpen={() => setCheckInOpen(true)} />
+      </FeatureTourTarget>
+
+      {checkInOpen && <ReadinessCheckInCard
+        initialValues={hasCheckedInToday ? todayReadiness! : undefined}
+        onSaved={() => {
+          if (restEligible && trainingDay().date === localDate) acknowledgeRestDay();
+        }}
+        onClose={() => setCheckInOpen(false)}
+      />}
 
       {dayEntries.length > 0 ? (
         <View style={styles.daySchedule}>
@@ -643,7 +545,7 @@ export default function TodayScreen() {
       ) : null}
 
       {!liveWorkout && <TrainingProgressCard
-        completed={planProgress.completed} assigned={planProgress.planned} workoutsThisWeek={completedThisWeek.length} recap={weeklyRecap}
+        workoutsThisWeek={completedThisWeek.length} showLoggedCount={planProgress.planned === 0} recap={weeklyRecap}
         daysToGoal={daysToGoal} goalWeeks={goalWeeks} guidance={recommendation?.label}
         buildingBaseline={trainingOutlook.confidence === 'limited'} higherLoad={points.recoveryAdjustment < 0}
         restAction={openTraining && restEligible && !restCompleted ? () => {
@@ -716,50 +618,11 @@ export default function TodayScreen() {
 
       <GoalLifecycleCard />
 
-      {/* Readiness stays supportive: interpretation first, numeric mechanics only on request. */}
-      {showCheckInForm ? (
-        <FeatureTourTarget targetId="today.readiness" style={[styles.checkInDisclosureCard, { backgroundColor: C.card, borderColor: C.border }]}>
-          <TouchableOpacity
-            onPress={() => setCheckInOpen(open => !open)}
-            activeOpacity={0.84}
-            style={styles.checkInDisclosureButton}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: checkInOpen }}
-            accessibilityLabel={checkInOpen ? 'Collapse daily check-in' : 'Expand daily check-in'}
-            accessibilityHint="Opens the daily readiness questions"
-          >
-            <View style={styles.checkInDisclosureCopy}>
-              <Text style={[styles.cardLabel, { color: C.textDim }]}>DAILY CHECK-IN</Text>
-              <Text style={[styles.checkInDisclosureTitle, { color: C.text }]}>
-                {editingCheckIn ? "Update today's readiness" : 'Quick readiness check'}
-              </Text>
-              <Text style={[styles.checkInDisclosureSub, { color: C.textMuted }]}>
-                Log sleep, soreness, energy, and stress.
-              </Text>
-            </View>
-            <View style={[styles.checkInDisclosureIcon, { backgroundColor: C.primaryDim }]}>
-              <Ionicons name={checkInOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.primary} />
-            </View>
-          </TouchableOpacity>
-          {checkInOpen ? (
-            <DisclosureBody open><View style={styles.checkInFormWrap}>
-              <ReadinessCheckInCard
-                initialValues={todayReadiness ?? undefined}
-                onSaved={() => {
-                  if (restEligible && trainingDay().date === localDate) acknowledgeRestDay();
-                  setEditingCheckIn(false);
-                  setCheckInOpen(false);
-                }}
-                embedded
-              />
-            </View></DisclosureBody>
-          ) : null}
-        </FeatureTourTarget>
-      ) : (
-        <FeatureTourTarget targetId="today.readiness" style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
+      {recommendation && (
+        <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
           <Text style={[styles.cardLabel, { color: C.textDim }]}>TODAY'S READINESS</Text>
-          <Text style={[styles.readinessLabel, { color: C.text }]}>{recommendation!.label}</Text>
-          <Text style={[styles.readinessInterpretation, { color: C.textMuted }]}>{recommendation!.message}</Text>
+          <Text style={[styles.readinessLabel, { color: C.text }]}>{recommendation.label}</Text>
+          <Text style={[styles.readinessInterpretation, { color: C.textMuted }]}>{recommendation.message}</Text>
           {showBalancedDetails ? (
             <TouchableOpacity onPress={() => setWhyOpen(open => !open)} style={styles.disclosureButton}>
               <Text style={[styles.updateCheckInText, { color: C.primary }]}>Why this recommendation {whyOpen ? '−' : '+'}</Text>
@@ -767,14 +630,14 @@ export default function TodayScreen() {
           ) : null}
           {showBalancedDetails && whyOpen ? (
             <DisclosureBody open><View style={styles.readinessDetails}>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Sleep: {formatReadinessSleep(todayReadiness!.sleepMinutesTotal)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Sleep quality: {readinessChoiceLabel(SLEEP_QUALITY_LABELS, todayReadiness!.sleepQuality)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Body: {readinessChoiceLabel(BODY_LABELS, todayReadiness!.bodyStatus)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Energy: {readinessChoiceLabel(ENERGY_LABELS, todayReadiness!.energy)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Stress: {readinessChoiceLabel(STRESS_LABELS, todayReadiness!.stress)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Recent training: {recentTrainingLabel(recommendation!.trainingRecoveryContribution)}</Text>
-              <Text style={[styles.reasonText, { color: C.textMuted }]}>Recommendation: {recommendation!.message}</Text>
-              {recommendation!.reasons.map(reason => <Text key={reason} style={[styles.reasonText, { color: C.textMuted }]}>• {reason}</Text>)}
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Sleep: {formatReadinessAnswer('sleep', todayReadiness!.sleepMinutesTotal / 60)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Sleep quality: {todayReadiness!.ratings ? todayReadiness!.ratings.sleepQuality + ' / 10' : readinessChoiceLabel(SLEEP_QUALITY_LABELS, todayReadiness!.sleepQuality)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Body: {todayReadiness!.ratings ? todayReadiness!.ratings.body + ' / 10' : readinessChoiceLabel(BODY_LABELS, todayReadiness!.bodyStatus)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Energy: {todayReadiness!.ratings ? todayReadiness!.ratings.energy + ' / 10' : readinessChoiceLabel(ENERGY_LABELS, todayReadiness!.energy)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Stress: {todayReadiness!.ratings ? todayReadiness!.ratings.stress + ' / 10' : readinessChoiceLabel(STRESS_LABELS, todayReadiness!.stress)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Recent training: {recentTrainingLabel(recommendation.trainingRecoveryContribution)}</Text>
+              <Text style={[styles.reasonText, { color: C.textMuted }]}>Recommendation: {recommendation.message}</Text>
+              {recommendation.reasons.map(reason => <Text key={reason} style={[styles.reasonText, { color: C.textMuted }]}>• {reason}</Text>)}
             </View></DisclosureBody>
           ) : null}
           {showDataRichDetails ? (
@@ -782,11 +645,8 @@ export default function TodayScreen() {
               <Text style={[styles.advancedLink, { color: C.textDim }]}>Advanced details {advancedOpen ? '−' : '+'}</Text>
             </TouchableOpacity>
           ) : null}
-          {showDataRichDetails && advancedOpen ? <DisclosureBody open><Text style={[styles.advancedText, { color: C.textDim }]}>Readiness score {readiness}/100 · sleep {todayReadiness!.sleepMinutesTotal} min · sleep contribution {recommendation!.sleepContribution}/100 · {recommendation!.baselineSource === 'personal_28_day' ? 'your 28-day sleep baseline' : 'starter sleep baseline'} {recommendation!.baselineSleepMinutes} min.</Text></DisclosureBody> : null}
-          <TouchableOpacity onPress={() => { setEditingCheckIn(true); setCheckInOpen(true); }} style={styles.disclosureButton} hitSlop={8}>
-            <Text style={[styles.updateCheckInText, { color: C.primary }]}>Update check-in</Text>
-          </TouchableOpacity>
-        </FeatureTourTarget>
+          {showDataRichDetails && advancedOpen ? <DisclosureBody open><Text style={[styles.advancedText, { color: C.textDim }]}>Readiness score {readiness}/100 · sleep {todayReadiness!.sleepMinutesTotal} min · sleep contribution {recommendation.sleepContribution}/100 · {recommendation.baselineSource === 'personal_28_day' ? 'your 28-day sleep baseline' : 'starter sleep baseline'} {recommendation.baselineSleepMinutes} min.</Text></DisclosureBody> : null}
+        </View>
       )}
 
       <WeatherCard />
@@ -871,77 +731,17 @@ export default function TodayScreen() {
 
       {/* Performance Forecast */}
       {showBalancedDetails && !forecastAccess.allowed ? <ProAccessNotice access={forecastAccess} title="Performance forecasts" /> : null}
-      {showBalancedDetails && forecastAccess.allowed ? <FeatureTourTarget targetId="today.forecast" style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
-        <Text style={[styles.cardLabel, { color: C.textDim }]}>PERFORMANCE FORECAST</Text>
-        <Text style={[styles.outlookCopy, { color: C.textMuted }]}>{performanceForecast.summary}</Text>
-        <View style={styles.forecastSummaryGrid}>
-          {performanceForecast.metrics.map(metric => (
-            <View key={metric.key} style={[styles.forecastSummaryCell, { backgroundColor: C.cardAlt, borderColor: C.border }]}>
-              <View style={styles.forecastMetricHeader}>
-                <Text style={[styles.forecastCellLabel, { color: C.textDim }]}>{metric.label}</Text>
-                <TouchableOpacity
-                  onPress={() => Alert.alert(metric.label, `${metric.info}\n\nConfidence: ${performanceForecast.confidence}. ${performanceForecast.limitations}`)}
-                  style={styles.metricInfoButton}
-                  accessibilityRole="button"
-                  accessibilityLabel={`About ${metric.label}`}
-                  accessibilityHint="Explains contributing data, confidence, and limitations."
-                >
-                  <Ionicons name="information-circle-outline" size={19} color={C.primary} />
-                </TouchableOpacity>
-              </View>
-              <TouchableOpacity
-                onPress={() => setForecastChartMetric(metric)}
-                style={[styles.forecastVisual, { backgroundColor: C.bg, borderColor: C.border }]}
-                activeOpacity={0.82}
-                accessibilityRole="button"
-                accessibilityLabel={`${metric.label} chart details`}
-                accessibilityHint="Shows the chart axes and plotted values."
-              >
-                <View style={[styles.forecastIconBubble, { backgroundColor: C.primaryDim }]}>
-                  <Ionicons name={forecastIconName(metric.key)} size={18} color={metric.key === 'training_load_trend' ? C.positive : C.primary} />
-                </View>
-                <View style={styles.forecastChart}>
-                  <ForecastMiniChart metric={metric} color={C.primary} positive={C.positive} muted={C.textDim} />
-                </View>
-              </TouchableOpacity>
-              <Text style={[styles.forecastValue, { color: C.primary }]}>{metric.valueLabel}</Text>
-              <Text style={[styles.forecastHorizon, { color: C.textDim }]}>{metric.horizonLabel}</Text>
-              <Text style={[styles.forecastState, { color: C.text }]}>{metric.visualLabel ?? metric.state}</Text>
-            </View>
-          ))}
-        </View>
-        <TouchableOpacity
-          onPress={() => router.push({ pathname: '/(tabs)/performance', params: { view: 'forecast' } } as never)}
-          style={[styles.forecastDrillButton, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-          accessibilityRole="button"
-          accessibilityLabel="Open full performance forecast"
-        >
-          <Text style={[styles.forecastDrillText, { color: C.primary }]}>Open Full Forecast</Text>
-          <Ionicons name="arrow-forward" size={16} color={C.primary} />
-        </TouchableOpacity>
-        {showDataRichDetails ? (
-          <TouchableOpacity
-            onPress={() => setForecastDetailsOpen(open => !open)}
-            style={styles.disclosureButton}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: forecastDetailsOpen }}
-          >
-            <Text style={[styles.advancedLink, { color: C.textDim }]}>Forecast Details {forecastDetailsOpen ? '−' : '+'}</Text>
-          </TouchableOpacity>
-        ) : null}
-        {showDataRichDetails && forecastDetailsOpen ? (
-          <DisclosureBody open><Text style={[styles.advancedText, { color: C.textDim }]}>
-            {performanceForecast.metrics.map(metric => `${metric.label}: ${metric.summary}`).join(' ')} Forecast confidence {performanceForecast.confidence}. {performanceForecast.limitations}
-          </Text></DisclosureBody>
-        ) : null}
-      </FeatureTourTarget> : null}
+      {showBalancedDetails && forecastAccess.allowed ? (
+        <FeatureTourTarget targetId="today.forecast">
+          <ForecastOverview
+            takeaway={trainingOutlook.recommendation}
+            reports={reports}
+            onMetricPress={metric => router.push({ pathname: '/(tabs)/performance/forecast-report', params: { metric, from: 'today' } })}
+            onOpenForecast={() => router.push({ pathname: '/(tabs)/performance', params: { view: 'forecast' } })}
+          />
+        </FeatureTourTarget>
+      ) : null}
       </FeatureTourScrollView>
-      <ForecastChartDetailModal
-        metric={forecastAccess.allowed ? forecastChartMetric : null}
-        confidence={performanceForecast.confidence}
-        limitations={performanceForecast.limitations}
-        onClose={() => setForecastChartMetric(null)}
-      />
     </View>
   );
 }
@@ -1019,43 +819,6 @@ const styles = StyleSheet.create({
     lineHeight: 13,
     fontWeight: '900',
     letterSpacing: 0.6,
-  },
-  checkInDisclosureCard: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 14,
-    marginBottom: 16,
-  },
-  checkInDisclosureButton: {
-    minHeight: 72,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  checkInDisclosureCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 4,
-  },
-  checkInDisclosureTitle: {
-    fontSize: 18,
-    lineHeight: 22,
-    fontWeight: '800',
-  },
-  checkInDisclosureSub: {
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  checkInDisclosureIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkInFormWrap: {
-    marginTop: 14,
   },
   weatherCard: {
     borderRadius: 10,
@@ -1365,134 +1128,8 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     fontWeight: '900',
   },
-  forecastRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 12,
-  },
-  forecastCell: {
-    flex: 1,
-    borderRadius: 12,
-    padding: 12,
-    minWidth: 0,
-  },
   forecastCellLabel: {
     fontSize: 10,
     marginBottom: 6,
-  },
-  forecastCellNum: {
-    fontSize: 30,
-    fontWeight: '800',
-    lineHeight: 34,
-  },
-  forecastCellDate: {
-    fontSize: 22,
-    fontWeight: '800',
-    lineHeight: 28,
-  },
-  performanceMetricList: {
-    gap: 10,
-    marginTop: 12,
-  },
-  performanceMetricRow: {
-    minHeight: 72,
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
-    flexDirection: 'row',
-    gap: 12,
-    alignItems: 'flex-start',
-  },
-  forecastSummaryGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 12,
-  },
-  forecastSummaryCell: {
-    flexGrow: 0,
-    flexBasis: '48%',
-    minWidth: 132,
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 11,
-  },
-  forecastVisual: {
-    height: 104,
-    borderRadius: 8,
-    borderWidth: 1,
-    marginTop: 10,
-    marginBottom: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    overflow: 'hidden',
-  },
-  forecastIconBubble: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  forecastChart: {
-    flex: 1,
-    height: 64,
-    minWidth: 0,
-  },
-  forecastMetricHeader: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 6,
-  },
-  forecastState: {
-    fontSize: 15,
-    lineHeight: 20,
-    fontWeight: '900',
-    marginTop: 3,
-  },
-  forecastValue: {
-    fontSize: 13,
-    lineHeight: 17,
-    fontWeight: '900',
-  },
-  forecastHorizon: {
-    fontSize: 10,
-    lineHeight: 14,
-    fontWeight: '700',
-    marginTop: 1,
-  },
-  forecastDrillButton: {
-    marginTop: 12,
-    minHeight: 44,
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  forecastDrillText: {
-    fontSize: 13,
-    fontWeight: '900',
-  },
-  metricInfoButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  forecastCellArrow: {
-    fontSize: 22,
-    fontWeight: '800',
-    lineHeight: 28,
-  },
-  forecastCellUnit: {
-    fontSize: 10,
-    marginTop: 2,
   },
 });

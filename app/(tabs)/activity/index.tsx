@@ -1,12 +1,19 @@
 import { captureOwnerLease } from '../../../src/lib/localDataOwner';
 import { deleteCompletedWorkout } from '../../../src/lib/completedWorkoutDeletion';
 import { formatHistoryNumber } from '../../../src/utils/historyFormatting';
-import { useMemo, useState } from 'react';
-import { Alert, FlatList, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useMemo, useRef, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import SafeAreaView from '../../../src/components/layout/PageSafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
 import { Swipeable } from 'react-native-gesture-handler';
+
+import Animated, { Extrapolation, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion, useSharedValue } from 'react-native-reanimated';
+import Modal from '../../../src/components/ui/RecoverableModal';
+import Button from '../../../src/components/ui/Button';
+import { todayDateOnly } from '../../../src/utils/dateOnly';
+import { useSettingsStore } from '../../../src/store/settingsStore';
+import { DEFAULT_HISTORY_SCOPE, HISTORY_DURATIONS, HISTORY_PERIODS, historyMinutes, performedExerciseNames, scopeActivityHistory, type HistoryScope } from '../../../src/utils/activityHistoryScope';
 
 import ScreenHeader from '../../../src/components/layout/ScreenHeader';
 import HealthRestoreCard from '../../../src/components/activity/HealthRestoreCard';
@@ -15,8 +22,7 @@ import { useRecalculationStore } from '../../../src/store/recalculationStore';
 import { runRecalculation } from '../../../src/lib/recalculation';
 import { useColors } from '../../../src/theme/useColors';
 import type { Activity, ActivityFilter, ActivityType } from '../../../src/types/activity';
-import { activityMatchesFilter, summarizeActivityLoad } from '../../../src/utils/activityLoad';
-import { filterActivities } from '../../../src/utils/activitySearch';
+import { summarizeActivityLoad } from '../../../src/utils/activityLoad';
 import { displayLabel } from '../../../src/utils/displayLabels';
 
 function formatLastUpdated(lastRunAt: number | null): string {
@@ -51,13 +57,14 @@ function iconFor(type: ActivityType): keyof typeof Ionicons.glyphMap {
   return 'fitness-outline';
 }
 
-function metricLine(activity: Activity): string {
-  const duration = formatHistoryNumber((activity.metrics.durationSeconds ?? 0) / 60);
-  const distanceMiles = (activity.metrics.distanceMeters ?? 0) / 1609.344;
+type HistoryRow = { kind: 'toolbar' } | { kind: 'empty' } | { kind: 'date'; day: string; time: number } | { kind: 'activity'; activity: Activity };
+
+function metricLine(activity: Activity, metric: boolean): string {
+  const duration = formatHistoryNumber(historyMinutes(activity));
+  const distance = (activity.metrics.distanceMeters ?? 0) / (metric ? 1000 : 1609.344);
   const details = [`${duration} min`];
-  if (distanceMiles > 0) details.push(`${distanceMiles.toFixed(2)} mi`);
+  if (distance > 0) details.push(`${formatHistoryNumber(distance)} ${metric ? 'km' : 'mi'}`);
   if (activity.rpe) details.push(`RPE ${formatHistoryNumber(activity.rpe)}`);
-  details.push(`Load ${Math.round(activity.trainingLoad.wholeBody)}`);
   return details.join(' · ');
 }
 
@@ -79,16 +86,46 @@ export default function ActivityScreen() {
   const recalculationStatus = useRecalculationStore(state => state.status);
   const recalculationLastRunAt = useRecalculationStore(state => state.lastRunAt);
   const recalculationError = useRecalculationStore(state => state.error);
-  const [filter, setFilter] = useState<ActivityFilter>('all');
+  const metric = useSettingsStore(state => state.units === 'metric');
+  const [scope, setScope] = useState<HistoryScope>(DEFAULT_HISTORY_SCOPE);
+  const [draft, setDraft] = useState<HistoryScope | null>(null);
+  const [showInsights, setShowInsights] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchInput = useRef<TextInput>(null);
+  const scrollY = useSharedValue(0);
+  const summaryHeight = useSharedValue(1);
+  const toolbarWidth = useSharedValue(0);
+  const reduced = useReducedMotion();
+  const scroll = useAnimatedScrollHandler(event => { scrollY.value = event.contentOffset.y; });
+  const forceSearch = searchFocused || searchQuery.length > 0;
+  const searchStyle = useAnimatedStyle(() => {
+    const end = Math.max(1, summaryHeight.value);
+    const width = Math.max(44, toolbarWidth.value - 94);
+    if (forceSearch || (reduced && scrollY.value >= end)) return { width };
+    if (reduced) return { width: 44 };
+    return { width: interpolate(scrollY.value, [Math.max(0, end - 112), end], [44, width], Extrapolation.CLAMP) };
+  });
   const meaningful = useMemo(() => activities.filter(isMeaningfulActivity), [activities]);
-  const visible = useMemo(() => filterActivities(
-    meaningful.filter(activity => activityMatchesFilter(activity, filter)),
-    { query: searchQuery },
-  ).sort((a, b) => b.startTime - a.startTime), [meaningful, filter, searchQuery]);
-  const weekly = useMemo(() => summarizeActivityLoad(
-    meaningful.filter(activity => Date.now() - activity.startTime <= 7 * 24 * 60 * 60 * 1000),
-  ), [meaningful]);
+  const visible = scopeActivityHistory(meaningful, scope, searchQuery, new Date());
+  const totals = visible.reduce((sum, activity) => {
+    if (activity.activityType === 'running') sum.meters += activity.metrics.distanceMeters ?? 0;
+    if (activity.activityType === 'strength') sum.strength += historyMinutes(activity);
+    sum.sports.set(activity.activityType, (sum.sports.get(activity.activityType) ?? 0) + 1);
+    for (const name of new Set(performedExerciseNames(activity))) sum.exercises.set(name, (sum.exercises.get(name) ?? 0) + 1);
+    return sum;
+  }, { meters: 0, strength: 0, sports: new Map<ActivityType, number>(), exercises: new Map<string, number>() });
+  const days = new Set<string>();
+  const rows: HistoryRow[] = [{ kind: 'toolbar' }];
+  for (const activity of visible) {
+    const day = todayDateOnly(new Date(activity.startTime));
+    if (!days.has(day)) {
+      days.add(day);
+      rows.push({ kind: 'date', day, time: activity.startTime });
+    }
+    rows.push({ kind: 'activity', activity });
+  }
+  if (!visible.length) rows.push({ kind: 'empty' });
 
   function confirmDeleteActivity(activity: Activity) {
     const lease = captureOwnerLease();
@@ -108,7 +145,7 @@ export default function ActivityScreen() {
     );
   }
 
-  function renderActivityRow({ item: activity }: { item: Activity }) {
+  function renderActivityRow(activity: Activity) {
     return (
       <Swipeable
         overshootRight={false}
@@ -138,7 +175,7 @@ export default function ActivityScreen() {
               {activity.subtype === 'run_walk' ? 'Run / Walk' : displayLabel(activity.activityType)}
             </Text>
             <Text style={[s.activityMeta, { color: C.textMuted }]}>
-              {new Date(activity.startTime).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · {metricLine(activity)}
+              {metricLine(activity, metric)}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={C.textMuted} />
@@ -178,9 +215,80 @@ export default function ActivityScreen() {
     );
   }
 
-  function renderListHeader() {
-    return (
-      <>
+  function renderSummary(showAction: boolean) {
+    return <View style={[s.loadCard, { backgroundColor: C.card, borderColor: C.border }]}>
+      <View style={s.row}>
+        <Text style={[s.activityTitle, { color: C.text }]}>{scope.period}</Text>
+        {showAction ? <Pressable accessibilityRole="button" onPress={() => setShowInsights(true)} style={s.smallAction}>
+          <Text style={[s.link, { color: C.primary }]}>Insights</Text>
+        </Pressable> : null}
+      </View>
+      <Text style={[s.loadValue, { color: C.text }]}>{visible.length} {visible.length === 1 ? 'workout' : 'workouts'}</Text>
+      <Text style={[s.body, { color: C.textMuted }]}>
+        {formatHistoryNumber(totals.meters / (metric ? 1000 : 1609.344))} {metric ? 'km' : 'mi'} running · {formatHistoryNumber(totals.strength)} min strength
+      </Text>
+    </View>;
+  }
+
+  function renderToolbar() {
+    return <View style={[s.toolbar, { backgroundColor: C.bg }]} onLayout={event => {
+      toolbarWidth.value = event.nativeEvent.layout.width;
+    }}>
+      <Animated.View style={[s.searchInput, searchStyle, { backgroundColor: C.card, borderColor: C.border }]}>
+        <Pressable style={s.iconButton} accessibilityLabel="Open history search" accessibilityRole="button"
+          onPress={() => searchInput.current?.focus()}>
+          <Ionicons name="search-outline" size={20} color={C.primary} />
+        </Pressable>
+        <TextInput ref={searchInput} value={searchQuery} onChangeText={setSearchQuery}
+          onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
+          placeholder="Search workouts or exercises" accessibilityLabel="Search workouts or exercises"
+          placeholderTextColor={C.textDim} style={[s.searchText, { color: C.text }]}
+          autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing" />
+      </Animated.View>
+      <Pressable accessibilityRole="button" onPress={() => setDraft(scope)} style={[s.filterButton, { borderColor: C.border }]}>
+        <Ionicons name="options-outline" size={18} color={C.primary} /><Text style={[s.link, { color: C.text }]}>Filter</Text>
+      </Pressable>
+    </View>;
+  }
+
+  function renderRow({ item }: { item: HistoryRow }) {
+    if (item.kind === 'toolbar') return renderToolbar();
+    if (item.kind === 'empty') return renderEmptyState();
+    if (item.kind === 'date') return <Text accessibilityRole="header" style={[s.day, { color: C.textMuted }]}>
+      {new Date(item.time).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}
+    </Text>;
+    return renderActivityRow(item.activity);
+  }
+
+  function renderChoices<T extends string>(title: string, options: { key: T; label: string }[], selected: T, choose: (key: T) => void) {
+    return <View style={s.filterSection}>
+      <Text accessibilityRole="header" style={[s.activityTitle, { color: C.text }]}>{title}</Text>
+      <View style={s.filters}>{options.map(option => (
+        <Pressable key={option.key} onPress={() => choose(option.key)} accessibilityRole="button"
+          accessibilityState={{ selected: option.key === selected }} style={[s.filter, {
+            borderColor: selected === option.key ? C.primary : C.border,
+            backgroundColor: selected === option.key ? C.primaryDim : C.card,
+          }]}>
+          <Text style={[s.filterText, { color: C.text }]}>{option.label}</Text>
+        </Pressable>
+      ))}</View>
+    </View>;
+  }
+
+  const insightLoad = showInsights ? summarizeActivityLoad(visible) : null;
+  return (
+    <SafeAreaView style={[s.safe, { backgroundColor: C.bg }]} edges={['top']}>
+      <ScreenHeader title="History" onBack={() => router.back()} right={(
+        <TouchableOpacity onPress={() => router.push('/(tabs)/activity/manual' as never)} style={s.iconButton} accessibilityLabel="Log activity">
+          <Ionicons name="add" size={25} color={C.primary} />
+        </TouchableOpacity>
+      )} />
+      <Animated.FlatList
+        data={rows}
+        keyExtractor={item => item.kind === 'activity' ? item.activity.id : item.kind === 'date' ? item.day : item.kind}
+        renderItem={renderRow}
+        ListHeaderComponent={<View onLayout={event => { summaryHeight.value = event.nativeEvent.layout.height; }}>
+          {renderSummary(true)}
         <View style={s.actions}>
           <TouchableOpacity
             style={[s.action, { backgroundColor: C.primary }]}
@@ -198,6 +306,52 @@ export default function ActivityScreen() {
           </TouchableOpacity>
         </View>
 
+
+        </View>}
+        stickyHeaderIndices={[1]}
+        onScroll={scroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={s.content}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      />
+      <Modal visible={draft !== null} onRequestClose={() => setDraft(null)}>
+        <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+          <ScreenHeader title="Filter history" />
+          {draft ? <>
+            {renderChoices('Time range', HISTORY_PERIODS.map(key => ({ key, label: key })), draft.period, period => setDraft({ ...draft, period }))}
+            {renderChoices('Activity', FILTERS, draft.sport, sport => setDraft({ ...draft, sport }))}
+            {renderChoices('Duration', HISTORY_DURATIONS.map(key => ({ key, label: key })), draft.duration, duration => setDraft({ ...draft, duration }))}
+            <Text style={[s.activityTitle, { color: C.text }]}>Exercise performed</Text>
+            <TextInput value={draft.exercise} onChangeText={exercise => setDraft({ ...draft, exercise })}
+              accessibilityLabel="Exercise performed" placeholder="Exercise name" placeholderTextColor={C.textDim}
+              style={[s.exerciseField, { color: C.text, borderColor: C.border, backgroundColor: C.card }]} returnKeyType="done" />
+            <Button label="Apply filters" onPress={() => { setScope(draft); setDraft(null); }} />
+            <Button label="Reset filters" variant="secondary" onPress={() => setDraft(DEFAULT_HISTORY_SCOPE)} />
+          </> : null}
+        </ScrollView>
+      </Modal>
+      <Modal visible={showInsights} onRequestClose={() => setShowInsights(false)}>
+        <ScrollView contentContainerStyle={s.content}>
+          <ScreenHeader title="Insights" />
+          {renderSummary(false)}
+          <View style={[s.loadCard, { backgroundColor: C.card, borderColor: C.border }]}>
+            <Text style={[s.activityTitle, { color: C.text }]}>Training breakdown</Text>
+            <Text style={[s.body, { color: C.textMuted }]}>{days.size} {days.size === 1 ? 'day' : 'days'} trained</Text>
+            {[...totals.sports].map(([sport, count]) => <View key={sport} style={s.breakdown}>
+              <Text style={[s.body, { color: C.text }]}>{displayLabel(sport)}</Text>
+              <Text style={[s.body, { color: C.textMuted }]}>{count} {count === 1 ? 'workout' : 'workouts'}</Text>
+            </View>)}
+          </View>
+          {totals.exercises.size > 0 ? <View style={[s.loadCard, { backgroundColor: C.card, borderColor: C.border }]}>
+            <Text style={[s.activityTitle, { color: C.text }]}>Exercises logged</Text>
+            {[...totals.exercises].sort((a, b) => b[1] - a[1]).map(([name, count]) => <View key={name} style={s.breakdown}>
+              <Text style={[s.body, { color: C.text, flexShrink: 1 }]}>{name}</Text>
+              <Text style={[s.body, { color: C.textMuted }]}>{count} {count === 1 ? 'workout' : 'workouts'}</Text>
+            </View>)}
+          </View> : null}
+          {insightLoad ? <>
         <View style={[s.refreshRow, { backgroundColor: C.card, borderColor: C.border }]}>
           <View style={{ flex: 1 }}>
             <Text style={[s.refreshLabel, { color: C.textDim }]}>
@@ -223,77 +377,28 @@ export default function ActivityScreen() {
         <View style={[s.loadCard, { backgroundColor: C.card, borderColor: C.border }]}>
           <View style={s.row}>
             <View>
-              <Text style={[s.cardLabel, { color: C.textDim }]}>7-DAY WHOLE-BODY LOAD</Text>
-              <Text style={[s.loadValue, { color: C.text }]}>{Math.round(weekly.wholeBody)}</Text>
+              <Text style={[s.cardLabel, { color: C.textDim }]}>WORKOUT LOAD</Text>
+              <Text style={[s.loadValue, { color: C.text }]}>{Math.round(insightLoad.wholeBody)}</Text>
             </View>
             <TouchableOpacity onPress={() => router.push('/(tabs)/activity/preferences' as never)}>
               <Text style={[s.link, { color: C.primary }]}>Training preferences</Text>
             </TouchableOpacity>
           </View>
           <View style={s.loadGrid}>
-            <Text style={[s.loadSmall, { color: C.textMuted }]}>Running {Math.round(weekly.running)}</Text>
-            <Text style={[s.loadSmall, { color: C.textMuted }]}>Walking {Math.round(weekly.walking)}</Text>
-            <Text style={[s.loadSmall, { color: C.textMuted }]}>Cross {Math.round(weekly.crossTraining)}</Text>
-            <Text style={[s.loadSmall, { color: C.textMuted }]}>Strength {Math.round(weekly.strength)}</Text>
+            <Text style={[s.loadSmall, { color: C.textMuted }]}>Running {Math.round(insightLoad.running)}</Text>
+            <Text style={[s.loadSmall, { color: C.textMuted }]}>Walking {Math.round(insightLoad.walking)}</Text>
+            <Text style={[s.loadSmall, { color: C.textMuted }]}>Cross {Math.round(insightLoad.crossTraining)}</Text>
+            <Text style={[s.loadSmall, { color: C.textMuted }]}>Strength {Math.round(insightLoad.strength)}</Text>
           </View>
           <Text style={[s.limitation, { color: C.textMuted }]}>
             Workload is a trend for planning and recovery—not an injury predictor. Cycling or swimming distance is never converted into running mileage.
           </Text>
         </View>
 
-        <TextInput
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          placeholder="Search activity history"
-          placeholderTextColor={C.textDim}
-          style={[s.searchInput, { backgroundColor: C.card, borderColor: C.border, color: C.text }]}
-          accessibilityLabel="Search activity history"
-        />
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filters}>
-          {FILTERS.map(item => (
-            <TouchableOpacity
-              key={item.key}
-              style={[
-                s.filter,
-                {
-                  backgroundColor: filter === item.key ? C.primaryDim : C.card,
-                  borderColor: filter === item.key ? C.primary : C.border,
-                },
-              ]}
-              onPress={() => setFilter(item.key)}
-            >
-              <Text style={[s.filterText, { color: filter === item.key ? C.primary : C.textMuted }]}>{item.label}</Text>
-            </TouchableOpacity>
-          ))}
+          </> : null}
         </ScrollView>
-      </>
-    );
-  }
-
-  return (
-    <SafeAreaView style={[s.safe, { backgroundColor: C.bg }]} edges={['top']}>
-      <ScreenHeader
-        eyebrow="ALL TRAINING"
-        title="Activity"
-        onBack={() => router.back()}
-        right={(
-          <TouchableOpacity onPress={() => router.push('/(tabs)/activity/manual' as never)} style={s.iconButton} accessibilityLabel="Log activity">
-            <Ionicons name="add" size={25} color={C.primary} />
-          </TouchableOpacity>
-        )}
-      />
-
-      <FlatList
-        data={visible}
-        keyExtractor={item => item.id}
-        renderItem={renderActivityRow}
-        ListHeaderComponent={renderListHeader}
-        ListEmptyComponent={renderEmptyState}
-        contentContainerStyle={s.content}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      />
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -318,9 +423,19 @@ const s = StyleSheet.create({
   loadGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 8 },
   loadSmall: { fontSize: 12, fontWeight: '700' },
   limitation: { fontSize: 11, lineHeight: 16, marginTop: 10 },
-  searchInput: { minHeight: 46, borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, fontSize: 14, fontWeight: '700', marginBottom: 12 },
-  filters: { gap: 8, paddingBottom: 14 },
-  filter: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8 },
+  body: { fontSize: 14, lineHeight: 21, marginTop: 4 },
+  smallAction: { minHeight: 44, justifyContent: 'center', marginTop: -12 },
+  toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingVertical: 8 },
+  searchInput: { height: 46, borderWidth: 1, borderRadius: 13, flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
+  searchText: { flex: 1, minWidth: 0, paddingRight: 8, fontSize: 14, minHeight: 44 },
+  filterButton: { minWidth: 86, minHeight: 44, borderWidth: 1, borderRadius: 12, gap: 5, alignItems: 'center', justifyContent: 'center', flexDirection: 'row' },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  filterSection: { marginBottom: 18, gap: 8 },
+  exerciseField: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, marginVertical: 8 },
+  day: { fontSize: 13, fontWeight: '700', marginTop: 14, marginBottom: 8 },
+  breakdown: { flexDirection: 'row', justifyContent: 'space-between', gap: 10, marginTop: 8 },
+
+  filter: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8 },
   filterText: { fontSize: 12, fontWeight: '800' },
   activityCard: { borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
   deleteAction: { width: 96, borderRadius: 16, marginBottom: 10, alignItems: 'center', justifyContent: 'center', gap: 3 },

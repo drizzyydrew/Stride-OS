@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import { Share, type View } from 'react-native';
 import { makeImageFromView } from '@shopify/react-native-skia';
 import * as FileSystem from 'expo-file-system/legacy';
+import { localAccountMediaRoot } from './localAccountSlots';
 
 export type ShareCardFormat = 'story_9_16' | 'portrait_4_5' | 'square_1_1';
 
@@ -34,7 +35,10 @@ export async function shareReportCard(
   }
 
   const safeName = options.fileName.replace(/[^a-z0-9_-]/gi, '-').toLowerCase();
-  const uri = `${FileSystem.cacheDirectory ?? ''}${safeName}.png`;
+  const root = FileSystem.cacheDirectory ?? '';
+  const scopedRoot = localAccountMediaRoot(root);
+  if (scopedRoot !== root) await FileSystem.makeDirectoryAsync(scopedRoot, { intermediates: true });
+  const uri = `${scopedRoot}${safeName}.png`;
   await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
   await Share.share({ url: uri, message: options.message ?? 'StrideOS training report' });
   return { status: 'shared', uri };

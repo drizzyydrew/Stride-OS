@@ -3,11 +3,12 @@ import { Alert, Image, Platform, Pressable, StyleSheet, Text } from 'react-nativ
 import { router, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
-import { Directory, File, Paths } from 'expo-file-system';
+import { File } from 'expo-file-system';
 import Animated, { FadeInDown, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSequence, withTiming } from 'react-native-reanimated';
 import { SvgXml } from 'react-native-svg';
 import OnboardingShell from '../../src/components/onboarding/OnboardingShell';
 import { CAMERA_BLINK, CAMERA_SMILE } from '../../src/components/onboarding/onboardingIllustrations';
+import { prepareProfilePhoto, ProfilePhotoSizeError } from '../../src/lib/profilePhoto';
 import { captureOwnerLease, ownerLeaseIsCurrent } from '../../src/lib/localDataOwner';
 import { useOnboardingStore } from '../../src/store/onboardingStore';
 
@@ -46,21 +47,19 @@ export default function OnboardingPhotoScreen() {
         if (!result.canceled) chosen = result.assets[0]?.uri;
       }
       if (!chosen || !ownerLeaseIsCurrent(lease)) return;
-      if (Platform.OS === 'web') { useOnboardingStore.getState().updateData({ profilePhotoUri: chosen }); return; }
-      const directory = new Directory(Paths.document, 'profile-photos');
-      directory.create({ idempotent: true, intermediates: true });
-      const sourceFile = new File(chosen);
-      if ((sourceFile.size ?? 0) > 20 * 1024 * 1024) { Alert.alert('Choose a smaller photo', 'Use an image under 20 MB.'); return; }
-      const name = `avatar-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${sourceFile.extension}`;
-      const destination = new File(directory, name);
-      sourceFile.copy(destination);
-      if (!ownerLeaseIsCurrent(lease)) { destination.delete(); return; }
-      useOnboardingStore.getState().updateData({ profilePhotoUri: destination.uri });
-      if (uri?.startsWith(directory.uri + 'avatar-')) {
+      const destination = prepareProfilePhoto(chosen);
+      if (!ownerLeaseIsCurrent(lease)) {
+        if (Platform.OS !== 'web') new File(destination).delete();
+        return;
+      }
+      useOnboardingStore.getState().updateData({ profilePhotoUri: destination });
+      if (Platform.OS !== 'web' && uri?.startsWith(destination.slice(0, destination.lastIndexOf('/') + 1) + 'avatar-')) {
         try { new File(uri).delete(); } catch {}
       }
-    } catch {
-      if (ownerLeaseIsCurrent(lease)) Alert.alert('Photo could not be added', 'Try a different image or continue without a photo.');
+    } catch (error) {
+      if (!ownerLeaseIsCurrent(lease)) return;
+      if (error instanceof ProfilePhotoSizeError) Alert.alert('Choose a smaller photo', error.message);
+      else Alert.alert('Photo could not be added', 'Try a different image or continue without a photo.');
     } finally { setPicking(false); }
   }
   function openPicker() {
@@ -71,7 +70,7 @@ export default function OnboardingPhotoScreen() {
       { text: 'Cancel', style: 'cancel' },
     ]);
   }
-  return <OnboardingShell step={1} displayStep={3} quickStart={quick} title="Put a face to your profile."
+  return <OnboardingShell step={1} displayStep={3} quickStart={quick} title="Put a face to your pace."
     subtitle="Add a photo now or come back in Profile." onBack={() => router.back()} onNext={advance} showSkip onSkip={advance} nextEnabled={!picking}>
     <Animated.View entering={FadeInDown.duration(320).reduceMotion(ReduceMotion.System)} style={styles.picture}>
       <Pressable accessibilityRole="button" accessibilityLabel={uri ? 'Change profile photo' : 'Add a profile photo'}

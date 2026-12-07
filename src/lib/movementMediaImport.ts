@@ -42,7 +42,8 @@ async function stageVideoInCache(asset: PickedVideoAsset): Promise<string> {
   // Lazy import keeps this module available to the pure node:test suite.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
-  const root = `${FileSystem.cacheDirectory}movement-imports/`;
+  const { localAccountMediaRoot } = require('./localAccountSlots') as typeof import('./localAccountSlots');
+  const root = `${localAccountMediaRoot(FileSystem.cacheDirectory ?? '')}movement-imports/`;
   const destination = `${root}movement_import_${Date.now()}_${Math.random().toString(36).slice(2)}.${extensionFrom(asset)}`;
   await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   await FileSystem.copyAsync({ from: asset.uri, to: destination });

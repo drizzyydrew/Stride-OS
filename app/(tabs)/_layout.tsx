@@ -1,3 +1,4 @@
+import { usePageFade } from '../../src/components/layout/PageMotion';
 import { useEffect } from 'react';
 import { View, StyleSheet, Text } from 'react-native';
 import { Tabs } from 'expo-router';
@@ -27,11 +28,13 @@ function inferGoalType(primaryGoal: string): TrainingGoalType {
 
 function TabBtn({
   name,
+  selectedName,
   label,
   focused,
   dot,
 }: {
   name: React.ComponentProps<typeof Ionicons>['name'];
+  selectedName: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
   focused: boolean;
   dot?: boolean;
@@ -40,12 +43,14 @@ function TabBtn({
   return (
     <View style={styles.tabBtn}>
       <View style={styles.tabIconBox}>
-        <Ionicons name={name} size={TAB_ICON_SIZE} color={focused ? C.primary : C.textMuted} />
+        {focused ? <View accessible={false} style={[styles.tabSelection, { backgroundColor: C.surfaceSelected }]} /> : null}
+        <Ionicons name={focused ? selectedName : name} size={TAB_ICON_SIZE}
+          color={focused ? C.textPrimary : C.textMuted} accessible={false} />
         {dot ? <View accessible={false} style={styles.profileDot} /> : null}
       </View>
       <Text
         numberOfLines={1}
-        style={[styles.tabLabel, { color: focused ? C.primary : C.textMuted }]}
+          style={[styles.tabLabel, { color: focused ? C.textPrimary : C.textMuted }]}
       >
         {label}
       </Text>
@@ -54,6 +59,7 @@ function TabBtn({
 }
 
 export default function TabsLayout() {
+  const animation = usePageFade();
   const C = useColors();
   const { pending: profileTasksPending } = useProfileChecklist();
 
@@ -76,6 +82,7 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
+        animation,
         tabBarShowLabel: false,
         tabBarIconStyle: { width: '100%', height: TAB_ITEM_MIN_HEIGHT },
         tabBarActiveTintColor: C.primary,
@@ -104,7 +111,7 @@ export default function TabsLayout() {
         options={{
           title: 'Today',
           tabBarIcon: ({ focused }) => (
-            <TabBtn name="grid-outline" label="Today" focused={focused} />
+            <TabBtn name="grid-outline" selectedName="grid" label="Today" focused={focused} />
           ),
         }}
       />
@@ -113,7 +120,7 @@ export default function TabsLayout() {
         options={{
           title: 'Calendar',
           tabBarIcon: ({ focused }) => (
-            <TabBtn name="calendar-outline" label="Calendar" focused={focused} />
+            <TabBtn name="calendar-outline" selectedName="calendar" label="Calendar" focused={focused} />
           ),
         }}
       />
@@ -122,7 +129,7 @@ export default function TabsLayout() {
         options={{
           title: 'Running',
           tabBarIcon: ({ focused }) => (
-            <TabBtn name="footsteps-outline" label="Running" focused={focused} />
+            <TabBtn name="footsteps-outline" selectedName="footsteps" label="Running" focused={focused} />
           ),
         }}
       />
@@ -131,7 +138,7 @@ export default function TabsLayout() {
         options={{
           title: 'AI Coach',
           tabBarIcon: ({ focused }) => (
-            <TabBtn name="chatbubble-ellipses-outline" label="AI Coach" focused={focused} />
+            <TabBtn name="chatbubble-ellipses-outline" selectedName="chatbubble-ellipses" label="AI Coach" focused={focused} />
           ),
         }}
       />
@@ -140,7 +147,7 @@ export default function TabsLayout() {
         options={{
           title: 'More',
           tabBarIcon: ({ focused }) => (
-            <TabBtn name="menu-outline" label="More" focused={focused} dot={profileTasksPending} />
+            <TabBtn name="menu-outline" selectedName="menu" label="More" focused={focused} dot={profileTasksPending} />
           ),
         }}
       />
@@ -159,6 +166,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="more/gear" options={{ href: null }} />
       <Tabs.Screen name="more/stride-report" options={{ href: null }} />
       <Tabs.Screen name="more/achievements" options={{ href: null }} />
+      <Tabs.Screen name="more/achievement-collection" options={{ href: null }} />
       <Tabs.Screen name="more/achievement-detail" options={{ href: null }} />
     </Tabs>
   );
@@ -182,6 +190,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  tabSelection: { position: 'absolute', top: 0, bottom: 0, left: -4, right: -4, borderRadius: 8 },
   tabLabel: {
     width: '100%',
     fontSize: TAB_LABEL_FONT_SIZE,

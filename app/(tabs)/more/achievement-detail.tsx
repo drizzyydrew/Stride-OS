@@ -1,13 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import SafeAreaView from '../../../src/components/layout/PageSafeAreaView';
-import { Ionicons } from '@expo/vector-icons';
-
-import RunLevelProgress from '../../../src/achievements/runLevels/RunLevelProgress';
+import SafeAreaView, { usePageSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
+import ScreenHeader from '../../../src/components/layout/ScreenHeader';
 import AchievementBadge from '../../../src/components/achievements/AchievementBadge';
 import { achievementBadgePresentation } from '../../../src/achievements/badgePresentation';
-import ScreenHeader from '../../../src/components/layout/ScreenHeader';
 import ShareOptionGrid from '../../../src/components/share/ShareOptionGrid';
 import ShareStudio, {
   SHARE_STUDIO_FORMATS,
@@ -15,159 +12,124 @@ import ShareStudio, {
   type ShareStudioFormat,
   type ShareStudioVariant,
 } from '../../../src/components/share/ShareStudio';
-import { useScheduledSessions } from '../../../src/hooks/useScheduledSessions';
-import { useWeekPlan } from '../../../src/hooks/useWeekPlan';
+import Button from '../../../src/components/ui/Button';
+import ProgressBar from '../../../src/components/ui/ProgressBar';
+import { LAYOUT } from '../../../src/constants/layout';
+import { useAchievementCatalog } from '../../../src/hooks/useAchievementCatalog';
 import { shareCardUnavailableReason, shareReportCard } from '../../../src/lib/shareCard';
-import { useAchievementStore } from '../../../src/store/achievementStore';
-import { useActivityStore } from '../../../src/store/activityStore';
-import { useAssessmentStore } from '../../../src/store/assessmentStore';
-import { useReadinessStore } from '../../../src/store/readinessStore';
-import { useSettingsStore } from '../../../src/store/settingsStore';
-import { useActiveProfile } from '../../../src/store/profileStore';
 import { formatRaceTime } from '../../../src/utils/calibrationEngine';
 import { useColors } from '../../../src/theme/useColors';
-import {
-  achievementFamilyLabel,
-  achievementShareAllowed,
-  evaluateAchievementSystem,
-} from '../../../src/utils/achievementSystem';
-
-function shortDate(timeMs: number | undefined): string {
-  if (!timeMs) return '';
-  return new Date(timeMs).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
-}
+import { achievementFamilyLabel, achievementShareAllowed } from '../../../src/utils/achievementSystem';
 
 export default function AchievementDetailScreen() {
   const C = useColors();
   const router = useRouter();
-  const params = useLocalSearchParams<{ id?: string | string[]; badgeFamily?: string | string[] }>();
-  const id = Array.isArray(params.id) ? params.id[0] : params.id;
-  const activities = useActivityStore(state => state.activities);
-  const awarded = useAchievementStore(state => state.awarded);
-  const profile = useActiveProfile();
-  const isPrimaryAthlete = profile?.athleteId === 'athlete_default';
-  const visibleAwards = useMemo(() => isPrimaryAthlete ? awarded : awarded.filter(item => !item.id.startsWith('race_pr_')), [awarded, isPrimaryAthlete]);
-  const units = useSettingsStore(state => state.units);
-  const readinessHistory = useReadinessStore(state => state.history);
-  const assessmentResults = useAssessmentStore(state => state.results);
-  const weekPlan = useWeekPlan();
-  const { weekSessions } = useScheduledSessions(weekPlan);
-  const [variant, setVariant] = useState<ShareStudioVariant>('minimal_card');
-  const [format, setFormat] = useState<ShareStudioFormat>('square');
-  const [shareMessage, setShareMessage] = useState<string | null>(shareCardUnavailableReason());
-  const shareRef = useRef<View>(null);
-  const achievements = useMemo(() => evaluateAchievementSystem({
-    activities,
-    awarded: visibleAwards,
-    racePRs: isPrimaryAthlete ? profile?.racePRs : [],
-    units,
-    scheduledSessions: weekSessions,
-    readinessHistory,
-    assessmentResults,
-  }), [activities, assessmentResults, visibleAwards, isPrimaryAthlete, profile?.racePRs, readinessHistory, units, weekSessions]);
-  const canonicalAchievement = achievements.find(item => item.id === id);
-  const badgeFamily = Array.isArray(params.badgeFamily) ? params.badgeFamily[0] : params.badgeFamily;
-  const achievement = canonicalAchievement ? achievementBadgePresentation(canonicalAchievement, badgeFamily) : undefined;
+  const insets = usePageSafeAreaInsets();
+  const { id, badgeFamily, from, share } = useLocalSearchParams<{ id?: string; badgeFamily?: string; from?: string; share?: string }>();
+  const { achievements, activities, units } = useAchievementCatalog();
+  const canonical = achievements.find(item => item.id === id);
+  const achievement = canonical ? achievementBadgePresentation(canonical, badgeFamily) : undefined;
   const relatedActivity = achievement?.achievedActivityId
     ? activities.find(activity => activity.id === achievement.achievedActivityId)
     : undefined;
+  const shareRef = useRef<View>(null);
+  const shareInProgress = useRef(false);
+  const [sharing, setSharing] = useState(false);
+  const [sharePanel, setSharePanel] = useState<{ id: string; open: boolean } | null>(null);
+  const shareOpen = sharePanel && sharePanel.id === id ? sharePanel.open : share === '1';
+  const [variant, setVariant] = useState<ShareStudioVariant>('minimal_card');
+  const [format, setFormat] = useState<ShareStudioFormat>('square');
+  const [shareResult, setShareResult] = useState<{ id: string; message: string } | null>(null);
+
+  function goBack() {
+    setSharePanel(null);
+    router.navigate((from === 'collection' ? '/(tabs)/more/achievement-collection' : '/(tabs)/more/achievements') as never);
+  }
 
   async function shareAchievement() {
-    if (!achievement || !achievementShareAllowed(achievement)) return;
+    if (!achievement || !achievementShareAllowed(achievement) || shareInProgress.current) return;
+    shareInProgress.current = true;
+    setSharing(true);
+    setShareResult(null);
     try {
-      setShareMessage(null);
       const result = await shareReportCard(shareRef, {
         fileName: `strideos-achievement-${achievement.id}-${variant}-${format}`,
         message: `StrideOS achievement: ${achievement.title}`,
       });
-      setShareMessage(result.status === 'shared' ? 'Achievement PNG created.' : result.reason);
+      setShareResult({ id: achievement.id, message: result.status === 'shared' ? 'Achievement PNG created.' : result.reason });
     } catch (error) {
       Alert.alert('Share unavailable', error instanceof Error ? error.message : 'StrideOS could not create this achievement image.');
+    } finally {
+      shareInProgress.current = false;
+      setSharing(false);
     }
   }
 
   if (!achievement) {
     return (
       <SafeAreaView style={[s.safe, { backgroundColor: C.bg }]} edges={['top']}>
-        <ScreenHeader eyebrow="ACHIEVEMENT" title="Not Found" onBack={() => router.replace('/(tabs)/more/achievements' as never)} />
-        <View style={s.empty}>
-          <Text style={[s.body, { color: C.textMuted }]}>This achievement is not in the canonical registry.</Text>
-        </View>
+        <ScreenHeader title="Badge unavailable" onBack={goBack} />
+        <Text style={[s.empty, s.body, { color: C.textMuted }]}>Choose another badge from the collection.</Text>
       </SafeAreaView>
     );
   }
 
+  const locked = achievement.state === 'locked';
+  const date = achievement.achievedDate
+    ? new Date(achievement.achievedDate).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })
+    : null;
   const shareEnabled = achievementShareAllowed(achievement);
+  const shareMessage = shareResult?.id === achievement.id ? shareResult.message : shareCardUnavailableReason();
 
   return (
     <SafeAreaView style={[s.safe, { backgroundColor: C.bg }]} edges={['top']}>
-      <ScreenHeader eyebrow={achievementFamilyLabel(achievement.family).toUpperCase()} title={achievement.title} onBack={() => router.replace('/(tabs)/more/achievements' as never)} />
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={s.content}>
-        <View style={[s.hero, { backgroundColor: C.card, borderColor: achievement.state === 'locked' ? C.border : C.primary }]}>
-          <AchievementBadge
-            id={achievement.id}
-            category={achievement.category}
-            earned={achievement.state !== 'locked'}
-            size="large"
-            unitSystem={units}
-            remainingDays={achievement.family === 'streaks' ? achievement.remaining : 0}
-          />
-          <Text style={[s.title, { color: C.text }]}>{achievement.title}</Text>
-          <Text style={[s.body, { color: C.textMuted }]}>{achievement.description}</Text>
-          <Text style={[s.state, { color: achievement.state === 'locked' ? C.textMuted : C.primary }]}>
-            {achievement.state === 'locked' ? achievement.displayRemaining : `Earned ${shortDate(achievement.achievedDate)}`}
-          </Text>
-          {achievement.ruleKind === 'race_pr' ? (
-            <Text selectable style={[s.progressText, { color: C.textMuted }]}>
-              {achievement.personalBest ? `Current best · ${formatRaceTime(achievement.personalBest.timeSeconds)} · ${achievement.personalBest.date}`
-                : achievement.state === 'locked' ? 'Save a confirmed race or time-trial result to establish your first PR.' : 'Badge earned previously. No current confirmed result is available.'}
-            </Text>
-          ) : achievement.family === 'run_levels' ? (
-            <RunLevelProgress currentMeters={achievement.currentProgress} units={units} style={s.runLevelProgress} />
-          ) : (
-            <>
-              <View style={[s.progressTrack, { backgroundColor: C.cardAlt }]}>
-                <View style={[s.progressFill, { width: `${Math.round(achievement.progressPercentage * 100)}%` as `${number}%`, backgroundColor: C.primary }]} />
-              </View>
-              <Text style={[s.progressText, { color: C.textMuted }]}>
-                {achievement.displayProgress} / {achievement.displayTarget}
-              </Text>
-            </>
-          )}
+      <ScreenHeader title={achievement.title} eyebrow={achievementFamilyLabel(achievement.family)} onBack={goBack} />
+      <ScrollView showsVerticalScrollIndicator={false}
+        contentContainerStyle={[s.content, { paddingBottom: LAYOUT.tabBarHeight + Math.max(insets.bottom, 16) + 28 }]}>
+        <View style={s.art}>
+          <AchievementBadge id={achievement.id} category={achievement.category} earned={!locked}
+            size="large" unitSystem={units} remainingDays={achievement.family === 'streaks' ? achievement.remaining : 0} />
         </View>
-
-        <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[s.eyebrow, { color: C.textDim }]}>UNLOCK CRITERIA</Text>
-          <Text style={[s.body, { color: C.text }]}>{achievement.criteria}</Text>
-          {relatedActivity ? (
-            <Text style={[s.body, { color: C.textMuted }]}>Related activity: {new Date(relatedActivity.startTime).toLocaleDateString()}</Text>
+        <View style={s.details}>
+          <Text style={[s.status, { color: locked ? C.textMuted : C.primary }]}>{locked ? 'Locked' : date ? `Earned · ${date}` : 'Earned'}</Text>
+          <Text style={[s.body, { color: C.text }]}>{locked ? achievement.criteria : achievement.description}</Text>
+          {achievement.ruleKind === 'race_pr' && achievement.personalBest ? (
+            <Text selectable style={[s.note, { color: C.textMuted }]}>
+              Current best · {formatRaceTime(achievement.personalBest.timeSeconds)} · {achievement.personalBest.date}
+            </Text>
+          ) : null}
+          {locked ? (
+            <>
+              {achievement.displayRemaining !== achievement.criteria ? (
+                <Text style={[s.note, { color: C.textMuted }]}>{achievement.displayRemaining}</Text>
+              ) : null}
+              {achievement.ruleKind !== 'race_pr' && achievement.progressPercentage > 0 ? (
+                <ProgressBar label="Badge progress" valueText={achievement.displayRemaining}
+                  progress={achievement.progressPercentage} color={C.primary} trackColor={C.border} />
+              ) : null}
+            </>
+          ) : null}
+          {!locked && relatedActivity && !achievement.personalBest ? (
+            <Text style={[s.note, { color: C.textMuted }]}>Activity · {new Date(relatedActivity.startTime).toLocaleDateString()}</Text>
           ) : null}
         </View>
 
-        <View style={[s.card, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[s.eyebrow, { color: C.textDim }]}>SHARE STUDIO</Text>
-          {!shareEnabled ? <Text style={[s.body, { color: C.textMuted }]}>Sharing unlocks after this achievement is earned.</Text> : null}
-          <ShareOptionGrid options={SHARE_STUDIO_VARIANTS}
-            value={variant} onChange={setVariant} disabled={!shareEnabled} />
-          <ShareOptionGrid options={SHARE_STUDIO_FORMATS} value={format} onChange={setFormat} disabled={!shareEnabled} />
-          <ShareStudio
-            achievement={achievement}
-            units={units}
-            variant={variant}
-            format={format}
-            canvasRef={shareRef}
-          />
-          <TouchableOpacity
-            style={[s.sharePrimary, { backgroundColor: shareEnabled ? C.primary : C.cardAlt }]}
-            disabled={!shareEnabled}
-            onPress={shareAchievement}
-            accessibilityLabel={`Create ${achievement.title} share PNG`}
-          >
-            <Ionicons name="image-outline" size={17} color={shareEnabled ? C.onPrimary : C.textDim} />
-            <Text style={[s.sharePrimaryText, { color: shareEnabled ? C.onPrimary : C.textDim }]}>Create Share PNG</Text>
-          </TouchableOpacity>
-          {shareMessage ? <Text style={[s.shareMessage, { color: C.textMuted }]}>{shareMessage}</Text> : null}
-        </View>
+        {shareEnabled && !shareOpen ? (
+          <Button label="Share" icon="share-outline" onPress={() => setSharePanel({ id: achievement.id, open: true })} />
+        ) : null}
+        {shareEnabled && shareOpen ? (
+          <View style={[s.studio, { borderColor: C.border }]}>
+            <Text accessibilityRole="header" style={[s.status, { color: C.text }]}>Share badge</Text>
+            <ShareOptionGrid options={SHARE_STUDIO_VARIANTS} value={variant} onChange={setVariant} disabled={sharing} />
+            <ShareOptionGrid options={SHARE_STUDIO_FORMATS} value={format} onChange={setFormat} disabled={sharing} />
+            <ShareStudio achievement={achievement} units={units} variant={variant} format={format} canvasRef={shareRef} />
+            <Button label="Share PNG" busyLabel={sharing ? 'Preparing image…' : undefined} onPress={shareAchievement} />
+            <Button label="Hide share options" variant="tertiary" disabled={sharing} onPress={() => setSharePanel({ id: achievement.id, open: false })} />
+            {shareMessage ? (
+              <Text accessibilityLiveRegion="polite" style={[s.note, { color: C.textMuted }]}>{shareMessage}</Text>
+            ) : null}
+          </View>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
@@ -175,19 +137,12 @@ export default function AchievementDetailScreen() {
 
 const s = StyleSheet.create({
   safe: { flex: 1 },
-  content: { paddingHorizontal: 18, paddingBottom: 120, gap: 12 },
-  empty: { flex: 1, padding: 24 },
-  hero: { borderWidth: 1, borderRadius: 16, padding: 18, alignItems: 'center', gap: 10 },
-  title: { fontSize: 28, lineHeight: 32, fontWeight: '900', textAlign: 'center' },
-  body: { fontSize: 13, lineHeight: 20 },
-  state: { fontSize: 13, lineHeight: 18, fontWeight: '900' },
-  progressTrack: { width: '100%', height: 8, borderRadius: 999, overflow: 'hidden' },
-  progressFill: { height: '100%', borderRadius: 999 },
-  progressText: { fontSize: 12, lineHeight: 17, fontWeight: '800' },
-  runLevelProgress: { width: '100%', marginTop: 4 },
-  card: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 10 },
-  eyebrow: { fontSize: 10, fontWeight: '900', letterSpacing: 1 },
-  sharePrimary: { minHeight: 48, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8 },
-  sharePrimaryText: { fontSize: 14, fontWeight: '900' },
-  shareMessage: { fontSize: 12, lineHeight: 17 },
+  content: { paddingHorizontal: 18, gap: 18 },
+  empty: { padding: 18 },
+  art: { alignItems: 'center', paddingVertical: 14 },
+  details: { gap: 7 },
+  status: { fontSize: 14, lineHeight: 20, fontWeight: '800' },
+  body: { fontSize: 16, lineHeight: 23 },
+  note: { fontSize: 13, lineHeight: 19 },
+  studio: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 16, gap: 12 },
 });

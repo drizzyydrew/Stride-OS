@@ -24,12 +24,24 @@ type Props<T extends string | number> = {
 };
 
 export default function MultiColumnPickerSheet<T extends string | number>({
-  visible,
-  title,
-  columns,
-  onConfirm,
-  onClose,
+  visible, title, columns, onConfirm, onClose,
 }: Props<T>) {
+  const C = useColors();
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={styles.overlay} onPress={onClose} accessible={false}>
+        <Pressable style={[styles.sheet, { backgroundColor: C.card, borderColor: C.border }]} onPress={event => event.stopPropagation()} accessible={false}>
+          <Text style={[styles.title, { color: C.text }]}>{title}</Text>
+          {visible ? <MultiColumnPickerContent columns={columns} onConfirm={onConfirm} onClose={onClose} /> : null}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+export function MultiColumnPickerContent<T extends string | number>({
+  columns, onConfirm, onClose,
+}: Omit<Props<T>, 'visible' | 'title'>) {
   const C = useColors();
   const initial = useMemo(
     () => Object.fromEntries(columns.map(column => [column.key, column.selectedValue])) as Record<string, T>,
@@ -38,56 +50,51 @@ export default function MultiColumnPickerSheet<T extends string | number>({
   const [selected, setSelected] = useState<Record<string, T>>(initial);
 
   useEffect(() => {
-    if (visible) setSelected(initial);
-  }, [initial, visible]);
+    setSelected(initial);
+  }, [initial]);
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.overlay} onPress={onClose} accessible={false}>
-        <Pressable style={[styles.sheet, { backgroundColor: C.card, borderColor: C.border }]} onPress={event => event.stopPropagation()} accessible={false}>
-          <Text style={[styles.title, { color: C.text }]}>{title}</Text>
-          <View style={styles.columns}>
-            {columns.map(column => {
-              const format = column.formatValue ?? ((value: T) => String(value));
-              return (
-                <View key={column.key} style={styles.column}>
-                  <Text style={[styles.columnTitle, { color: C.textDim }]}>{column.title}</Text>
-                  <ScrollView
-                    style={[styles.valueRail, { backgroundColor: C.cardAlt, borderColor: C.border }]}
-                    contentContainerStyle={styles.valueRailContent}
-                    showsVerticalScrollIndicator={false}
-                    accessibilityRole="adjustable"
-                    accessibilityLabel={column.title}
-                    accessibilityValue={{ text: format(selected[column.key]) }}
-                  >
-                    {column.values.map(value => {
-                      const active = selected[column.key] === value;
-                      return (
-                        <Pressable
-                          key={`${column.key}-${value}`}
-                          style={[styles.valueButton, active && { backgroundColor: C.primaryDim, borderColor: C.primary }]}
-                          onPress={() => setSelected(prev => ({ ...prev, [column.key]: value }))}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
-                        >
-                          <Text style={[styles.valueText, { color: active ? C.primary : C.text }]}>
-                            {format(value)}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
-              );
-            })}
-          </View>
-          <View style={styles.actions}>
-            <Button label="Cancel" onPress={onClose} variant="secondary" style={{ flex: 1 }} />
-            <Button label="Confirm" onPress={() => onConfirm(selected)} style={{ flex: 1 }} />
-          </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
+    <>
+      <View style={styles.columns}>
+        {columns.map(column => {
+          const format = column.formatValue ?? ((value: T) => String(value));
+          return (
+            <View key={column.key} style={styles.column}>
+              <Text style={[styles.columnTitle, { color: C.textDim }]}>{column.title}</Text>
+              <ScrollView
+                style={[styles.valueRail, { backgroundColor: C.cardAlt, borderColor: C.border }]}
+                contentContainerStyle={styles.valueRailContent}
+                showsVerticalScrollIndicator={false}
+                accessibilityRole="adjustable"
+                accessibilityLabel={column.title}
+                accessibilityValue={{ text: format(selected[column.key]) }}
+              >
+                {column.values.map(value => {
+                  const active = selected[column.key] === value;
+                  return (
+                    <Pressable
+                      key={`${column.key}-${value}`}
+                      style={[styles.valueButton, active && { backgroundColor: C.primaryDim, borderColor: C.primary }]}
+                      onPress={() => setSelected(prev => ({ ...prev, [column.key]: value }))}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Text style={[styles.valueText, { color: active ? C.primary : C.text }]}>
+                        {format(value)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          );
+        })}
+      </View>
+      <View style={styles.actions}>
+        <Button label="Cancel" onPress={onClose} variant="secondary" style={{ flex: 1 }} />
+        <Button label="Confirm" onPress={() => onConfirm(selected)} style={{ flex: 1 }} />
+      </View>
+    </>
   );
 }
 

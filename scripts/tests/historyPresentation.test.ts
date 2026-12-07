@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { getSettingsGroups } from '../../src/components/settings/settingsDirectory';
 import { formatHistoryNumber } from '../../src/utils/historyFormatting';
 
 function source(file: string) {
@@ -40,7 +41,9 @@ test('actual Settings history callback rounds run and strength previews without 
   }
 });
 
-test('More has one Settings entry without a duplicate Profile item', () => {
+test('Settings opens the existing profile page and More has one Settings entry without a duplicate Profile item', () => {
+  const profileEntries = getSettingsGroups('profile', { includeDeveloper: false, billingConfigured: true }).flatMap(group => group.entries);
+  assert.equal(profileEntries.find(entry => entry.title === 'Profile')?.href, '/(tabs)/settings/profile');
   const more = source('app/(tabs)/more/index.tsx');
   let itemsSource = '';
   const findItems = (node: ts.Node) => {

@@ -1,3 +1,4 @@
+import { originalAccountSlots } from './helpers/originalAccountSlots';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -42,6 +43,7 @@ test('a Strava exchange started before purge cannot resurrect credentials or suc
   const started = gate<void>();
   const response = gate<unknown>();
   const api = load<{ startStravaOAuth(): Promise<unknown> }>('src/lib/strava.ts', {
+    './localAccountSlots': originalAccountSlots(),
     'expo-web-browser': { openAuthSessionAsync: async (url: string) => ({ type: 'success',
       url: `strideos://strava-callback?code=synthetic&state=${new URL(url).searchParams.get('state')}` }) },
     'expo-secure-store': {
@@ -98,6 +100,7 @@ function controllerHarness() {
   const boundary = owners.configureLocalDataOwner({ getItem: async (key: string) => secure.get(key) ?? null,
     setItem: async (key: string, value: string) => { secure.set(key, value); } });
   const api = load<Control>('src/lib/accountDeletionControl.ts', {
+    './localAccountSlots': originalAccountSlots({ getAllKeys: async () => [...values.keys()], getItem: async (key: string) => values.get(key) ?? null, removeItem: async (key: string) => { values.delete(key); } }),
     '@react-native-async-storage/async-storage': { getAllKeys: async () => [...values.keys()],
       getItem: async (key: string) => values.get(key) ?? null, removeItem: async (key: string) => { values.delete(key); } },
     'expo-secure-store': { getItemAsync: async (key: string) => secure.get(key) ?? null,
@@ -138,6 +141,8 @@ test('reopening the root after failed intent persistence cannot reuse stale auth
     stopAutoRefresh: () => undefined,
   } };
   const auth = load<typeof import('../../src/store/authStore')>('src/store/authStore.ts', {
+    '../lib/localAccountSlots': originalAccountSlots(),
+    'react-native': { Platform: { OS: 'ios' } },
     '../lib/signInError': { signInErrorMessage },
     zustand: createRequire(resolve('package.json'))('zustand'),
     '@supabase/supabase-js': { isAuthRetryableFetchError: () => false },
@@ -200,6 +205,7 @@ for (const suffix of ['-code-verifier', '-user']) {
       deleteItemAsync: async (key: string) => { credentials.delete(key); },
     };
     const api = load<typeof import('../../src/lib/supabase')>('src/lib/supabase.ts', {
+      './localAccountSlots': originalAccountSlots({ getAllKeys: async () => [], getItem: async () => null }),
       '@supabase/supabase-js': { createClient: (_url: string, _key: string, options: any) => {
         adapter = options.auth.storage;
         return { auth: { startAutoRefresh: () => undefined, stopAutoRefresh: () => undefined } };

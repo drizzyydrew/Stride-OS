@@ -6,8 +6,7 @@ import ProgressBar from '../ui/ProgressBar';
 import DisclosureBody from '../ui/DisclosureBody';
 
 type Props = {
-  completed: number;
-  assigned: number;
+  showLoggedCount: boolean;
   daysToGoal: number | null;
   goalWeeks: { logged: number; planned: number } | null;
   guidance?: string;
@@ -20,7 +19,7 @@ type Props = {
 };
 
 export default function TrainingProgressCard({
-  completed, assigned, daysToGoal, goalWeeks, guidance, buildingBaseline, higherLoad,
+  showLoggedCount, daysToGoal, goalWeeks, guidance, buildingBaseline, higherLoad,
   restAction, restCompleted, workoutsThisWeek, recap,
 }: Props) {
   const C = useColors();
@@ -28,15 +27,16 @@ export default function TrainingProgressCard({
   const [recapOpen, setRecapOpen] = useState(false);
   const goalLabel = daysToGoal == null ? '' : daysToGoal === 0 ? 'Goal day' :
     daysToGoal + (daysToGoal === 1 ? ' day to goal' : ' days to goal');
-  const sessionLabel = assigned ? completed + ' of ' + assigned + ' sessions' :
-    workoutsThisWeek + (workoutsThisWeek === 1 ? ' workout logged' : ' workouts logged');
+  const sessionLabel = showLoggedCount
+    ? workoutsThisWeek + (workoutsThisWeek === 1 ? ' workout logged' : ' workouts logged') : '';
+  const summary = [sessionLabel, goalLabel].filter(Boolean).join(' · ');
 
   return (
     <View style={[styles.section, { borderColor: C.border }]}>
-      <Text accessibilityRole="header" style={[styles.title, { color: C.text }]}>This week</Text>
-      <Text style={[styles.summary, { color: C.text }]}>{[sessionLabel, goalLabel].filter(Boolean).join(' · ')}</Text>
-      {assigned > 0 && <ProgressBar animated label="This week’s plan" valueText={sessionLabel}
-        progress={completed / assigned} color={C.accentPrimary} trackColor={C.border} />}
+      {(showLoggedCount || summary) && <>
+        {showLoggedCount && <Text accessibilityRole="header" style={[styles.title, { color: C.text }]}>This week</Text>}
+        <Text style={[styles.summary, { color: C.text }]}>{summary}</Text>
+      </>}
       <Text style={[styles.detail, { color: C.textMuted }]}>
         {guidance ?? 'Check in to see today’s training guidance.'}
       </Text>

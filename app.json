@@ -17,7 +17,7 @@
       "associatedDomains": [
         "webcredentials:strideosfitness.com"
       ],
-      "buildNumber": "132",
+      "buildNumber": "133",
       "backgroundColor": "#11100F",
       "entitlements": {
         "com.apple.security.application-groups": [
@@ -70,7 +70,7 @@
         "expo-camera",
         {
           "cameraPermission": "StrideOS needs camera access to record movement assessment videos.",
-          "microphonePermission": "StrideOS needs microphone access while recording movement assessment videos.",
+          "microphonePermission": "StrideOS uses the microphone for voice input in AI Coach and sound in Movement Lab videos.",
           "recordAudioAndroid": true
         }
       ],
@@ -126,13 +126,15 @@
       ],
       "expo-web-browser",
       "expo-audio",
-      "expo-font",
       [
-        "expo-secure-store",
+        "expo-speech-recognition",
         {
-          "faceIDPermission": false
+          "microphonePermission": "StrideOS uses the microphone for voice input in AI Coach and sound in Movement Lab videos.",
+          "speechRecognitionPermission": "StrideOS turns your spoken AI Coach messages into editable text."
         }
       ],
+      "expo-font",
+      ["expo-secure-store", { "faceIDPermission": false }],
       "expo-status-bar",
       [
         "react-native-ble-plx",

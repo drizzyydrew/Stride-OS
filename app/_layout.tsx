@@ -1,3 +1,4 @@
+import { PAGE_FADE_DURATION_MS, RouteHapticFeedback, usePageFade } from '../src/components/layout/PageMotion';
 import { useFonts } from 'expo-font';
 import { CormorantGaramond_700Bold } from '@expo-google-fonts/cormorant-garamond';
 import { DMSans_400Regular } from '@expo-google-fonts/dm-sans';
@@ -69,6 +70,7 @@ export default function RootLayout() {
 }
 
 function AppRootContent() {
+  const animation = usePageFade();
   const initialize = useAuthStore(s => s.initialize);
   const canAccessLocalData = useAuthStore(s => s.canAccessLocalData);
   const mode = useThemeStore(s => s.mode);
@@ -168,7 +170,7 @@ function AppRootContent() {
           <FeatureTourProvider>
       <StatusBar style={mode === 'light' ? 'dark' : 'light'} />
       <NavigationEscapeProvider>
-      <Stack screenOptions={{ gestureEnabled: false, fullScreenGestureEnabled: false, header: () => <FixedNavigationBanner /> }}>
+      <Stack screenOptions={{ gestureEnabled: false, fullScreenGestureEnabled: false, animationDuration: PAGE_FADE_DURATION_MS, animation, header: () => <FixedNavigationBanner /> }}>
         <Stack.Protected guard={canAccessLocalData}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="onboarding" />
@@ -191,6 +193,7 @@ function AppRootContent() {
       <AchievementAwardReconciler />
       <AchievementUnlockModal />
       </> : null}
+      <RouteHapticFeedback />
       <NavigationGate />
           </FeatureTourProvider>
         </ToastProvider>

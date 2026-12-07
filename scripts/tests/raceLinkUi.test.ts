@@ -215,7 +215,7 @@ test('actual race-selection effects take precedence over a selected custom worko
     runInNewContext(script, {
       useEffect: (callback: () => void) => callback(), isActive: scenario.isActive,
       raceParams: { raceId: scenario.raceId }, raceEvents: [event], selectedRaceParam: { current: null },
-      requestedSessionId: scenario.requestedSessionId,
+      requestedSessionId: scenario.requestedSessionId, requestedCustomRunId: undefined,
       selectedCustomWorkout: scenario.requestedSessionId ? null : { id: 'builder-today' }, setPendingMode: (mode: string) => modes.push(mode),
       setPendingRaceEvent: (value: unknown) => selected.push(value),
     });

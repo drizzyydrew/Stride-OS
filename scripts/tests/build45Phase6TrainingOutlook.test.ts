@@ -133,10 +133,12 @@ test('recalculation pipeline stores outlook snapshots and names all Phase 6 trig
 test('Today dashboard uses Training Outlook and dynamic Performance Forecast without hardcoded placeholders', () => {
   const dashboard = read('app/(tabs)/dashboard/index.tsx');
   assert.match(dashboard, /TRAINING OUTLOOK/);
-  assert.match(dashboard, /buildTrainingOutlook/);
-  assert.match(dashboard, /PERFORMANCE FORECAST/);
-  assert.match(dashboard, /buildPerformanceForecast/);
-  assert.match(dashboard, /performanceForecast\.metrics/);
+  const overview = read('src/components/performance/ForecastOverview.tsx');
+  const forecastHook = read('src/hooks/useForecastOverview.ts');
+  assert.match(dashboard, /useForecastOverview/);
+  assert.match(overview, /Performance Forecast/);
+  assert.match(forecastHook, /buildTrainingOutlook/);
+  assert.match(forecastHook, /buildForecastReports/);
   assert.doesNotMatch(dashboard, /Race Ready/);
   assert.doesNotMatch(dashboard, /Aug 3/);
   assert.doesNotMatch(dashboard, />63</);

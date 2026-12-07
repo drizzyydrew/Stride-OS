@@ -136,8 +136,8 @@ test('Phase 7 source contracts wire search, gear, equipment, and achievement sur
   assert.match(activityType, /shoeId\?: string/);
   assert.match(activityType, /gearIds\?: string\[\]/);
   assert.match(activityScreen, /FlatList/);
-  assert.match(activityScreen, /Search activity history/);
-  assert.match(activityScreen, /filterActivities/);
+  assert.match(activityScreen, /Search workouts or exercises/);
+  assert.match(activityScreen, /scopeActivityHistory/);
   assert.match(manual, /useGearStore/);
   assert.match(manual, /shoeId: showShoePicker/);
   assert.match(more, /Gear/);

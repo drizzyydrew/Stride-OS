@@ -4,7 +4,7 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
-type Completion = { handled: boolean; recovery: boolean; error: string | null };
+type Completion = import('../../src/lib/authRedirect').AuthCompletionResult;
 type Element = { type: string; props: Record<string, any>; children: any[] };
 const success = (recovery = true): Completion => ({ handled: true, recovery, error: null });
 const rawReset = (id: string) => `strideos://auth/callback#access_token=synthetic-${id}&refresh_token=synthetic-${id}&type=recovery`;
@@ -262,6 +262,18 @@ test('coordinator errors and rejected completion show failure without navigation
     assert.doesNotMatch(ui.text(), /private-sdk-token-detail/);
     assert.deepEqual(ui.navigation, []); assert.equal(ui.timerCount(), 0);
   }
+});
+
+test('a verified account with a local owner conflict is shown as verified and stays outside training', async () => {
+  const ui = screen({ incoming: rawReset('conflict'), complete: async () => ({
+    handled: true, recovery: false, error: 'Local owner conflict', accessIssue: 'owner-conflict',
+  }) });
+  ui.render(); await ui.settle();
+  assert.match(ui.text(), /Account verified/);
+  assert.match(ui.text(), /Sign back into the previous account and sign out/);
+  assert.doesNotMatch(ui.text(), /Sign-in link failed/);
+  assert.deepEqual(ui.navigation, []);
+  ui.back(); assert.deepEqual(ui.navigation, ['/auth/sign-in']);
 });
 
 test('rejected initial URL lookup reaches a bounded visible error', async () => {

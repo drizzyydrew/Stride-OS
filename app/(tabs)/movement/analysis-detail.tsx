@@ -92,7 +92,7 @@ function AnalysisDetailScreenContent() {
   const [showAngles,   setShowAngles]   = useState(true);
   const [editingMarkers, setEditingMarkers] = useState(false);
 
-  const mediaUri = resolveDocumentUri(analysis?.mediaUri) ?? analysis?.mediaUri;
+  const mediaUri = resolveDocumentUri(analysis?.mediaUri);
   const referenceFrameUri = resolveDocumentUri(analysis?.referenceFrameUri) ?? mediaUri;
   const videoPlayer = useVideoPlayer(analysis?.mediaType === 'video' ? mediaUri ?? null : null);
 

@@ -8,7 +8,9 @@ import {
   segmentFeedbackCue,
   segmentTarget,
 } from '../../src/utils/workoutSegmentCoaching';
-import { customRunToRichWorkout } from '../../src/utils/customRunWorkout';
+import { buildNorwegian4x4Segments, NORWEGIAN_4X4_TEMPLATE } from '../../src/utils/advancedIntervals';
+import { captureRunningQualityPrescription } from '../../src/utils/runningQualityFeedback';
+import { customRunToRichWorkout, groupCustomRunPhases } from '../../src/utils/customRunWorkout';
 import { initialAutoPauseState, reduceAutoPause } from '../../src/utils/autoPause';
 import { appendTrackingPoint } from '../../src/utils/activityTracking';
 import { isGpsSignalWeak, WEAK_GPS_AFTER_MS } from '../../src/utils/gpsSignal';
@@ -106,6 +108,49 @@ test('custom workout without warmup/cooldown runs each segment exactly once', ()
   assert.deepEqual(runnable.map(segment => segment.label), ['Rep 1', 'Rep 2']);
 });
 
+test('segment review keeps repeated phases in execution order and combines only adjacent phases', () => {
+  const segments = [
+    { id: 'warmup-a', label: 'Warm-up', kind: 'warmup', target: 'time', durationMinutes: 10 },
+    { id: 'warmup-b', label: 'Build', kind: 'warmup', target: 'time', durationMinutes: 3 },
+    { id: 'work-a', label: 'First rep', kind: 'run', target: 'distance', distanceMiles: 0.25 },
+    { id: 'rest', label: 'Recover', kind: 'recovery', target: 'time', durationMinutes: 2 },
+    { id: 'work-b', label: 'Second rep', kind: 'run', target: 'distance', distanceMiles: 0.25 },
+    { id: 'cooldown', label: 'Cool-down', kind: 'cooldown', target: 'time', durationMinutes: 8 },
+  ] as const;
+  const grouped = groupCustomRunPhases(segments);
+  assert.deepEqual(grouped.map(group => group.kind), ['warmup', 'run', 'recovery', 'run', 'cooldown']);
+  assert.deepEqual(grouped.flatMap(group => group.segments.map(segment => segment.id)), segments.map(segment => segment.id));
+});
+
+test('a warm-up only run or warm-up and cool-down runs each listed segment once', () => {
+  const warmup = { id: 'warm', label: 'Warm-up', kind: 'warmup', target: 'time', durationMinutes: 10 } as const;
+  const cooldown = { id: 'cool', label: 'Cool-down', kind: 'cooldown', target: 'time', durationMinutes: 8 } as const;
+  for (const segments of [[warmup], [warmup, cooldown]]) {
+    const workout = customRunToRichWorkout(customRun(segments));
+    const runnable = [workout.warmup, ...workout.mainSet, workout.cooldown].filter(segment => segment.duration);
+    assert.deepEqual(runnable.map(segment => segment.label), segments.map(segment => segment.label));
+  }
+});
+
+test('the manual Norwegian 4×4 preset keeps timed work and recoveries in order through workout setup', () => {
+  const draft = buildNorwegian4x4Segments();
+  const totalMinutes = draft.reduce((total, segment) => total + (segment.durationMinutes ?? 0), 0);
+  assert.equal(totalMinutes, 40);
+  assert.equal(NORWEGIAN_4X4_TEMPLATE.automaticSchedulingEnabled, false);
+  const workout = customRunToRichWorkout({
+    ...customRun(draft), name: NORWEGIAN_4X4_TEMPLATE.title, runType: 'norwegian_4x4', durationMinutes: totalMinutes,
+  });
+  assert.equal(workout.protocol, 'norwegian_4x4');
+  assert.equal(workout.paceTargetSource, 'effort');
+  assert.equal(workout.mainSet.every(segment => segment.targetPaceSecPerMile === undefined), true);
+  assert.deepEqual(workout.mainSet.map(segment => segment.targetSeconds), [240, 180, 240, 180, 240, 180, 240]);
+  assert.equal(workout.warmup.targetSeconds, 600);
+  assert.equal(workout.cooldown.targetSeconds, 300);
+  assert.deepEqual(captureRunningQualityPrescription(workout), {
+    version: 1, source: 'captured_prescription', rung: 'norwegian_4x4', completedReps: 4, workSeconds: 240,
+  });
+});
+
 test('pace cues: speed up / ease off after a grace period, with a cooldown', () => {
   const base = { targetPaceSecPerMile: 480, segmentElapsedSeconds: 45, secondsSinceLastPaceCue: null, imperial: true };
   assert.equal(evaluateSegmentPaceCue({ ...base, currentPaceSecPerMile: 482 }), null, 'within tolerance');
@@ -126,11 +171,11 @@ test('end-of-segment feedback states actual pace and too fast / too slow', () =>
     /right on target/);
 });
 
-test('builder: presets can be expanded into the full segment editor; Start Run naming', () => {
+test('builder: presets can be expanded into the full segment editor and reviewed before starting', () => {
   const creator = read('app/(tabs)/training/run-creator.tsx');
   assert.match(creator, /function customizePresetSegments\(\)/);
-  assert.match(creator, /Customize every segment/);
-  assert.match(creator, /Save & Go to Start Run/);
+  assert.match(creator, /label="Edit segments"/);
+  assert.match(creator, /label: 'Review before starting'/);
   assert.doesNotMatch(creator, /handleStartGPS/);
   const runScreen = read('app/(tabs)/training/index.tsx');
   assert.match(runScreen, /selectedCustomWorkout\?\.id\) && !isActive && !raceParams\.raceId\) setPendingMode\('workout'\)/);

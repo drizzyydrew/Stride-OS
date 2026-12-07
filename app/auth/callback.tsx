@@ -3,11 +3,13 @@ import * as Linking from 'expo-linking';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { AUTH_CALLBACK_PATH, resolveAuthCallbackUrl } from '../../src/lib/authRedirect';
+import { AUTH_CALLBACK_PATH, resolveAuthCallbackUrl, type AuthCompletionResult } from '../../src/lib/authRedirect';
 import { completeAuthLink, cancelAuthLink } from '../../src/store/authStore';
 import { colors } from '../../src/theme/colors';
 import { spacing } from '../../src/theme/spacing';
 import { FontSize, FontWeight, Radius } from '../../src/theme/tokens';
+
+type CallbackFailure = { message: string; accessIssue?: AuthCompletionResult['accessIssue'] };
 
 function paramValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
@@ -16,7 +18,7 @@ function paramValue(value: string | string[] | undefined): string | undefined {
 export default function AuthCallbackScreen() {
   const params = useLocalSearchParams();
   const incomingUrl = Linking.useURL();
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<CallbackFailure | null>(null);
 
   const callbackUrl = useMemo(() => {
     const queryParams: Record<string, string> = {};
@@ -30,12 +32,13 @@ export default function AuthCallbackScreen() {
   useEffect(() => {
     let mounted = true, timedOut = false;
     let startedUrl: string | null = null;
-    setError(null);
+    setFailure(null);
     const timer = setTimeout(() => {
       if (!mounted) return;
       timedOut = true;
-      if (startedUrl) cancelAuthLink(startedUrl, 'Sign-in is taking longer than expected. Go back and request a new reset link.');
-      setError('Sign-in is taking longer than expected. Go back and request a new reset link.');
+      const message = 'Sign-in is taking longer than expected. Go back and request a new link.';
+      if (startedUrl) cancelAuthLink(startedUrl, message);
+      setFailure({ message });
     }, 20_000);
 
     (async () => {
@@ -48,26 +51,27 @@ export default function AuthCallbackScreen() {
         if (!mounted || !result) return;
         clearTimeout(timer);
         if (timedOut) {
-          if (result.error) setError(result.error);
+          if (result.error) setFailure({ message: result.error, accessIssue: result.accessIssue });
           return;
         }
         if (result.error) {
-          setError(result.error);
+          setFailure({ message: result.error, accessIssue: result.accessIssue });
           return;
         }
         if (!result.handled) {
-          setError('This link is missing sign-in details. Request a new reset link.');
+          setFailure({ message: 'This link is missing sign-in details. Request a new link.' });
           return;
         }
+        if (result.switched) return; // The next runtime owns navigation after opening its storage.
         if (result.recovery) {
           router.replace('/auth/new-password' as never);
         } else {
           router.replace('/(tabs)/dashboard' as never);
         }
       })
-      .catch(e => {
+      .catch(() => {
         clearTimeout(timer);
-        if (mounted) setError('This sign-in link could not finish. Request a new link and try again.');
+        if (mounted) setFailure({ message: 'This sign-in link could not finish. Request a new link and try again.' });
       });
 
     return () => { mounted = false; clearTimeout(timer); };
@@ -75,10 +79,12 @@ export default function AuthCallbackScreen() {
 
   return (
     <View style={s.root}>
-      {error ? (
+      {failure ? (
         <View style={s.card}>
-          <Text style={s.title}>Sign-in link failed</Text>
-          <Text style={s.body}>{error}</Text>
+          <Text style={s.title}>{failure.accessIssue === 'owner-conflict' ? 'Account verified' : 'Sign-in link failed'}</Text>
+          <Text style={s.body}>{failure.accessIssue === 'owner-conflict'
+            ? 'Sign back into the previous account and sign out. Then sign in with this account.'
+            : failure.message}</Text>
           <Pressable style={s.btn} onPress={() => router.replace('/auth/sign-in' as never)}>
             <Text style={s.btnTxt}>Back to Sign In</Text>
           </Pressable>

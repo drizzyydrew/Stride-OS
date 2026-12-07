@@ -1,12 +1,13 @@
 import FeatureTourScrollView from '../../../src/components/featureTour/FeatureTourScrollView';
 import { LegacyBackControl } from '../../../src/components/layout/NavigationEscape';
 import { useMemo, useState } from 'react';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { GoalAction } from '../../../src/components/goals/GoalLifecycleCard';
+import Button from '../../../src/components/ui/Button';
 import DisclosureBody from '../../../src/components/ui/DisclosureBody';
 import { LAYOUT } from '../../../src/constants/layout';
 import { useColors } from '../../../src/theme/useColors';
@@ -38,12 +39,14 @@ import { useProfileStore } from '../../../src/store/profileStore';
 import { goalArchiveLink } from '../../../src/utils/goal-archive-link';
 import { raceEventSnapshot, resolveArchiveActivityResult, resolveRaceActivityResult } from '../../../src/utils/raceLink';
 import { displayLabel } from '../../../src/utils/displayLabels';
+import { canMoveScheduledWorkout } from '../../../src/utils/adaptationWorkflow';
 import { calendarDayStatus, calendarActivityIcon, CALENDAR_STATUS_LABEL, scheduledWeekProgress } from '../../../src/utils/calendarPresentation';
 
 type CalendarEntry = BaseCalendarEntry & { raceId?: string; raceOutcome?: string; raceArchiveKey?: string };
 
 type CalendarView = 'month' | 'week' | 'day';
 type CalendarAction = { text: string; onPress: () => void };
+type AgendaDay = { entries: CalendarEntry[]; macroWeek: MacroWeek | null; beforeStart: boolean };
 
 type CalendarCell = {
   date: Date | null;
@@ -91,13 +94,18 @@ function formatMonth(date: Date): string {
 }
 
 function formatDayTitle(date: Date): string {
-  return date.toLocaleDateString('en-US', { weekday: 'long' });
+  return date.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
 }
 
-function formatFriendlyDate(dateYMD: string): string {
-  const [y, m, d] = dateYMD.split('-').map(Number);
-  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
-    .toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+function formatWeekRange(start: Date, end: Date): string {
+  const sharedYear = start.getFullYear() === end.getFullYear();
+  const startLabel = start.toLocaleDateString('en-US', {
+    month: 'short', day: 'numeric', ...(!sharedYear ? { year: 'numeric' } : {}),
+  });
+  const endLabel = sharedYear && start.getMonth() === end.getMonth()
+    ? `${end.getDate()}, ${end.getFullYear()}`
+    : end.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return sharedYear ? `${startLabel}–${endLabel}` : `${startLabel} – ${endLabel}`;
 }
 
 // Mon-first template index (0=Mon…6=Sun) for a JS Date (0=Sun…6=Sat).
@@ -105,27 +113,41 @@ function templateIndexFor(date: Date): number {
   return (date.getDay() + 6) % 7;
 }
 
-function weekBadge(mw: MacroWeek | null): { label: string; kind: 'race' | 'taper' | 'deload' } | null {
-  if (!mw) return null;
-  if (mw.isRaceWeek) return { label: 'RACE WEEK', kind: 'race' };
-  if (mw.isTaper)    return { label: 'TAPER',     kind: 'taper' };
-  if (mw.isDeload)   return { label: 'DELOAD',    kind: 'deload' };
-  return null;
+function weekBadge(mw: MacroWeek | null): string | undefined {
+  if (mw?.isRaceWeek) return 'Race week';
+  if (mw?.isTaper) return 'Taper';
+  if (mw?.isDeload) return 'Deload';
+  return undefined;
 }
 
-function entrySummary(entry: CalendarEntry): string {
-  if (entry.target) return entry.target;
-  if (entry.workout) {
-    const workout = entry.workout as any;
-    const ratio = workout.intervals
-      ? `${workout.intervals.workLabel} run / ${workout.intervals.restLabel}`
-      : `Zone ${workout.hrZoneTarget}`;
-    return `${workout.durationMinutes} min · ${ratio} · RPE ${workout.rpeRange?.[0] ?? 3}-${workout.rpeRange?.[1] ?? 4}`;
-  }
+function entrySummary(entry: CalendarEntry): string | undefined {
   if (entry.session) {
-    return `${entry.session.targetDuration} min · ${displayLabel(entry.session.sessionType)} · ${entry.session.exercises.length} exercises`;
+    const count = entry.session.exercises.length;
+    return `${entry.session.targetDuration} min · ${count} ${count === 1 ? 'exercise' : 'exercises'}`;
   }
-  return entry.summary ?? displayLabel(entry.type);
+  if (entry.workout?.durationMinutes) return `${entry.workout.durationMinutes} min`;
+  return entry.target?.match(/^\d+ min\b/)?.[0];
+}
+
+function entryStatus(entry: CalendarEntry, isFuture: boolean): string {
+  if (entry.type === 'race') {
+    switch (entry.raceOutcome) {
+      case 'finished': return 'Finished';
+      case 'did_not_finish': return 'Did not finish';
+      case 'did_not_start': return 'Did not start';
+      case 'unavailable': return 'Result unavailable';
+      case undefined: return 'Checking result…';
+      default: return isFuture ? 'Upcoming' : 'No result yet';
+    }
+  }
+  if (entry.status === 'skipped') return 'Skipped';
+  if (entry.completionState === 'stopped_early') return 'Stopped early';
+  if (entry.status === 'partial') return 'Partly completed';
+  if (entry.completed) return 'Completed';
+  if (entry.missed) return 'Missed';
+  if (entry.status === 'in_progress') return 'In progress';
+  if (entry.status === 'optional' || entry.designation === 'optional') return 'Optional';
+  return 'Planned';
 }
 
 function routeForEntry(entry: CalendarEntry): string | { pathname: string; params?: Record<string, string> } {
@@ -184,8 +206,16 @@ export default function CalendarScreen() {
 
   const [view, setView] = useState<CalendarView>('week');
   const [openActions, setOpenActions] = useState<string | null>(null);
+  const [showWeekDetails, setShowWeekDetails] = useState(false);
+  const [showMonthKey, setShowMonthKey] = useState(false);
+  const [showEarlierDays, setShowEarlierDays] = useState(false);
+  const [showUpcomingDays, setShowUpcomingDays] = useState(false);
+  const [weekAtGlance, setWeekAtGlance] = useState(false);
   useFeatureTour('calendar', targetId => {
-    if (targetId === 'calendar.week') setView('week');
+    if (targetId === 'calendar.week') {
+      setView('week');
+      setWeekAtGlance(false);
+    }
     if (targetId === 'calendar.day') setView('day');
   });
   const [selectedDate, setSelectedDate] = useState(today);
@@ -251,7 +281,7 @@ export default function CalendarScreen() {
       ...(archive ? { raceArchiveKey: goalArchiveLink(archive.id).params.archiveKey } : {}) };
   }
 
-  function entriesForDate(date: Date): { entries: CalendarEntry[]; macroWeek: MacroWeek | null; beforeStart: boolean } {
+  function entriesForDate(date: Date): AgendaDay {
     const dateYMD = toYMD(date);
 
     // Recorded history is independent of the current plan's start date/mode.
@@ -344,6 +374,8 @@ export default function CalendarScreen() {
 
   function changePeriod(direction: -1 | 1) {
     setOpenActions(null);
+    setShowEarlierDays(false);
+    setShowUpcomingDays(false);
     if (view === 'month') {
       const next = new Date(displayedMonth);
       next.setMonth(next.getMonth() + direction);
@@ -357,10 +389,16 @@ export default function CalendarScreen() {
     setDisplayedMonth(new Date(next.getFullYear(), next.getMonth(), 1));
   }
 
-  function selectDate(date: Date) {
+  function focusDate(date: Date) {
     setOpenActions(null);
+    setShowEarlierDays(false);
+    setShowUpcomingDays(false);
     setSelectedDate(date);
     setDisplayedMonth(new Date(date.getFullYear(), date.getMonth(), 1));
+  }
+
+  function selectDate(date: Date) {
+    focusDate(date);
     setView('day');
   }
 
@@ -381,21 +419,27 @@ export default function CalendarScreen() {
     router.push(detailRouteForEntry(entry, entryDateYMD) as never);
   }
 
-  function renderWorkoutActions(entry: CalendarEntry) {
+  function actionsForEntry(entry: CalendarEntry): CalendarAction[] {
     const scheduledSessionId = entry.scheduledSessionId;
-    if (!scheduledSessionId) return null;
-    const askCoach: CalendarAction = { text: 'Discuss with AI Coach', onPress: () => router.push('/(tabs)/coach') };
     const completedActivityId = entry.completedActivityId;
-    const actions: CalendarAction[] = completedActivityId || entry.completed ? [
-      ...(completedActivityId && entry.status !== 'skipped' ? [{
-        text: 'Edit activity',
-        onPress: () => router.push({ pathname: '/(tabs)/activity/manual', params: { activityId: completedActivityId, scheduledSessionId } }),
-      }] : []),
-      {
+    const currentSession = scheduledSessionId ? scheduled.getSessionById(scheduledSessionId) : null;
+    const edit: CalendarAction[] = completedActivityId && entry.status !== 'skipped' ? [{
+      text: 'Edit activity',
+      onPress: () => router.push({
+        pathname: '/(tabs)/activity/manual',
+        params: { activityId: completedActivityId, ...(currentSession ? { scheduledSessionId } : {}) },
+      }),
+    }] : [];
+    if (!scheduledSessionId || !currentSession) return edit;
+
+    const askCoach: CalendarAction = { text: 'Discuss with AI Coach', onPress: () => router.push('/(tabs)/coach') };
+    if (completedActivityId || entry.completed) {
+      return [...edit, {
         text: 'Compare planned and completed',
         onPress: () => router.push({ pathname: '/(tabs)/activity/compare', params: { scheduledSessionId } }),
-      },
-    ] : [
+      }, askCoach];
+    }
+    return [
       {
         text: 'Log completed workout',
         onPress: () => router.push({
@@ -410,8 +454,12 @@ export default function CalendarScreen() {
         text: 'Adjust workout',
         onPress: () => router.push({ pathname: '/(tabs)/training/adapt', params: { mode: 'workout', scheduledSessionId } }),
       },
+      askCoach,
     ];
-    return [...actions, askCoach].map(action => (
+  }
+
+  function renderWorkoutActions(actions: CalendarAction[]) {
+    return actions.map(action => (
       <TouchableOpacity key={action.text} accessibilityRole="button" activeOpacity={0.72}
         style={[styles.workoutActionRow, { borderBottomColor: C.separator }]}
         onPress={() => {
@@ -433,260 +481,282 @@ export default function CalendarScreen() {
         onPress={() => { setOpenActions(null); setView(value); }}
         activeOpacity={0.75}
       >
-        <Text style={[styles.segmentText, { color: selected ? C.primary : C.textDim }]}>{label}</Text>
+        <Text style={[styles.segmentText, { color: selected ? C.text : C.textMuted }]}>{label}</Text>
+      </TouchableOpacity>
+    );
+  }
+
+  function renderDisclosure(label: string, open: boolean, onPress: () => void) {
+    return (
+      <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: open }}
+        activeOpacity={0.75} onPress={onPress}
+        style={[styles.disclosureButton, { borderTopColor: C.separator }]}>
+        <Text style={[styles.disclosureLabel, { color: C.textMuted }]}>{label}</Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={C.textDim} />
       </TouchableOpacity>
     );
   }
 
   function renderMonthView() {
     return (
-      <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border, padding: 14 }]}>
-        <View style={styles.monthHeaderGrid}>
+      <View style={styles.monthCalendar}>
+        <View style={styles.monthHeaderGrid} importantForAccessibility="no-hide-descendants">
           {DAY_LABELS.map(label => (
-            <Text key={label} style={[styles.monthDow, { color: C.textDim }]}>{label}</Text>
+            <Text key={label} maxFontSizeMultiplier={1.5} style={[styles.monthDow, { color: C.textDim }]}>{label}</Text>
           ))}
         </View>
         <View style={styles.monthGrid}>
           {monthCells.map(cell => {
-            const isToday = cell.date ? sameDay(cell.date, today) : false;
-            const isSelected = cell.date ? sameDay(cell.date, selectedDate) : false;
-            const info = cell.date ? entriesForDate(cell.date) : null;
-            const state = cell.date ? rowState(cell.date, info!.entries, info!.beforeStart) : 'empty';
-            const dotColor = cell.date && info!.entries.length > 0 ? STATE_COLOR[state] : 'transparent';
+            if (!cell.date) return <View key={cell.key} style={styles.monthCell} />;
+            const date = cell.date;
+            const isToday = sameDay(date, today);
+            const isSelected = sameDay(date, selectedDate);
+            const info = entriesForDate(date);
+            const state = rowState(date, info.entries, info.beforeStart);
+            const dotColor = info.entries.length ? STATE_COLOR[state] : 'transparent';
             return (
-              <TouchableOpacity
-                key={cell.key}
-                style={styles.monthCell}
-                accessibilityLabel={cell.date ? `${formatDayTitle(cell.date)}. ${CALENDAR_STATUS_LABEL[state]}. ${info?.entries.map(e=>e.label).join(', ') ?? ''}` : undefined}
-                onPress={() => cell.date && selectDate(cell.date)}
-                disabled={!cell.date}
-                activeOpacity={0.75}
-              >
-                <View
-                  style={[
-                    styles.monthDateBubble,
-                    {
-                      backgroundColor: isSelected || isToday ? C.primaryDim : 'transparent',
-                      borderColor: isSelected || isToday ? C.primary : 'transparent',
-                    },
-                  ]}
-                >
-                  <Text style={[styles.monthDateText, { color: isSelected || isToday ? C.primary : C.text }]}>
-                    {cell.date ? cell.date.getDate() : ''}
-                  </Text>
+              <TouchableOpacity key={cell.key} style={styles.monthCell} accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                accessibilityLabel={`${formatDayTitle(date)}${isToday ? ', today' : ''}. ${CALENDAR_STATUS_LABEL[state]}. ${info.entries.map(entry => entry.label).join(', ')}`}
+                onPress={() => selectDate(date)} activeOpacity={0.75}>
+                <View style={[styles.monthDateBubble, {
+                  backgroundColor: isSelected ? C.primaryDim : 'transparent',
+                  borderColor: isToday ? C.primary : 'transparent',
+                }]}>
+                  <Text maxFontSizeMultiplier={1.5} style={[styles.monthDateText, { color: C.text }]}>{date.getDate()}</Text>
                 </View>
-                <View style={{flexDirection:'row',alignItems:'center',gap:3}}>
-                  <View style={[styles.monthDot, { backgroundColor: dotColor }]} />
-                  {info?.entries[0] ? <Ionicons name={calendarActivityIcon(info.entries[0].type)} size={11} color={C.textMuted}/> : null}
-                  {(info?.entries.length ?? 0)>1 ? <Text style={{fontSize:9,color:C.textMuted}}>+{info!.entries.length-1}</Text> : null}
-                </View>
+                <View style={[styles.monthDot, { backgroundColor: dotColor }]} />
               </TouchableOpacity>
             );
           })}
         </View>
-        {renderStatusLegend()}
+        {renderDisclosure('Status key', showMonthKey, () => setShowMonthKey(!showMonthKey))}
+        <DisclosureBody open={showMonthKey}>{showMonthKey ? renderStatusLegend() : null}</DisclosureBody>
+      </View>
+    );
+  }
+
+  function renderAgendaEntry(entry: CalendarEntry, index: number, date: Date, isSelected: boolean, compact = false) {
+    const dateYMD = toYMD(date);
+    const actionKey = `${dateYMD}:${entry.scheduledSessionId ?? entry.completedActivityId ?? index}`;
+    const actions = isSelected && entry.type !== 'race' ? actionsForEntry(entry) : [];
+    const actionsOpen = openActions === actionKey;
+    const isFuture = dateYMD > todayYMD;
+    const status = entryStatus(entry, isFuture);
+    const summary = entrySummary(entry);
+    const statusColor = status === 'Completed' || status === 'Finished' ? C.positive : C.textMuted;
+    const onOpen = () => {
+      setOpenActions(null);
+      handleEntryPress(entry, dateYMD);
+    };
+    return (
+      <View key={actionKey} style={[styles.agendaEntry, { borderBottomColor: C.separator }]}>
+        <View style={styles.agendaEntryLine}>
+          <TouchableOpacity style={styles.agendaEntryLink} activeOpacity={0.75}
+            accessibilityRole="button" accessibilityLabel={[entry.label, summary, status].filter(Boolean).join('. ')}
+            onPress={onOpen}>
+            {!compact ? (
+              <View style={[styles.activityIcon, { backgroundColor: C.primaryDim }]}>
+                <Ionicons name={calendarActivityIcon(entry.type)} size={17} color={C.textMuted} />
+              </View>
+            ) : null}
+            <View style={styles.agendaEntryText}>
+              <Text style={[styles.entryTitle, { color: C.text }]}>{entry.label}</Text>
+              <View style={styles.entryMeta}>
+                {summary ? <Text style={[styles.entryDetail, { color: C.textDim }]}>{summary}</Text> : null}
+                <Text style={[styles.entryStatus, { color: statusColor }]}>{status}</Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={C.textDim} />
+          </TouchableOpacity>
+          {actions.length ? (
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Options for ' + entry.label}
+              accessibilityState={{ expanded: actionsOpen }}
+              style={styles.workoutOptionsButton}
+              onPress={() => setOpenActions(actionsOpen ? null : actionKey)}>
+              <Ionicons name={actionsOpen ? 'close' : 'ellipsis-horizontal'} size={20} color={C.textMuted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+        {actions.length ? (
+          <DisclosureBody open={actionsOpen} style={[styles.workoutActions, { borderTopColor: C.separator }]}>
+            {actionsOpen ? renderWorkoutActions(actions) : null}
+          </DisclosureBody>
+        ) : null}
+        {isSelected && entry.type === 'race' && entry.raceId ? (
+          <View style={styles.raceActions}>
+            <GoalAction label={entry.completed ? 'Edit race result' : 'Link a saved run'} secondary onPress={onOpen} />
+            {dateYMD >= todayYMD && !entry.completed ? (
+              <GoalAction label="Record this race" onPress={() => router.push({
+                pathname: '/(tabs)/training', params: { tab: 'active', raceId: entry.raceId! },
+              } as never)} />
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  function renderAgendaDay(date: Date, info: AgendaDay, isSelected: boolean, layout: 'day' | 'strip' | 'ledger' = 'day') {
+    const compact = layout !== 'day';
+    const dateYMD = toYMD(date);
+    const isToday = dateYMD === todayYMD;
+    const acknowledged = restDays.some(day => day.date === dateYMD);
+    const noWorkout = info.beforeStart
+      ? weekPlan.metadata.startsOn
+        ? `Your plan begins ${formatDayTitle(parseYMD(weekPlan.metadata.startsOn))}.`
+        : "Your plan hasn't started yet."
+      : acknowledged ? 'Rest day completed' : compact ? 'Rest day' : 'No workout scheduled';
+    return (
+      <View key={dateYMD} style={styles.agendaDay}>
+        <View style={styles.agendaDayHeader}>
+          <Text
+            accessibilityRole="header"
+            accessibilityLabel={layout === 'ledger' ? formatDayTitle(date) : undefined}
+            style={[layout === 'ledger' ? styles.ledgerDate : styles.agendaDate, { color: C.text }]}
+          >
+            {layout === 'ledger' ? date.toLocaleDateString('en-US', { weekday: 'long' }) : formatDayTitle(date)}
+          </Text>
+          {isToday ? <Text style={[styles.todayLabel, { color: C.textMuted }]}>Today</Text> : null}
+        </View>
+        {info.entries.length ? info.entries.map((entry, index) => renderAgendaEntry(entry, index, date, isSelected, compact)) : (
+          <View style={[styles.emptyAgenda, { borderBottomColor: C.separator }]}>
+            <Text style={[styles.entryDetail, { color: C.textDim }]}>{noWorkout}</Text>
+            {isToday && isSelected && !info.beforeStart && !acknowledged ? (
+              <Button label="Mark rest day complete" variant="secondary" onPress={() => {
+                if (trainingDay().date === dateYMD) acknowledgeRestDay();
+              }} />
+            ) : null}
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  function renderWeekDetails(macroWeek: MacroWeek | null, showAdaptations: boolean, dueLabel?: string) {
+    const badge = weekBadge(macroWeek);
+    const adaptations = showAdaptations ? weekPlan.adaptations : [];
+    if (!macroWeek?.focus && !badge && !adaptations.length && !dueLabel) return null;
+    return (
+      <View>
+        {renderDisclosure('Week details', showWeekDetails, () => setShowWeekDetails(!showWeekDetails))}
+        <DisclosureBody open={showWeekDetails}>
+          {showWeekDetails ? (
+            <View style={styles.weekDetails}>
+              {badge ? <Text style={[styles.entryStatus, { color: C.text }]}>{badge}</Text> : null}
+              {macroWeek?.focus ? <Text style={[styles.entryDetail, { color: C.textMuted }]}>{macroWeek.focus}</Text> : null}
+              {dueLabel ? <Text style={[styles.entryDetail, { color: C.textMuted }]}>{dueLabel}</Text> : null}
+              {adaptations.length ? <Text style={[styles.entryStatus, { color: C.text }]}>Schedule changes</Text> : null}
+              {adaptations.map((note, index) => (
+                <Text key={index} style={[styles.entryDetail, { color: C.textMuted }]}>{note}</Text>
+              ))}
+            </View>
+          ) : null}
+        </DisclosureBody>
       </View>
     );
   }
 
   function renderWeekView() {
-    const weekItems = weekDays.map(day => {
-      const info  = entriesForDate(day);
-      const state = rowState(day, info.entries, info.beforeStart);
-      const title = info.beforeStart
-        ? 'Not started yet'
-        : info.entries.length > 0
-          ? info.entries.map(e => e.label).join('  +  ')
-          : 'Rest';
-      return { day, info, state, title };
-    });
-
-    const progress = toYMD(weekStart) === toYMD(weekPlan.weekStartDate)
-      ? scheduledWeekProgress(scheduled.weekSessions, todayYMD) : null;
+    const weekItems = weekDays.map(day => ({ day, info: entriesForDate(day) }));
+    const isCurrentWeek = toYMD(weekStart) === toYMD(weekPlan.weekStartDate);
+    const progress = isCurrentWeek ? scheduledWeekProgress(scheduled.weekSessions, todayYMD) : null;
     const loggedCount = new Set(weekItems.flatMap(item => item.info.entries)
       .filter(entry => entry.completedActivityId && entry.status !== 'skipped')
       .map(entry => entry.completedActivityId)).size;
-    const badge = weekBadge(weekItems.find(i => i.info.macroWeek)?.info.macroWeek ?? null);
-    const focus = weekItems.find(i => i.info.macroWeek)?.info.macroWeek?.focus;
+    const macroWeek = weekItems.find(item => item.info.macroWeek)?.info.macroWeek ?? null;
+    const selectedIndex = selectedDate.getDay();
+    const earlier = weekItems.slice(0, selectedIndex);
+    const selected = weekItems[selectedIndex];
+    const upcoming = weekItems.slice(selectedIndex + 1);
+    const canEditWeek = isCurrentWeek && activityStatus === 'ready' && scheduled.weekSessions.some(canMoveScheduledWorkout);
+    const editWeek = canEditWeek ? (
+      <Button label="Edit week" variant="tertiary" icon="create-outline" style={styles.editWeek} onPress={() => {
+        setOpenActions(null);
+        router.push({ pathname: '/(tabs)/training/adapt', params: { mode: 'edit-week' } });
+      }} />
+    ) : null;
+    const dueLabel = activityStatus === 'ready' && progress && progress.due > 0 && progress.due !== progress.planned
+      ? `${progress.completed} of ${progress.due} sessions due through today complete` : undefined;
+    const progressLabel = activityStatus === 'ready' && progress && progress.planned > 0
+      ? `${progress.completed} of ${progress.planned} complete`
+      : loggedCount > 0 ? `${loggedCount} workout${loggedCount === 1 ? '' : 's'} logged this week` : null;
 
     return (
-      <FeatureTourTarget targetId="calendar.week" style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
-        {focus ? (
-          <View style={styles.weekFocusRow}>
-            <Text style={[styles.weekFocusText, { color: C.textMuted }]}>{focus}</Text>
-            {badge ? (
-              <View style={[styles.badge, { backgroundColor: badgeBg(badge.kind, C), borderColor: badgeFg(badge.kind, C) }]}>
-                <Text style={[styles.badgeText, { color: badgeFg(badge.kind, C) }]}>{badge.label}</Text>
+      <View style={styles.weekView}>
+        <View style={styles.weekViewHeader}>
+          <View style={styles.weekProgress}>
+            {progressLabel ? <Text style={[styles.weekProgressText, { color: C.textDim }]}>{progressLabel}</Text> : null}
+          </View>
+          <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: weekAtGlance }}
+            onPress={() => {
+              setOpenActions(null);
+              setWeekAtGlance(!weekAtGlance);
+            }}
+            style={styles.weekHeaderAction} activeOpacity={0.75}>
+            <Text style={[styles.weekHeaderActionText, { color: C.primary }]}>
+              {weekAtGlance ? 'Selected day' : 'Week at a glance'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+        {weekAtGlance ? (
+          <View style={styles.weekView}>
+            {editWeek}
+            {weekItems.map(({ day, info }, index) => renderAgendaDay(day, info, index === selectedIndex || sameDay(day, today), 'ledger'))}
+          </View>
+        ) : (
+          <>
+            <FeatureTourTarget targetId="calendar.week" style={[styles.weekStrip, { backgroundColor: C.card, borderColor: C.separator }]}>
+              {weekItems.map(({ day, info }, index) => {
+                const selected = index === selectedIndex;
+                const isToday = sameDay(day, today);
+                const status = rowState(day, info.entries, info.beforeStart);
+                return (
+                  <TouchableOpacity key={toYMD(day)} accessibilityRole="button" accessibilityState={{ selected }}
+                    accessibilityLabel={`${formatDayTitle(day)}${isToday ? ', today' : ''}. ${CALENDAR_STATUS_LABEL[status]}`}
+                    onPress={() => focusDate(day)} activeOpacity={0.72}
+                    style={[styles.weekDate, selected && { backgroundColor: C.primaryDim }]}>
+                    <Text maxFontSizeMultiplier={1.4} style={[styles.weekdayLabel, { color: C.textDim }]}>{DAY_LABELS[index]}</Text>
+                    <Text maxFontSizeMultiplier={1.4} style={[styles.weekdayNumber, { color: C.text }]}>{day.getDate()}</Text>
+                    <View style={[styles.monthDot, { backgroundColor: info.entries.length || isToday
+                      ? isToday && !info.entries.length ? C.primary : STATE_COLOR[status] : 'transparent' }]} />
+                  </TouchableOpacity>
+                );
+              })}
+            </FeatureTourTarget>
+            {selected ? renderAgendaDay(selected.day, selected.info, true, 'strip') : null}
+            {editWeek}
+            {upcoming.length ? (
+              <View>
+                {renderDisclosure('Later this week', showUpcomingDays, () => setShowUpcomingDays(!showUpcomingDays))}
+                <DisclosureBody open={showUpcomingDays}>
+                  {showUpcomingDays ? upcoming.map(({ day, info }) => renderAgendaDay(day, info, false, 'strip')) : null}
+                </DisclosureBody>
               </View>
             ) : null}
-          </View>
-        ) : null}
-
-        <View style={styles.weekList}>
-          {weekItems.map(item => {
-            const isToday = sameDay(item.day, today);
-            return (
-              <TouchableOpacity
-                key={item.day.toISOString()}
-                style={[
-                  styles.weekItem,
-                  {
-                    backgroundColor: C.cardAlt,
-                    borderColor: isToday ? C.primary : 'transparent',
-                    borderLeftWidth:4, borderLeftColor:STATE_COLOR[item.state],
-                    opacity: item.info.beforeStart ? 0.55 : 1,
-                  },
-                ]}
-                onPress={() => selectDate(item.day)}
-                activeOpacity={0.75}
-              >
-                <Text style={[styles.weekDay, { color: STATE_COLOR[item.state] }]}>
-                  {item.day.toLocaleDateString('en-US', { weekday: 'short' })}
-                </Text>
-                <Ionicons name={calendarActivityIcon(item.info.entries[0]?.type ?? 'rest')} size={17} color={C.textMuted}/>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.weekTitle, { color: C.text }]} numberOfLines={1}>
-                    {item.title}
-                  </Text>
-                </View>
-                <View style={{alignItems:'flex-end',gap:4}}>
-                  <Text style={[styles.doneText,{color:STATE_COLOR[item.state]}]}>{CALENDAR_STATUS_LABEL[item.state]}</Text>
-                  {isToday ? <Text style={[styles.todayBadgeText,{color:C.primary}]}>TODAY</Text> : null}
-                </View>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {renderStatusLegend()}
-        {activityStatus === 'ready' && progress && progress.planned > 0 ? (
-          <View style={[styles.weekProgress, { borderTopColor: C.border }]}>
-            <Text style={[styles.weekProgressText, { color: C.textMuted }]}>
-              Weekly progress · {progress.completed} of {progress.planned} planned sessions complete
-            </Text>
-            {progress.due > 0 && progress.due !== progress.planned ? (
-              <Text style={[styles.weekProgressText, { color: C.textMuted }]}>{progress.completed} of {progress.due} due through today</Text>
+            {earlier.length ? (
+              <View>
+                {renderDisclosure('Earlier this week', showEarlierDays, () => setShowEarlierDays(!showEarlierDays))}
+                <DisclosureBody open={showEarlierDays}>
+                  {showEarlierDays ? earlier.map(({ day, info }) => renderAgendaDay(day, info, false, 'strip')) : null}
+                </DisclosureBody>
+              </View>
             ) : null}
-            <View style={[styles.progressTrack, { backgroundColor: C.border }]}>
-              <View style={[styles.progressFill, { backgroundColor: C.primary, width: `${Math.round((progress.completed / progress.planned) * 100)}%` }]} />
-            </View>
-          </View>
-        ) : loggedCount > 0 ? (
-          <Text style={[styles.weekProgressText, { color: C.textMuted }]}>{loggedCount === 1 ? '1 workout logged' : `${loggedCount} workouts logged`} this week</Text>
-        ) : null}
-      </FeatureTourTarget>
+          </>
+        )}
+        {renderWeekDetails(macroWeek, isCurrentWeek, dueLabel)}
+      </View>
     );
   }
 
   function renderDayView() {
-    const isToday   = sameDay(selectedDate, today);
-    const isFuture  = toYMD(selectedDate) > todayYMD;
-    const monthShort = selectedDate.toLocaleDateString('en-US', { month: 'short' });
-    const info  = entriesForDate(selectedDate);
-    const state = rowState(selectedDate, info.entries, info.beforeStart);
-    const isCurrentWeek = info.macroWeek && weekPlan.metadata.currentWeek > 0 && info.macroWeek.weekNumber === weekPlan.metadata.currentWeek;
-
+    const info = entriesForDate(selectedDate);
+    const isCurrentWeek = !!info.macroWeek && weekPlan.metadata.currentWeek > 0
+      && info.macroWeek.weekNumber === weekPlan.metadata.currentWeek;
     return (
-      <FeatureTourTarget targetId="calendar.day" style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
-        <Text style={[styles.dayMeta, { color: C.textDim }]}>{monthShort} {selectedDate.getDate()} · {selectedDate.getFullYear()}</Text>
-        <Text style={[styles.dayTitle, { color: C.text }]}>{formatDayTitle(selectedDate)}</Text>
-
-        {info.beforeStart ? (
-          <View style={[styles.summaryBox, { backgroundColor: C.cardAlt }]}>
-            <Text style={[styles.futureText, { color: C.textMuted }]}>
-              Your plan hasn't started yet{weekPlan.metadata.startsOn ? ` — it begins ${formatFriendlyDate(weekPlan.metadata.startsOn)}.` : '.'}
-            </Text>
-          </View>
-        ) : info.entries.length === 0 ? (
-          <View style={[styles.summaryBox, { backgroundColor: C.cardAlt }]}>
-            <Text style={[styles.futureText, { color: C.textMuted }]}>Rest day. No structured session planned.</Text>
-            {restDays.some(day => day.date === toYMD(selectedDate)) ? (
-              <Text style={[styles.futureText, { color: C.text }]}>Rest day completed</Text>
-            ) : isToday && (
-              <TouchableOpacity accessibilityRole="button" onPress={() => {
-                if (trainingDay().date === toYMD(selectedDate)) acknowledgeRestDay();
-              }} style={{ minHeight: 52, justifyContent: 'center', paddingHorizontal: 12, marginTop: 8, borderWidth: 1, borderColor: C.border, borderRadius: 12 }}>
-                <Text style={{ color: C.text, fontSize: 16, fontWeight: '600' }}>Mark rest day complete</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        ) : (
-          info.entries.map((entry, i) => {
-            const actionKey = `${entry.date}:${entry.scheduledSessionId ?? entry.completedActivityId ?? i}`;
-            const actionsOpen = openActions === actionKey;
-            return <View
-              key={`${entry.type}-${i}`}
-              style={[styles.summaryBox, { backgroundColor: C.cardAlt }]}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                <TouchableOpacity
-                  style={{ flex: 1 }}
-                  onPress={() => {
-                    setOpenActions(null);
-                    handleEntryPress(entry, toYMD(selectedDate));
-                  }}
-                  activeOpacity={0.82}
-                  accessibilityRole="button"
-                  accessibilityLabel={entry.label}
-                >
-                  <Text style={[styles.summaryLabel, { color: C.textDim }]}>
-                    {entry.type === 'race' ? 'RACE DAY' : displayLabel(entry.type).toUpperCase()}
-                  </Text>
-                  <Text style={[styles.dayEntryTitle, { color: C.text }]}>{entry.label}</Text>
-                  {entry.workout ? (
-                    <Text style={[styles.futureText, { color: C.textMuted, marginTop: 4 }]}>
-                      {entrySummary(entry)}
-                    </Text>
-                  ) : null}
-                  {entry.session ? (
-                    <Text style={[styles.futureText, { color: C.textMuted, marginTop: 4 }]}>{entrySummary(entry)}</Text>
-                  ) : null}
-                  {!entry.workout && !entry.session && entry.summary ? (
-                    <Text style={[styles.futureText, { color: C.textMuted, marginTop: 4 }]}>{entry.summary}</Text>
-                  ) : null}
-                  {entry.designation ? (
-                    <Text style={[styles.futureText, { color: C.textDim, marginTop: 4, fontWeight: '700' }]}>
-                      {displayLabel(entry.designation)}
-                    </Text>
-                  ) : null}
-                  <Text style={[styles.futureText, { color: entry.completed ? C.positive : entry.missed ? C.critical : C.textMuted, marginTop: 6, fontWeight: '700' }]}>
-                    {entry.type === 'race' ? entry.raceOutcome === 'finished' ? 'Finished' : entry.raceOutcome === 'did_not_finish' ? 'Did not finish' : entry.raceOutcome === 'did_not_start' ? 'Did not start' : entry.raceOutcome === 'unavailable' ? 'Race result unavailable' : !entry.raceOutcome ? 'Loading race result…' : isFuture ? 'Upcoming' : 'No result added yet' : entry.status === 'partial' ? 'Partially completed' : entry.completed ? 'Completed' : entry.missed ? 'Missed' : isFuture ? 'Upcoming' : 'Planned'}
-                  </Text>
-                </TouchableOpacity>
-                {entry.type !== 'race' && !!entry.scheduledSessionId && (
-                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Options for ' + entry.label}
-                    accessibilityState={{ expanded: actionsOpen }}
-                    onPress={() => setOpenActions(actionsOpen ? null : actionKey)}
-                    style={styles.workoutOptionsButton}>
-                    <Ionicons name={actionsOpen ? 'close' : 'ellipsis-horizontal'} size={22} color={C.textMuted} />
-                  </TouchableOpacity>
-                )}
-              </View>
-              {entry.scheduledSessionId ? (
-                <DisclosureBody open={actionsOpen} style={[styles.workoutActions, { borderTopColor: C.separator }]}>
-                  {actionsOpen ? renderWorkoutActions(entry) : null}
-                </DisclosureBody>
-              ) : null}
-              {entry.type === 'race' && entry.raceId ? <View style={{ gap: 10, marginTop: 14 }}>
-                <GoalAction label={entry.completed ? 'Edit race result' : 'Link a saved run'} secondary
-                  onPress={() => handleEntryPress(entry, toYMD(selectedDate))} />
-                {(isToday || isFuture) && !entry.completed ? <GoalAction label="Record this race" onPress={() => router.push({
-                  pathname: '/(tabs)/training', params: { tab: 'active', raceId: entry.raceId! },
-                } as never)} /> : null}
-              </View> : null}
-            </View>;
-          })
-        )}
-
-        {isCurrentWeek && weekPlan.adaptations.length > 0 ? (
-          <View style={[styles.summaryBox, { backgroundColor: C.cardAlt }]}>
-            <Text style={[styles.summaryLabel, { color: C.textDim }]}>THIS WEEK'S ADAPTATIONS</Text>
-            {weekPlan.adaptations.map((note, i) => (
-              <Text key={i} style={[styles.futureText, { color: C.textMuted, marginTop: i === 0 ? 0 : 4 }]}>{note}</Text>
-            ))}
-          </View>
-        ) : null}
-
+      <FeatureTourTarget targetId="calendar.day" style={styles.weekView}>
+        {renderAgendaDay(selectedDate, info, true)}
+        {isCurrentWeek && weekPlan.adaptations.length > 0 ? renderWeekDetails(info.macroWeek, true) : null}
       </FeatureTourTarget>
     );
   }
@@ -700,23 +770,31 @@ export default function CalendarScreen() {
       <View style={styles.header}>
         <LegacyBackControl onBack={() => router.back()} />
         <View style={styles.headerText}>
-          <Text style={[styles.headerLabel, { color: C.textDim }]}>CALENDAR</Text>
-          <Text style={[styles.headerTitle, { color: C.text }]}>{formatMonth(view === 'month' ? displayedMonth : selectedDate)}</Text>
+          <Text accessibilityRole="header" style={[styles.headerTitle, { color: C.text }]}>Calendar</Text>
+          {view !== 'day' ? (
+            <Text style={[styles.headerPeriod, { color: C.textMuted }]}>
+              {view === 'month' ? formatMonth(displayedMonth) : formatWeekRange(weekStart, addDays(weekStart, 6))}
+            </Text>
+          ) : null}
         </View>
         <View style={styles.arrowGroup}>
           <TouchableOpacity
             style={[styles.arrowButton, { backgroundColor: C.card, borderColor: C.border }]}
+            accessibilityRole="button"
+            accessibilityLabel={`Previous ${view}`}
             onPress={() => changePeriod(-1)}
             activeOpacity={0.75}
           >
-            <Text style={[styles.arrowText, { color: C.text }]}>‹</Text>
+            <Ionicons name="chevron-back" size={18} color={C.text} />
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.arrowButton, { backgroundColor: C.card, borderColor: C.border }]}
+            accessibilityRole="button"
+            accessibilityLabel={`Next ${view}`}
             onPress={() => changePeriod(1)}
             activeOpacity={0.75}
           >
-            <Text style={[styles.arrowText, { color: C.text }]}>›</Text>
+            <Ionicons name="chevron-forward" size={18} color={C.text} />
           </TouchableOpacity>
         </View>
       </View>
@@ -734,254 +812,86 @@ export default function CalendarScreen() {
   );
 }
 
-function badgeBg(kind: 'race' | 'taper' | 'deload', C: ReturnType<typeof useColors>): string {
-  if (kind === 'race') return 'rgba(220,192,167,0.18)';
-  if (kind === 'taper') return C.warningDim;
-  return C.positiveDim;
-}
-function badgeFg(kind: 'race' | 'taper' | 'deload', C: ReturnType<typeof useColors>): string {
-  if (kind === 'race') return '#DCC0A7';
-  if (kind === 'taper') return C.warning;
-  return C.positive;
-}
-
 const styles = StyleSheet.create({
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
+  headerText: { flex: 1 },
+  headerTitle: { fontSize: 38, fontFamily: 'CormorantGaramond_700Bold' },
+  headerPeriod: { fontSize: 14, fontWeight: '500' },
+  arrowGroup: { flexDirection: 'row', gap: 6 },
+  arrowButton: {
+    width: 44, height: 44, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  segmentWrap: {
+    flexShrink: 0, minHeight: 54, flexDirection: 'row', gap: 4, borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth, padding: 4, marginBottom: 14,
+  },
+  segment: {
+    flex: 1, minHeight: 44, paddingVertical: 8, borderRadius: 8,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  segmentText: { fontSize: 13, fontWeight: '700' },
+  monthCalendar: { paddingTop: 10 },
+  monthHeaderGrid: { flexDirection: 'row', marginBottom: 8 },
+  monthDow: { flex: 1, textAlign: 'center', fontSize: 12, fontWeight: '600' },
+  monthGrid: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 16 },
+  monthCell: { width: `${100 / 7}%`, minHeight: 50, alignItems: 'center', justifyContent: 'center' },
+  monthDateBubble: {
+    minWidth: 31, minHeight: 31, paddingHorizontal: 3, borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center',
+  },
+  monthDateText: { fontSize: 15, fontWeight: '600' },
+  monthDot: { width: 5, height: 5, borderRadius: 3, marginTop: 3 },
+  legendRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingBottom: 12 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  legendDot: { width: 7, height: 7, borderRadius: 4 },
+  legendText: { fontSize: 12 },
+  weekView: { gap: 10 },
+  weekStrip: {
+    flexDirection: 'row', padding: 4, borderRadius: 13, borderWidth: StyleSheet.hairlineWidth,
+  },
+  weekDate: {
+    flex: 1, minHeight: 52, minWidth: 0, justifyContent: 'center', alignItems: 'center',
+    paddingVertical: 6, borderRadius: 9,
+  },
+  weekdayLabel: { fontSize: 11, fontWeight: '600' },
+  weekdayNumber: { fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  weekViewHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  weekProgress: { flex: 1 },
+  weekProgressText: { fontSize: 14, fontWeight: '600' },
+  weekHeaderAction: { minHeight: 44, justifyContent: 'center', flexShrink: 1 },
+  editWeek: { alignSelf: 'flex-start' },
+  weekHeaderActionText: { fontSize: 14, fontWeight: '700', textAlign: 'right' },
+  agendaDay: { paddingTop: 8 },
+  agendaDayHeader: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: 8, paddingBottom: 5 },
+  agendaDate: { fontSize: 25, fontFamily: 'CormorantGaramond_700Bold' },
+  ledgerDate: { fontSize: 16, fontWeight: '700' },
+  todayLabel: { fontSize: 12, fontWeight: '600' },
+  agendaEntry: { borderBottomWidth: StyleSheet.hairlineWidth },
+  agendaEntryLine: { flexDirection: 'row', alignItems: 'center' },
+  agendaEntryLink: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10,
+    minHeight: 60, paddingVertical: 9,
+  },
+  activityIcon: { width: 32, height: 32, borderRadius: 9, justifyContent: 'center', alignItems: 'center' },
+  agendaEntryText: { flex: 1, minWidth: 0, gap: 3 },
+  entryTitle: { fontSize: 16, fontWeight: '700' },
+  entryMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 9, rowGap: 3 },
+  entryDetail: { fontSize: 14 },
+  entryStatus: { fontSize: 12, fontWeight: '600', flexShrink: 1 },
+  emptyAgenda: { gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  raceActions: { gap: 8, paddingBottom: 12 },
   workoutOptionsButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  workoutActions: { marginTop: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  workoutActions: { borderTopWidth: StyleSheet.hairlineWidth },
   workoutActionRow: {
     minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 6,
   },
   workoutActionText: { flex: 1, fontSize: 15, fontWeight: '600' },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 12,
+  disclosureButton: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    minHeight: 44, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, gap: 8,
   },
-  headerText: {
-    flex: 1,
-  },
-  headerLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.9,
-  },
-  headerTitle: {
-    fontSize: 26,
-    fontWeight: '700',
-    fontFamily: 'CormorantGaramond_700Bold',
-  },
-  arrowGroup: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  arrowButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 9,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  arrowText: {
-    fontSize: 20,
-    lineHeight: 22,
-  },
-  segmentWrap: {
-    flexShrink: 0,
-    minHeight: 54,
-    flexDirection: 'row',
-    gap: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 4,
-    marginBottom: 14,
-  },
-  segment: {
-    flex: 1,
-    minHeight: 44,
-    paddingVertical: 8,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 16,
-    marginBottom: 10,
-  },
-  monthHeaderGrid: {
-    flexDirection: 'row',
-    marginBottom: 8,
-  },
-  monthDow: {
-    flex: 1,
-    textAlign: 'center',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  monthGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
-  monthCell: {
-    width: `${100 / 7}%`,
-    alignItems: 'center',
-    paddingVertical: 1,
-    marginBottom: 4,
-  },
-  monthDateBubble: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  monthDateText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  monthDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    marginTop: 2,
-  },
-  legendRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 12,
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  legendDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  legendText: {
-    fontSize: 10,
-  },
-  weekFocusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginBottom: 10,
-  },
-  weekFocusText: {
-    fontSize: 12,
-    flex: 1,
-    lineHeight: 17,
-  },
-  badge: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  badgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  weekList: {
-    gap: 6,
-  },
-  weekItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    borderWidth: 1.5,
-  },
-  weekDay: {
-    width: 28,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  weekTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  doneText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  todayBadge: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  todayBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  weekProgress: {
-    marginTop: 14,
-    paddingTop: 14,
-    borderTopWidth: 1,
-  },
-  weekProgressText: {
-    fontSize: 12,
-    marginBottom: 8,
-  },
-  progressTrack: {
-    height: 7,
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 999,
-  },
-  dayMeta: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-    marginBottom: 4,
-  },
-  dayTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    marginBottom: 12,
-  },
-  dayEntryTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  summaryBox: {
-    borderRadius: 10,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    marginBottom: 8,
-  },
-  summaryLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-    marginBottom: 6,
-  },
-  futureText: {
-    fontSize: 11,
-    lineHeight: 18,
-  },
+  disclosureLabel: { flex: 1, fontSize: 14, fontWeight: '600' },
+  weekDetails: { gap: 8, paddingBottom: 12 },
 });

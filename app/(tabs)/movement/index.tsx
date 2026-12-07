@@ -1,16 +1,11 @@
+import Button from '../../../src/components/ui/Button';
 import DisclosureBody from '../../../src/components/ui/DisclosureBody';
 import MovementLabCreateGate from '../../../src/components/movement/MovementLabCreateGate';
 import FeatureTourScrollView from '../../../src/components/featureTour/FeatureTourScrollView';
 import Modal from '../../../src/components/ui/RecoverableModal';
-// ─── Movement Lab ─────────────────────────────────────────────────────────────
-//
-// Manual-first movement analysis. Users select a video from their camera roll,
-// which uploads to Supabase Storage (private, per-user). Analysis observations
-// are entered manually. Future AI hook: pose estimation (MediaPipe, MoveNet).
-
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useProAccess } from '../../../src/hooks/useProAccess';
 import { useMovementLabWork } from '../../../src/hooks/useMovementLabWork';
 import type { MovementLabWork } from '../../../src/lib/movementLabAccess';
@@ -27,34 +22,19 @@ import {
 } from '../../../src/lib/movementMediaImport';
 import { ANALYSIS_KIND_INFO } from '../../../src/utils/movementEngine';
 import { normalizeAnalysisKind } from '../../../src/utils/measurementMatrix';
-import { dionImagesForKind } from '../../../src/constants/dionImages';
-import DionInstructionCard from '../../../src/components/movement/DionInstructionCard';
 import FeatureTourTarget from '../../../src/components/featureTour/FeatureTourTarget';
 import { useFeatureTour } from '../../../src/components/featureTour/FeatureTourProvider';
 import { colors }  from '../../../src/theme/colors';
+import { useColors } from '../../../src/theme/useColors';
 import { spacing } from '../../../src/theme/spacing';
 import { FontSize, FontWeight, Radius } from '../../../src/theme/tokens';
 import type {
-  AnalysisConfidence,
   MovementAnalysis,
   MovementAnalysisKind,
   MovementAnalysisType,
   MovementActivity,
   MovementViewAngle,
 } from '../../../src/types/movement';
-import type { ReadinessCategory } from '../../../src/types/movementReadiness';
-
-// Default capture view per kind — used only to pick the right Dion thumbnail
-// for the home-screen cards. Actual capture view is chosen on the analyze screen.
-const KIND_DEFAULT_VIEW: Record<Exclude<MovementAnalysisKind, 'lunge_single_leg'>, MovementViewAngle> = {
-  running_gait:        'side',
-  bike_fit:            'side',
-  squat:                'side',
-  deadlift:             'side',
-  single_leg_control:   'front',
-  lunge:                'side',
-  general:              'unknown',
-};
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -98,31 +78,6 @@ const VIEW_ANGLES: { key: MovementViewAngle; label: string }[] = [
   { key: 'unknown',   label: 'Unknown' },
 ];
 
-const ACTIVITY_LABELS: Record<MovementActivity, string> = {
-  running:    'Running',
-  walking:    'Walking',
-  cycling:    'Cycling',
-  squat:      'Squat',
-  deadlift:   'Deadlift',
-  lunge:      'Lunge',
-  step_down:  'Step Down',
-  jump:       'Jump',
-  press:      'Press',
-  pull:       'Pull',
-  calf_raise: 'Calf Raise',
-  other:      'Other',
-};
-
-const TYPE_LABELS: Record<MovementAnalysisType, string> = {
-  running_gait:      'Running Gait',
-  bike_fit:          'Bike Fit',
-  lifting_mechanics: 'Lifting',
-  mobility:          'Mobility',
-  other:             'Other',
-};
-
-// Build 36 taxonomy — six standalone analyses, order matches the Movement
-// Lab home cards. Categories come from ANALYSIS_KIND_INFO (Agent A).
 const ANALYSIS_KINDS: Exclude<MovementAnalysisKind, 'lunge_single_leg'>[] = [
   'running_gait',
   'bike_fit',
@@ -133,49 +88,7 @@ const ANALYSIS_KINDS: Exclude<MovementAnalysisKind, 'lunge_single_leg'>[] = [
   'general',
 ];
 
-const CONFIDENCE_META: Record<AnalysisConfidence, { label: string; color: string }> = {
-  high:          { label: 'High',          color: colors.positive },
-  moderate:      { label: 'Moderate',      color: colors.warning },
-  low:           { label: 'Low',           color: colors.critical },
-  manual_review: { label: 'Manual review', color: colors.textMuted },
-};
-
-const READINESS_CATEGORY_META: Record<ReadinessCategory, { label: string; color: string }> = {
-  good:            { label: 'Good',                    color: colors.positive },
-  monitor:         { label: 'Monitor',                 color: colors.warning },
-  needs_attention: { label: 'Needs attention',          color: colors.critical },
-  manual_review:   { label: 'Manual review',            color: colors.textMuted },
-};
-
-// ─── Readiness entry card ─────────────────────────────────────────────────────
-
-function ReadinessEntryCard() {
-  const readinessAssessments = useMovementStore(s => s.readinessAssessments);
-  const latest = readinessAssessments.length
-    ? [...readinessAssessments].sort((a, b) => b.createdAt - a.createdAt)[0]
-    : undefined;
-
-  return (
-    <Pressable style={vc.card} onPress={() => router.push('/(tabs)/movement/readiness' as never)}>
-      <View style={vc.iconBox}>
-        <Ionicons name="body" size={22} color={colors.primary} />
-      </View>
-      <View style={vc.info}>
-        <Text style={vc.title}>Running/Walking Readiness</Text>
-        <Text style={vc.sub}>Ankle, hip, squat, and control checks built for gait and training readiness</Text>
-      </View>
-      {latest && (
-        <View style={[vc.confChip, { backgroundColor: READINESS_CATEGORY_META[latest.overall].color + '22' }]}>
-          <Text style={[vc.confChipTxt, { color: READINESS_CATEGORY_META[latest.overall].color }]}>
-            {READINESS_CATEGORY_META[latest.overall].label}
-          </Text>
-        </View>
-      )}
-      <Text style={vc.chevron}>›</Text>
-    </Pressable>
-  );
-}
-
+const RECENT_ANALYSIS_COUNT = 2;
 
 // ─── Add Video Modal ──────────────────────────────────────────────────────────
 
@@ -401,74 +314,60 @@ function AddVideoModal({
   );
 }
 
-// ─── Video card ───────────────────────────────────────────────────────────────
+function MovementRow({
+  title,
+  subtitle,
+  onPress,
+  expanded,
+}: {
+  title: string;
+  subtitle?: string;
+  onPress: () => void;
+  expanded?: boolean;
+}) {
+  const C = useColors();
 
-function VideoCard({ video }: { video: { id: string; title: string; date: string; analysisType: MovementAnalysisType; activity: MovementActivity } }) {
   return (
     <Pressable
-      style={vc.card}
-      onPress={() => router.push({ pathname: '/(tabs)/movement/[videoId]', params: { videoId: video.id } })}
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      style={({ pressed }) => [
+        s.row,
+        { borderTopColor: C.border, backgroundColor: pressed ? C.cardAlt : 'transparent' },
+      ]}
+      onPress={onPress}
     >
-      <View style={vc.iconBox}>
-        <Text style={vc.icon}>
-          {video.analysisType === 'running_gait' ? '🏃' : video.analysisType === 'lifting_mechanics' ? '🏋️' : '📐'}
-        </Text>
+      <View style={s.rowCopy}>
+        <Text style={[s.rowTitle, { color: C.text }]}>{title}</Text>
+        {subtitle ? <Text style={[s.helper, { color: C.textMuted }]}>{subtitle}</Text> : null}
       </View>
-      <View style={vc.info}>
-        <Text style={vc.title}>{video.title}</Text>
-        <Text style={vc.sub}>{TYPE_LABELS[video.analysisType]} · {ACTIVITY_LABELS[video.activity]}</Text>
-        <Text style={vc.date}>{video.date}</Text>
-      </View>
-      <Text style={vc.chevron}>›</Text>
+      <Ionicons
+        accessible={false}
+        name={expanded === undefined ? 'chevron-forward' : expanded ? 'chevron-up' : 'chevron-down'}
+        color={C.textMuted}
+        size={16}
+      />
     </Pressable>
   );
 }
 
-// ─── Saved analysis card ──────────────────────────────────────────────────────
-
-function AnalysisCard({ analysis }: { analysis: MovementAnalysis }) {
-  // Legacy 'lunge_single_leg' records normalize to single_leg_control/lunge
-  // by camera view so old analyses keep rendering safely after the taxonomy split.
-  const normKind = normalizeAnalysisKind(analysis.type, analysis.cameraView);
-  const info = ANALYSIS_KIND_INFO[normKind] ?? ANALYSIS_KIND_INFO.general;
-  const dionEntry = dionImagesForKind(normKind, analysis.cameraView);
+function SavedAnalysisRow({ analysis }: { analysis: MovementAnalysis }) {
+  const kind = normalizeAnalysisKind(analysis.type, analysis.cameraView);
+  const info = ANALYSIS_KIND_INFO[kind] ?? ANALYSIS_KIND_INFO.general;
   const isVideo = analysis.mediaType === 'video';
-  const conf = CONFIDENCE_META[isVideo ? (analysis.sequenceConfidence ?? analysis.confidence) : analysis.confidence];
   const date = new Date(analysis.createdAt).toLocaleDateString(undefined, {
     month: 'short', day: 'numeric', year: 'numeric',
   });
+
   return (
-    <Pressable
-      style={vc.card}
+    <MovementRow
+      title={info.title}
+      subtitle={`${isVideo ? 'Video' : 'Photo'} · ${date}`}
       onPress={() => isVideo
         ? router.push({ pathname: '/(tabs)/movement/video-analysis', params: { id: analysis.id } } as never)
         : router.push({ pathname: '/(tabs)/movement/analysis-detail', params: { analysisId: analysis.id } } as never)
       }
-    >
-      <DionInstructionCard dion={dionEntry} variant="compact" />
-      <View style={vc.info}>
-        <View style={vc.titleRow}>
-          <Text style={vc.title}>{info.title}</Text>
-          {isVideo && (
-            <View style={vc.videoBadge}>
-              <Ionicons name="videocam" size={10} color={colors.primary} />
-              <Text style={vc.videoBadgeTxt}>VIDEO</Text>
-            </View>
-          )}
-        </View>
-        <Text style={vc.sub}>
-          {isVideo
-            ? `${analysis.keyFrames?.length ?? 0} key frames${analysis.repSummaries?.length ? ` · ${analysis.repSummaries.length} reps` : ''}`
-            : analysis.landmarks?.length ? 'Pose detected' : 'Manual analysis'}
-          {!isVideo && analysis.checklistFindings.length ? ` · ${analysis.checklistFindings.length} findings` : ''}
-        </Text>
-        <Text style={vc.date}>{date}</Text>
-      </View>
-      <View style={[vc.confChip, { backgroundColor: conf.color + '22' }]}>
-        <Text style={[vc.confChipTxt, { color: conf.color }]}>{conf.label}</Text>
-      </View>
-      <Text style={vc.chevron}>›</Text>
-    </Pressable>
+    />
   );
 }
 
@@ -476,6 +375,7 @@ function AnalysisCard({ analysis }: { analysis: MovementAnalysis }) {
 
 function MovementIndexScreenContent() {
   useFeatureTour('movement-lab');
+  const C = useColors();
   const { videos, addVideo, updateVideo, analyses } = useMovementStore();
   const user = useAuthStore(s => s.user);
   const owner = useAuthStore(s => s.user?.id ?? s.offlineOwnerId);
@@ -484,8 +384,19 @@ function MovementIndexScreenContent() {
   const [addWork, setAddWork] = useState<MovementLabWork | null>(null);
   const [showAdd,   setShowAdd]   = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [legacyOpen, setLegacyOpen] = useState(false);
-  useEffect(() => { setShowAdd(false); setAddWork(null); }, [owner]);
+  const [analysisPickerOpen, setAnalysisPickerOpen] = useState(false);
+  const [allAnalysesOpen, setAllAnalysesOpen] = useState(false);
+  const [videoSessionsOpen, setVideoSessionsOpen] = useState(false);
+  const sortedAnalyses = useMemo(() => [...analyses].sort((a, b) => b.createdAt - a.createdAt), [analyses]);
+  const recentAnalyses = sortedAnalyses.slice(0, RECENT_ANALYSIS_COUNT);
+  const earlierAnalyses = sortedAnalyses.slice(RECENT_ANALYSIS_COUNT);
+  useEffect(() => {
+    setShowAdd(false);
+    setAddWork(null);
+    setAnalysisPickerOpen(false);
+    setAllAnalysesOpen(false);
+    setVideoSessionsOpen(false);
+  }, [owner]);
 
   async function openAdd() {
     const work = await access.begin();
@@ -547,99 +458,88 @@ function MovementIndexScreenContent() {
   }
 
   return (
-    <View style={s.root}>
-      <View style={s.header}>
-        <Text style={s.headerTitle}>Movement Lab</Text>
-        <Pressable style={s.addBtn} onPress={() => void openAdd()}>
-          <Text style={s.addBtnTxt}>+ Add</Text>
-        </Pressable>
-      </View>
-
+    <View style={[s.root, { backgroundColor: C.bg }]}>
       {uploading && (
-        <View style={s.uploadBanner}>
-          <ActivityIndicator size="small" color={colors.primary} />
-          <Text style={s.uploadBannerTxt}>Uploading video…</Text>
+        <View style={[s.uploadBanner, { backgroundColor: C.primaryDim }]} accessibilityLiveRegion="polite">
+          <ActivityIndicator size="small" color={C.primary} />
+          <Text style={[s.helper, { color: C.text }]}>Uploading video…</Text>
         </View>
       )}
 
-      <FeatureTourScrollView style={s.list} contentContainerStyle={s.listContent} showsVerticalScrollIndicator={false}>
-        <ProAccessNotice access={membership} title="New Movement Lab work" />
-        {/* Running/Walking Readiness — single clean entry point */}
-        <FeatureTourTarget targetId="movement.capture">
-          <ReadinessEntryCard />
-        </FeatureTourTarget>
-
-        {/* Markerless analysis — pick a movement type */}
-        <Text style={s.sectionLabel}>ANALYZE A MOVEMENT</Text>
-        <FeatureTourTarget targetId="movement.assessments" style={s.cards}>
-          {ANALYSIS_KINDS.map(kind => {
-            const info = ANALYSIS_KIND_INFO[kind];
-            const dionEntry = dionImagesForKind(kind, KIND_DEFAULT_VIEW[kind]);
-            return (
-              <Pressable
-                key={kind}
-                style={s.kindCard}
-                onPress={() => void startAnalysis(kind)}
-              >
-                <DionInstructionCard dion={dionEntry} variant="compact" />
-                <View style={s.kindInfo}>
-                  <Text style={s.kindCategory}>{info.category?.toUpperCase() ?? ''}</Text>
-                  <Text style={s.kindTitle}>{info.title}</Text>
-                  <Text style={s.kindCamera}>{dionEntry.viewLabel}</Text>
-                  <Text style={s.kindAnalyzes} numberOfLines={2}>
-                    {info.analyzes.slice(0, 3).join(' · ')}
-                  </Text>
-                </View>
-                <Text style={vc.chevron}>›</Text>
-              </Pressable>
-            );
-          })}
-        </FeatureTourTarget>
-
-        {/* Saved still-frame analyses */}
-        {analyses.length > 0 && (
-          <>
-            <Text style={s.sectionLabel}>SAVED ANALYSES</Text>
-            <FeatureTourTarget targetId="movement.results" style={s.cards}>
-              {[...analyses].reverse().map(a => <AnalysisCard key={a.id} analysis={a} />)}
-            </FeatureTourTarget>
-          </>
-        )}
-
-        {/* Legacy video workspace — pre-markerless upload flow, kept for backward
-            compatibility with existing video sessions but visually demoted. */}
-        <Pressable style={s.legacyHeaderRow} onPress={() => setLegacyOpen(o => !o)}>
-          <Text style={s.legacySectionLabel}>LEGACY VIDEO WORKSPACE</Text>
-          <Text style={s.legacyDisclosure}>{legacyOpen ? '−' : '+'}</Text>
-        </Pressable>
-        {legacyOpen && (
-        <DisclosureBody open><>
-        <View style={s.legacyBanner}>
-          <Text style={s.legacyBannerSub}>
-            Record video in your camera app, upload it here, and keep gait, lift, and
-            joint-angle notes tied to the athlete profile.
-          </Text>
+      <FeatureTourScrollView style={s.root} contentContainerStyle={s.listContent} showsVerticalScrollIndicator={false}>
+        <View style={s.intro}>
+          <Text accessibilityRole="header" style={[s.title, { color: C.text }]}>Movement Lab</Text>
+          <Text style={[s.introText, { color: C.textMuted }]}>Review your running, cycling, and lifting form.</Text>
         </View>
 
-        {videos.length === 0 ? (
-          <View style={s.empty}>
-            <Text style={s.emptyIcon}>📹</Text>
-            <Text style={s.emptyTitle}>No video sessions yet</Text>
-            <Text style={s.emptyDesc}>
-              Add a video session to keep longer clips and structured notes tied to
-              your athlete profile.
-            </Text>
-            <Pressable style={s.emptyBtn} onPress={() => void openAdd()}>
-              <Text style={s.emptyBtnTxt}>Add Video Session</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <View style={s.cards}>
-            {videos.map(v => <VideoCard key={v.id} video={v} />)}
-          </View>
-        )}
-        </></DisclosureBody>
-        )}
+        <View style={s.capture}>
+          <FeatureTourTarget targetId="movement.assessments">
+            <Button
+              label="Record or import"
+              trailingIcon={analysisPickerOpen ? 'chevron-up' : 'chevron-down'}
+              expanded={analysisPickerOpen}
+              onPress={() => setAnalysisPickerOpen(open => !open)}
+            />
+          </FeatureTourTarget>
+          <FeatureTourTarget targetId="movement.capture">
+            <Text style={[s.helper, { color: C.textMuted }]}>Camera setup is included for each movement.</Text>
+          </FeatureTourTarget>
+          <DisclosureBody open={analysisPickerOpen}>
+            <Text accessibilityRole="header" style={[s.pickerHeading, { color: C.text }]}>Choose a movement</Text>
+            {ANALYSIS_KINDS.map(kind => (
+              <MovementRow
+                key={kind}
+                title={ANALYSIS_KIND_INFO[kind].title}
+                onPress={() => void startAnalysis(kind)}
+              />
+            ))}
+          </DisclosureBody>
+          <ProAccessNotice access={membership} title="New Movement Lab work" />
+        </View>
+
+        <FeatureTourTarget targetId="movement.results">
+          <Text accessibilityRole="header" style={[s.sectionHeading, { color: C.text }]}>Saved analyses</Text>
+          {recentAnalyses.length
+            ? recentAnalyses.map(analysis => <SavedAnalysisRow key={analysis.id} analysis={analysis} />)
+            : <Text style={[s.helper, s.empty, { color: C.textMuted }]}>Your saved analyses will appear here.</Text>
+          }
+          {earlierAnalyses.length > 0 && (
+            <MovementRow
+              title={allAnalysesOpen ? 'Hide earlier analyses' : `Show all ${analyses.length} analyses`}
+              expanded={allAnalysesOpen}
+              onPress={() => setAllAnalysesOpen(open => !open)}
+            />
+          )}
+          <DisclosureBody open={allAnalysesOpen}>
+            {earlierAnalyses.map(analysis => <SavedAnalysisRow key={analysis.id} analysis={analysis} />)}
+          </DisclosureBody>
+        </FeatureTourTarget>
+
+        <View>
+          <MovementRow
+            title="Running and walking readiness"
+            onPress={() => router.push('/(tabs)/movement/readiness' as never)}
+          />
+          <MovementRow
+            title="Video sessions"
+            expanded={videoSessionsOpen}
+            onPress={() => setVideoSessionsOpen(open => !open)}
+          />
+          <DisclosureBody open={videoSessionsOpen} style={s.videoSessions}>
+            {videos.length === 0 && (
+              <Text style={[s.helper, { color: C.textMuted }]}>Save a clip with notes to review later.</Text>
+            )}
+            {videos.map(video => (
+              <MovementRow
+                key={video.id}
+                title={video.title}
+                subtitle={video.date}
+                onPress={() => router.push({ pathname: '/(tabs)/movement/[videoId]', params: { videoId: video.id } })}
+              />
+            ))}
+            <Button label="Add video session" variant="secondary" size="sm" onPress={() => void openAdd()} />
+          </DisclosureBody>
+        </View>
       </FeatureTourScrollView>
 
       <AddVideoModal
@@ -657,142 +557,38 @@ function MovementIndexScreenContent() {
 // ─── Styles ──────────────────────────────────────────────────────────────────
 
 const s = StyleSheet.create({
-  root:           { flex: 1, backgroundColor: colors.bg },
-  header: {
-    flexDirection:     'row',
-    alignItems:        'center',
-    justifyContent:    'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingTop:        spacing.xxl + spacing.xl,
-    paddingBottom:     spacing.md,
+  root: { flex: 1 },
+  listContent: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: 120, gap: spacing.xl },
+  intro: { gap: spacing.xs },
+  title: { fontFamily: 'CormorantGaramond_700Bold', fontSize: 34 },
+  introText: { fontSize: FontSize.base, lineHeight: 23 },
+  capture: { gap: spacing.sm },
+  pickerHeading: { fontSize: FontSize.sm, fontWeight: FontWeight.bold, marginVertical: spacing.xs },
+  helper: { fontSize: FontSize.sm, lineHeight: 20 },
+  sectionHeading: {
+    fontFamily: 'CormorantGaramond_700Bold',
+    fontSize: 24,
+    marginBottom: spacing.sm,
   },
-  headerTitle: { color: colors.text, fontSize: 22, fontWeight: FontWeight.black },
-  addBtn: {
-    backgroundColor:   colors.primary,
-    borderRadius:      Radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical:   spacing.xs,
+  row: {
+    minHeight: 48,
+    paddingVertical: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-  addBtnTxt: { color: colors.text, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
+  rowCopy: { flex: 1, gap: 2 },
+  rowTitle: { fontSize: FontSize.base, fontWeight: FontWeight.bold },
+  empty: { paddingVertical: spacing.xs },
+  videoSessions: { gap: spacing.sm, paddingTop: spacing.sm },
   uploadBanner: {
-    flexDirection:     'row',
-    alignItems:        'center',
-    gap:               spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
     paddingHorizontal: spacing.lg,
-    paddingVertical:   spacing.xs,
-    backgroundColor:   colors.primaryDim,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.primary + '44',
+    paddingVertical: spacing.xs,
   },
-  uploadBannerTxt: { color: colors.primary, fontSize: FontSize.xs, fontWeight: FontWeight.bold },
-  list:        { flex: 1 },
-  listContent: { padding: spacing.lg, paddingBottom: 120, gap: spacing.md },
-  sectionLabel: {
-    color:         colors.textMuted,
-    fontSize:      10,
-    fontWeight:    FontWeight.black,
-    letterSpacing: 0.6,
-    marginTop:     spacing.xs,
-  },
-  kindCard: {
-    backgroundColor: colors.card,
-    borderRadius:    12,
-    padding:         spacing.md,
-    borderWidth:     1,
-    borderColor:     colors.border,
-    flexDirection:   'row',
-    alignItems:      'center',
-    gap:             spacing.md,
-  },
-  kindInfo:     { flex: 1, gap: 2 },
-  kindCategory: { color: colors.textSubtle, fontSize: 9, fontWeight: FontWeight.black, letterSpacing: 0.5 },
-  kindTitle:    { color: colors.text, fontSize: FontSize.base, fontWeight: FontWeight.bold },
-  kindCamera:   { color: colors.primary, fontSize: FontSize.xs },
-  kindAnalyzes: { color: colors.textMuted, fontSize: FontSize.xs, lineHeight: 15 },
-  aiBanner: {
-    backgroundColor: colors.card,
-    borderRadius:    12,
-    padding:         spacing.md,
-    borderWidth:     1,
-    borderColor:     colors.border,
-    gap:             spacing.xs,
-  },
-  aiBannerTitle: { color: colors.primary, fontSize: FontSize.xs, fontWeight: FontWeight.bold },
-  aiBannerSub:   { color: colors.textMuted, fontSize: FontSize.xs, lineHeight: 17 },
-  legacyHeaderRow: {
-    flexDirection:  'row',
-    alignItems:     'center',
-    justifyContent: 'space-between',
-    marginTop:      spacing.sm,
-  },
-  legacySectionLabel: {
-    color:         colors.textSubtle,
-    fontSize:      10,
-    fontWeight:    FontWeight.bold,
-    letterSpacing: 0.6,
-  },
-  legacyDisclosure: { color: colors.textSubtle, fontSize: 16, fontWeight: FontWeight.bold },
-  legacyBanner: {
-    backgroundColor: colors.cardAlt,
-    borderRadius:    12,
-    padding:         spacing.md,
-    borderWidth:     1,
-    borderColor:     colors.border,
-  },
-  legacyBannerSub: { color: colors.textSubtle, fontSize: FontSize.xs, lineHeight: 16 },
-  empty: { alignItems: 'center', paddingTop: spacing.xxxl, gap: spacing.md },
-  emptyIcon:    { fontSize: 48 },
-  emptyTitle:   { color: colors.text, fontSize: FontSize.lg, fontWeight: FontWeight.bold },
-  emptyDesc:    { color: colors.textMuted, fontSize: FontSize.sm, lineHeight: 20, textAlign: 'center' },
-  emptyBtn: {
-    backgroundColor:   colors.primary,
-    borderRadius:      Radius.sm,
-    paddingHorizontal: spacing.xl,
-    paddingVertical:   spacing.md,
-    marginTop:         spacing.sm,
-  },
-  emptyBtnTxt: { color: colors.text, fontSize: FontSize.base, fontWeight: FontWeight.bold },
-  cards:       { gap: spacing.sm },
-});
-
-const vc = StyleSheet.create({
-  card: {
-    backgroundColor: colors.card,
-    borderRadius:    12,
-    padding:         spacing.md,
-    borderWidth:     1,
-    borderColor:     colors.border,
-    flexDirection:   'row',
-    alignItems:      'center',
-    gap:             spacing.md,
-  },
-  iconBox: {
-    width:           44,
-    height:          44,
-    borderRadius:    10,
-    backgroundColor: colors.border,
-    alignItems:      'center',
-    justifyContent:  'center',
-  },
-  icon:    { fontSize: 22 },
-  info:    { flex: 1, gap: 2 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  title:   { color: colors.text, fontSize: FontSize.base, fontWeight: FontWeight.bold },
-  videoBadge: {
-    flexDirection:     'row',
-    alignItems:        'center',
-    gap:               3,
-    paddingHorizontal: 6,
-    paddingVertical:   2,
-    borderRadius:      Radius.sm,
-    backgroundColor:   colors.primaryDim,
-  },
-  videoBadgeTxt: { color: colors.primary, fontSize: 9, fontWeight: FontWeight.black, letterSpacing: 0.4 },
-  sub:     { color: colors.textMuted, fontSize: FontSize.xs },
-  date:    { color: colors.textSubtle, fontSize: FontSize.xs },
-  chevron: { color: colors.textSubtle, fontSize: 22 },
-  confChip:    { borderRadius: Radius.sm, paddingHorizontal: 6, paddingVertical: 2 },
-  confChipTxt: { fontSize: 10, fontWeight: FontWeight.black },
 });
 
 const m = StyleSheet.create({

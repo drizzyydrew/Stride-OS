@@ -6,10 +6,11 @@ type SaveAdapter = {
   activeProfile: () => ProfileTarget | undefined;
   writeProfile: (id: string, patch: Required<ProfileIdentityInput>) => void | Promise<void>;
   writeLegacyNames: readonly ((name: string) => void | Promise<void>)[];
+  writePhoto?: () => void | Promise<void>;
 };
 export type IdentitySaveResult =
   | { status: 'saved'; patch: Required<ProfileIdentityInput>; message: string }
-  | { status: 'invalid' | 'account-changed' | 'storage-failed' | 'mirror-failed'; message: string };
+  | { status: 'invalid' | 'account-changed' | 'storage-failed' | 'mirror-failed' | 'photo-failed'; message: string };
 
 /** This is the editor's real save path. A render update is not a successful
  * persistence receipt. Revalidate the captured identity after every await. */
@@ -38,6 +39,16 @@ export async function saveProfileIdentity(draft: ProfileIdentityDraft, target: P
     } catch {
       return { status: 'mirror-failed', message: 'Your visibility choices were saved, but the remaining profile update failed. Keep this screen open and retry.' };
     }
+  }
+  if (adapter.writePhoto) {
+    if (!current()) return changed();
+    try {
+      await adapter.writePhoto();
+    } catch {
+      if (!current()) return changed();
+      return { status: 'photo-failed', message: 'Your profile details were saved, but the photo could not be saved. Try again or choose another photo.' };
+    }
+    if (!current()) return changed();
   }
   return { status: 'saved', patch: result.patch, message: 'Profile details saved on this device.' };
 }

@@ -16,6 +16,7 @@ import {
 } from '../../src/utils/prescriptionFormat';
 import { SESSION_TEMPLATES, generateStrengthWeek } from '../../src/utils/strengthEngine';
 import { buildPerformanceForecast, buildTrainingOutlook } from '../../src/utils/trainingOutlook';
+import { buildForecastReports, forecastDaysToRace } from '../../src/utils/forecastPresentation';
 import { evaluateAchievementAwards, HEALTHY_ACHIEVEMENTS } from '../../src/utils/achievements';
 import type { StrengthEngineInput } from '../../src/types/strength';
 
@@ -142,12 +143,53 @@ test('Performance Forecast avoids precise dates with limited history and updates
   assert.equal(changed.metrics.find(metric => metric.key === 'peak_window')?.state, 'Updated After Plan Change');
 });
 
-test('Performance Forecast has tappable info controls on Today', () => {
+test('Today and Performance use the same accessible rows and dedicated report route', () => {
   const dashboard = readFileSync('app/(tabs)/dashboard/index.tsx', 'utf8');
-  assert.match(dashboard, /PERFORMANCE FORECAST/);
-  assert.match(dashboard, /metricInfoButton/);
-  assert.match(dashboard, /accessibilityLabel=\{`About \$\{metric\.label\}`\}/);
-  assert.match(dashboard, /contributing data, confidence, and limitations/);
+  const performance = readFileSync('app/(tabs)/performance/index.tsx', 'utf8');
+  const overview = readFileSync('src/components/performance/ForecastOverview.tsx', 'utf8');
+  const report = readFileSync('app/(tabs)/performance/forecast-report.tsx', 'utf8');
+  for (const screen of [dashboard, performance]) {
+    assert.match(screen, /<ForecastOverview/);
+    assert.match(screen, /performance\/forecast-report/);
+    assert.doesNotMatch(screen, /ForecastChartDetailModal/);
+  }
+  assert.match(overview, /accessibilityHint="Opens the metric report"/);
+  assert.match(overview, /reports\.map/);
+  assert.match(report, /item\.key === metric/);
+  assert.match(report, /useProAccess\('forecasts'\)/);
+  assert.match(report, /<InsightDisclosure key=\{report\.key\} title="How it’s calculated">/);
+  assert.match(report, /42-day baseline/);
+});
+
+test('Forecast reports suppress unavailable values and use the actual scheduled race', () => {
+  const today = '2026-11-28';
+  const outlook = buildTrainingOutlook({ activities: [], now: Date.parse(today) });
+  const empty = buildForecastReports(outlook, { today });
+  assert.deepEqual(empty.map(report => report.value), ['Unavailable', 'Building baseline', 'Building baseline']);
+  assert.ok(empty.every(report => report.chart == null));
+  assert.equal(forecastDaysToRace(today, '2026-11-27'), undefined);
+  assert.equal(forecastDaysToRace(today, '2026-12-05'), 7);
+
+  const trained = { ...outlook, dateClaimAllowed: true, status: 'on_track', confidence: 'strong' } as const;
+  assert.equal(buildForecastReports(trained, { today })[0]?.context, 'Set a race date');
+  const [peak, readiness] = buildForecastReports(trained, { today, raceDate: '2026-12-19' });
+  assert.equal(peak?.value, 'Nov 28–Dec 12');
+  assert.deepEqual(peak?.chart, { kind: 'window', start: 0, end: 2 / 3, today: 'Nov 28', goal: 'Dec 19' });
+  assert.equal(readiness?.context, 'No check-in today');
+  assert.equal(readiness?.chart?.kind, 'score');
+});
+
+test('Forecast load report uses daily averages and retains ratios above 300 percent', () => {
+  const outlook = buildTrainingOutlook({ activities: [] });
+  const training = {
+    ...outlook,
+    loadState: 'ramping_quickly',
+    loadTrend: { ...outlook.loadTrend, acute: 16, chronic: 4, ratio: 4 },
+  } as const;
+  const load = buildForecastReports(training, { today: '2026-11-28' }).find(metric => metric.key === 'training_load_trend');
+  assert.equal(load?.context, '400% of baseline');
+  assert.deepEqual(load?.chart, { kind: 'load', recent: 16, baseline: 4 });
+  assert.match(load?.method ?? '', /7 days.*42-day/);
 });
 
 test('Performance Forecast exposes data-driven chart points and a detailed tab', () => {
@@ -206,29 +248,7 @@ test('Performance Forecast exposes data-driven chart points and a detailed tab',
     assert.ok(metric.keyPointIndex >= 0 && metric.keyPointIndex < metric.chartValues.length);
   }
 
-  const dashboard = readFileSync('app/(tabs)/dashboard/index.tsx', 'utf8');
-  const performance = readFileSync('app/(tabs)/performance/index.tsx', 'utf8');
-  const modal = readFileSync('src/components/performance/ForecastChartDetailModal.tsx', 'utf8');
-  assert.match(dashboard, /Open Full Forecast/);
-  assert.match(dashboard, /params: \{ view: 'forecast' \}/);
-  assert.match(dashboard, /ForecastChartDetailModal/);
-  assert.match(dashboard, /setForecastChartMetric\(metric\)/);
-  assert.match(dashboard, /height: 104/);
-  assert.match(performance, /ForecastMetricCard/);
-  assert.match(performance, /forecast\.metrics\.map/);
-  assert.match(performance, /onChartPress=\{\(\) => setForecastChartMetric\(metric\)\}/);
-  assert.match(performance, /height: 116/);
-  // Minimalist detail chart: line + key point, headline percent with its
-  // explanation, key date row, real Close button; no axes, axis/score text,
-  // legend chips, or raw points dump.
-  assert.match(modal, /function ForecastLine/);
-  assert.match(modal, /metric\.headlinePercent/);
-  assert.match(modal, /metric\.headlineExplanation/);
-  assert.match(modal, /metric\.keyDateTitle/);
-  assert.match(modal, />Close</);
-  assert.doesNotMatch(modal, /SvgText/);
-  assert.doesNotMatch(modal, /legendChip/);
-  assert.doesNotMatch(modal, /buildForecastChartDetail/);
+
 });
 
 test('shoe catalog stores optional local image metadata and exposes replace/remove affordances', () => {

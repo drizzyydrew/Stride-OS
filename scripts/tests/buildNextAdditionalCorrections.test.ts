@@ -90,28 +90,18 @@ test('bottom tab labels and icons use one uniform visual contract', () => {
   assert.match(tabs, /minWidth:\s*0/);
 });
 
-test('Daily Check-In uses word choices, blank required state, and one-minute sleep picker options', () => {
+test('Daily Check-In uses two steps and discrete sliders while saving optional context', () => {
   const source = read('src/components/today/ReadinessCheckInCard.tsx');
-  assert.match(source, /HOUR_OPTIONS = Array\.from\(\{ length: 15 \}/);
-  assert.match(source, /MINUTE_OPTIONS = Array\.from\(\{ length: 60 \}/);
-  assert.match(source, /TwoColumnPickerWheel/);
-  assert.match(source, /id:\s*'hours'/);
-  assert.match(source, /id:\s*'minutes'/);
-  assert.match(source, /Select sleep duration/);
-  assert.match(source, /How was the quality of your sleep\?/);
-  assert.match(source, /Very poor/);
-  assert.match(source, /Excellent/);
-  assert.match(source, /Very fatigued/);
-  assert.match(source, /Fresh/);
-  assert.match(source, /Very low/);
-  assert.match(source, /Very high/);
-  assert.match(source, /disabled=\{!canSave\}/);
+  const scale = read('src/components/today/ReadinessAnswerScale.tsx');
+  assert.match(source, /About last night…/);
+  assert.match(source, /How are you feeling today\?/);
+  assert.match(source, /ReadinessAnswerScale/);
+  assert.match(source, /disabled=\{!inputs\}/);
   assert.match(source, /ChoicePickerWheel/);
   assert.match(source, /Other training factor note/);
-  assert.match(source, /TextInput/);
-  assert.doesNotMatch(source, /ScrollView/);
-  assert.doesNotMatch(source, /\[0, 15, 30, 45\]/);
-  assert.doesNotMatch(source, /DEFAULT_INPUTS/);
+  assert.match(scale, /accessibilityRole="adjustable"/);
+  assert.match(scale, /PROGRESS_RUNNER/);
+  assert.match(scale, /'Hours'/);
 
   const pickerWheel = read('src/components/ui/PickerWheel.tsx');
   assert.match(pickerWheel, /export function TwoColumnPickerWheel/);
@@ -158,7 +148,8 @@ test('AQI ranges match official U.S. categories and expose non-color VoiceOver l
 
 test('Today gives the next workout one primary action and lists other sessions separately', () => {
   const today = read('app/(tabs)/dashboard/index.tsx');
-  assert.match(today, /<TrainingBriefAction label="Review workout" onPress=\{\(\) => openTrainingEntry\(primarySession\)\}/);
+  assert.match(today, /<TrainingBriefAction label=\{primarySetup \? 'Open workout setup' : 'Review workout'\}/);
+  assert.match(today, /router\.push\(primarySetup\) : openTrainingEntry\(primarySession\)/);
   assert.match(today, /dayEntries\.map\(session => \(\s*<TodaySessionRow/);
   assert.doesNotMatch(today, /hasStrengthToday/);
   assert.doesNotMatch(today, />Strength<\/Text>/);

@@ -26,7 +26,7 @@ test('failed initial read stays unwritable; retry reads the real saved copy and 
 test('Coach wiring uses bounded initial hydration, editable draft and explicit active recovery controls',()=>{
  const hook=readFileSync('src/hooks/useCoachChatHistory.ts','utf8'),screen=readFileSync('app/(tabs)/coach/index.tsx','utf8');
  assert.match(hook,/getAppStorage\(\)\.readItemOnce/);assert.doesNotMatch(hook,/getAppStorage\(\)\.getItemOnce/);
- assert.match(screen,/editable=\{!loading\}/);assert.match(screen,/Reading saved chat…/);assert.match(screen,/if\(!chat\.ready\) \{ await retrySavedChat\(\); return; \}/);
+ assert.match(screen,/editable=\{!loading && !recording && !voiceTransition\}/);assert.match(screen,/Reading saved chat…/);assert.match(screen,/if\(!chat\.ready\) \{ await retrySavedChat\(\); return; \}/);
  assert.match(screen,/justifyContent:'flex-end'/);
  assert.doesNotMatch(screen,/paddingBottom: spacing\.xxl \+ insets\.bottom \+ 84/);
 });

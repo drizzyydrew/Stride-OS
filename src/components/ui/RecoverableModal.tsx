@@ -11,7 +11,7 @@ export default function RecoverableModal({ children, onRequestClose, ...props }:
   const C = useColors();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
-  return <NativeModal {...props} animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={onRequestClose}>
+  return <NativeModal {...props} animationType={reduceMotion ? 'none' : (props.animationType ?? 'slide')} onRequestClose={onRequestClose}>
     <View style={[styles.root, !props.transparent && { backgroundColor: C.bg }]} accessibilityViewIsModal onAccessibilityEscape={onRequestClose}>
       <View style={[styles.bar, { paddingTop: insets.top, backgroundColor: C.bg }]}>
         <Pressable onPress={onRequestClose} style={styles.close} accessibilityRole="button" accessibilityLabel="Close window">
