@@ -5,7 +5,7 @@ import ProAccessNotice from '../../../src/components/subscription/ProAccessNotic
 import FeatureTourScrollView from '../../../src/components/featureTour/FeatureTourScrollView';
 import Modal from '../../../src/components/ui/RecoverableModal';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Pressable, ActivityIndicator, Linking, StyleSheet, Text, TouchableOpacity, View, type DimensionValue, type ScrollView } from 'react-native';
+import { AppState, Pressable, ActivityIndicator, Image, Linking, StyleSheet, Text, TouchableOpacity, View, type DimensionValue, type ScrollView } from 'react-native';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,10 +13,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useColors } from '../../../src/theme/useColors';
 import { useWeather } from '../../../src/hooks/useWeather';
 import { formatTemp } from '../../../src/lib/weather';
+import { useOnboardingStore } from '../../../src/store/onboardingStore';
 import { useSettingsStore } from '../../../src/store/settingsStore';
 import { useReadinessStore } from '../../../src/store/readinessStore';
 import { useActivityStore } from '../../../src/store/activityStore';
-import { useAchievementStore } from '../../../src/store/achievementStore';
+import { useAchievementEvidence } from '../../../src/hooks/useAchievementEvidence';
 import TrainingProgressCard from '../../../src/components/today/TrainingProgressCard';
 import { calendarOffset, trainingDay, trainingPointsSummary } from '../../../src/utils/trainingRewards';
 import { formatReadinessAnswer } from '../../../src/utils/readinessCheckInAnswers';
@@ -277,6 +278,8 @@ function getDayLabel(): string {
 
 export default function TodayScreen() {
   const forecastAccess = useProAccess('forecasts');
+  const photoUri = useOnboardingStore(state => state.data.profilePhotoUri);
+  const [weatherOpen, setWeatherOpen] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   useTodayScrollToTop(scrollRef);
   const C = useColors();
@@ -321,7 +324,7 @@ export default function TodayScreen() {
   const timeline = usePlanTimeline();
   const scheduled = useScheduledSessions(weekPlan);
   const activities = useActivityStore(s => s.activities);
-  const awarded = useAchievementStore(s => s.awarded);
+  const { awarded, activities: achievementHistory } = useAchievementEvidence();
   const beforeStart = weekPlan.metadata.currentWeek === 0;
   const openTraining = weekPlan.metadata.trainingMode === 'open';
   const startsOn = weekPlan.metadata.startsOn;
@@ -342,8 +345,8 @@ export default function TodayScreen() {
     ? !activities.some(item => item.trainingReward?.date === localDate && item.trainingReward.reason !== 'too_short')
     : scheduled.todaySessions.length === 0);
   const restCompleted = restDays.some(day => day.date === localDate);
-  const points = useMemo(() => trainingPointsSummary(activities, restDays, awarded.map(item => item.id),
-    now, pointCheckIns), [activities, restDays, awarded, now, pointCheckIns]);
+  const points = useMemo(() => trainingPointsSummary(achievementHistory, restDays, awarded.map(item => item.id),
+    now, pointCheckIns), [achievementHistory, restDays, awarded, now, pointCheckIns]);
   const planProgress = scheduledWeekProgress(scheduled.weekSessions, localDate);
   const weekComplete = planProgress.planned > 0 && planProgress.completed >= planProgress.planned;
   const weekStartDate = weekPlan.weekStartDate.getTime();
@@ -453,9 +456,13 @@ export default function TodayScreen() {
           style={[styles.avatarBtn, { backgroundColor: C.card, borderColor: C.border }]}
           onPress={() => router.push('/(tabs)/profile')}
           accessibilityRole="button"
-          accessibilityLabel="Open profile"
+          accessibilityLabel={forecastAccess.status === 'active' ? 'Open profile, Pro member' : 'Open profile'}
         >
-          <Ionicons name="person-outline" size={19} color={C.textSecondary} accessible={false} />
+          {photoUri ? <Image source={{ uri: photoUri }} style={{ width: '100%', height: '100%', borderRadius: 12 }} accessible={false} />
+            : <Ionicons name="person-outline" size={19} color={C.textSecondary} accessible={false} />}
+          {forecastAccess.status === 'active' ? <View style={{ position: 'absolute', right: -5, bottom: -5, borderRadius: 10, padding: 3, backgroundColor: C.bg }}>
+            <Ionicons name="star" size={12} color={C.primary} accessible={false} />
+          </View> : null}
         </TouchableOpacity>
       </View>
 
@@ -649,7 +656,13 @@ export default function TodayScreen() {
         </View>
       )}
 
-      <WeatherCard />
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: weatherOpen }}
+        onPress={() => setWeatherOpen(open => !open)} style={[styles.disclosureButton, { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
+        <Ionicons name="cloud-outline" size={17} color={C.textMuted} />
+        <Text style={[styles.advancedLink, { color: C.textMuted }]}>Weather</Text>
+        <Ionicons name={weatherOpen ? 'chevron-up' : 'chevron-down'} size={16} color={C.textMuted} />
+      </Pressable>
+      {weatherOpen ? <DisclosureBody open><WeatherCard /></DisclosureBody> : null}
 
       <TouchableOpacity
         style={[styles.currentStreakCard, { backgroundColor: C.card, borderColor: C.border }]}
@@ -730,7 +743,9 @@ export default function TodayScreen() {
       </FeatureTourTarget>
 
       {/* Performance Forecast */}
-      {showBalancedDetails && !forecastAccess.allowed ? <ProAccessNotice access={forecastAccess} title="Performance forecasts" /> : null}
+      {showBalancedDetails && !forecastAccess.allowed ? <FeatureTourTarget targetId="today.forecast">
+        <ProAccessNotice access={forecastAccess} title="Performance forecasts · Pro" />
+      </FeatureTourTarget> : null}
       {showBalancedDetails && forecastAccess.allowed ? (
         <FeatureTourTarget targetId="today.forecast">
           <ForecastOverview

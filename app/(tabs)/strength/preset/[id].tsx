@@ -1,10 +1,11 @@
+import ChoiceDisclosure from '../../../../src/components/ui/ChoiceDisclosure';
 import { useStrengthStore } from '../../../../src/store/strengthStore';
 import { strengthGuidance } from '../../../../src/utils/strengthGuidance';
 import StrengthCalculatorLink from '../../../../src/components/strength/strength-calculator-link';
 import ExerciseGuidance from '../../../../src/components/strength/exercise-guidance';
 import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useEffect, useRef, useState } from 'react';
-import { Host, Picker } from '@expo/ui';
+import { Host } from '@expo/ui';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import SafeAreaView from '../../../../src/components/layout/PageSafeAreaView';
 
@@ -40,21 +41,8 @@ import { captureOwnerLease, ownerLeaseIsCurrent } from '../../../../src/lib/loca
 import { buildStrengthPresetContext, footImpactProgressionStage, resolveStrengthPresetWorkout, strengthPresetLaunchInput, type ResolvedStrengthPreset } from '../../../../src/utils/strengthPresetProgramming';
 
 function MainSetPicker({ value, onChange }: { value: 3 | 4 | 5; onChange: (value: 3 | 4 | 5) => void }) {
-  const C = useColors(), theme = useThemeMode();
-  const change = (next: number) => { if (next === 3 || next === 4 || next === 5) onChange(next); };
-  const native = () => {
-    const { Picker: NativePicker, Text: NativeText } = require('@expo/ui/swift-ui') as typeof import('@expo/ui/swift-ui');
-    const { pickerStyle, tag, accessibilityLabel } = require('@expo/ui/swift-ui/modifiers') as typeof import('@expo/ui/swift-ui/modifiers');
-    return <NativePicker label="Working sets per main lift" selection={value} onSelectionChange={change}
-      modifiers={[pickerStyle('menu'), accessibilityLabel('Working sets per main lift')]}>
-      {[3, 4, 5].map(sets => <NativeText key={sets} modifiers={[tag(sets)]}>{sets} sets</NativeText>)}
-    </NativePicker>;
-  };
-  return <Host matchContents={{ vertical: true }} colorScheme={theme} seedColor={C.primary} style={{ width: '100%', minHeight: 44 }}>
-    {process.env.EXPO_OS === 'ios' ? native() : <Picker selectedValue={value} onValueChange={change} appearance="menu">
-      {[3, 4, 5].map(sets => <Picker.Item key={sets} value={sets} label={`${sets} sets per main lift`} />)}
-    </Picker>}
-  </Host>;
+  return <ChoiceDisclosure label="Working sets per main lift" value={value} onChange={onChange}
+    options={[{ value: 3, label: '3 sets' }, { value: 4, label: '4 sets' }, { value: 5, label: '5 sets' }]} />;
 }
 
 export default function PresetStrengthDetailScreen() {

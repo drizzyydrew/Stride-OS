@@ -14,17 +14,19 @@ export type StrengthSessionFitValue = {
   strengthEquipment?: EquipmentOption[];
 };
 
-export default function StrengthSessionFit({ value, onChange, showExperience = false, description, disabled = false }: {
+export default function StrengthSessionFit({ value, onChange, showExperience = false, description, disabled = false, hideDuration = false, defaultOpen = false }: {
   value: StrengthSessionFitValue;
   onChange: (patch: Partial<StrengthSessionFitValue>) => void | Promise<void>;
   showExperience?: boolean;
   description?: string;
   disabled?: boolean;
+  hideDuration?: boolean;
+  defaultOpen?: boolean;
 }) {
   const C = useColors();
   const mode = useThemeMode();
   const { fontScale } = useWindowDimensions();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const busy = useRef(false);
@@ -43,15 +45,15 @@ export default function StrengthSessionFit({ value, onChange, showExperience = f
   const copy = { color: C.textMuted, fontSize: 13, lineHeight: 20 };
   return <Host matchContents={{ vertical: true }} colorScheme={mode} seedColor={C.primary}
     ignoreSafeArea="all" style={{ width: '100%', minHeight: 44 }}>
-    <Collapsible label="Strength session fit" labelStyle={{ color: C.text, fontSize: 15 * fontScale, fontWeight: '600' }} isOpen={open} onOpenChange={setOpen}>
+    <Collapsible label={hideDuration ? "Equipment" : "Strength session fit"} labelStyle={{ color: C.text, fontSize: 15 * fontScale, fontWeight: '600' }} isOpen={open} onOpenChange={setOpen}>
       {open ? <RNHostView matchContents={{ vertical: true }}><View style={{ width: '100%', minWidth: 0, gap: 12, paddingVertical: 12 }}>
         <Text style={copy}>{description ?? 'Optional: choose the time and equipment you can use for strength sessions.'}</Text>
         {showExperience ? <GoalPicker<StrengthLevel> label="Lifting experience" value={value.strengthLevel}
           disabled={saving || disabled} onChange={next => { void change({ strengthLevel: next }); }}
           options={[{ value: 'none', label: 'No lifting background' }, { value: 'beginner', label: 'Beginner' }, { value: 'intermediate', label: 'Intermediate' }, { value: 'advanced', label: 'Advanced' }]} /> : null}
-        <GoalPicker label="Time per strength session" value={minutes?.toString() ?? 'unknown'} disabled={saving || disabled}
+        {!hideDuration ? <GoalPicker label="Time per strength session" value={minutes?.toString() ?? 'unknown'} disabled={saving || disabled}
           onChange={next => { void change({ strengthSessionMinutes: next === 'unknown' ? undefined : Number(next) }); }}
-          options={[{ value: 'unknown', label: 'Not set' }, ...choices.map(choice => ({ value: String(choice), label: `${choice} minutes` }))]} />
+          options={[{ value: 'unknown', label: 'Not set' }, ...choices.map(choice => ({ value: String(choice), label: `${choice} minutes` }))]} /> : null}
         <Host matchContents={{ vertical: true }} colorScheme={mode} seedColor={C.primary} ignoreSafeArea="all" style={{ width: '100%', minHeight: 44 }}>
           <Switch label="Tailor to my equipment" value={equipment !== undefined} disabled={saving || disabled}
             onValueChange={next => { void change({ strengthEquipment: next ? ['bodyweight'] : undefined }); }} />

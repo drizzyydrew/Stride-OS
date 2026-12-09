@@ -8,6 +8,7 @@ import { runningSpecificityDecision, validReportedRunningQuality } from '../../s
 import { buildSpecificityWorkout } from '../../src/utils/training/runningSpecificityWorkout';
 import { fitRunningWeekToVolume, runningVolumeBudget } from '../../src/utils/training/runningVolume';
 import { actualRunningHistory } from '../../src/utils/training/runningSpecificity';
+import type { Activity } from '../../src/types/activity';
 import type { WorkoutEngineInput } from '../../src/types/workout';
 import type { CompletedWorkoutRecord, RunningQualityFeedback } from '../../src/types/training';
 
@@ -237,6 +238,54 @@ test('recovery, interruption and protocol-budget changes reduce actual targets w
   assert.equal(oldWeekOnly.decision, 'regress'); assert.ok(oldWeekOnly.minutes <= 60);
   const recentOnly = runningVolumeBudget(input({ runningHistory: [record(3, { actualDurationMinutes: 50 })] }), []);
   assert.equal(recentOnly.decision, 'hold'); assert.equal(recentOnly.minutes, 50);
+});
+
+test('the interrupted foundation fallback can produce the recorded 7.5-minute runs', () => {
+  const stage = input({ weeklyMileage: 0, runningHistory: [record(75)], currentWeek: 1,
+    progressionLevel: 'beginner', trainingPhase: 'foundation', runDays: ['Mon', 'Wed', 'Fri', 'Sat'] });
+  const week = generateRichWeek(stage);
+  const budget = runningVolumeBudget(stage, week.workouts);
+  assert.equal(budget.baselineMinutes, 60);
+  assert.equal(budget.minutes, 30);
+  assert.deepEqual(week.workouts.filter(workout => workout.durationMinutes > 0).map(workout => workout.durationMinutes),
+    [7.5, 7.5, 7.5, 7.5]);
+});
+
+test('completed imported runs inform weekly volume without double counting or earning speed work', () => {
+  const activity = (id: string, daysAgo: number, overrides: Partial<Activity> = {}): Activity => ({
+    id, activityType: 'running', source: 'healthkit', status: 'completed',
+    startTime: record(daysAgo).timestamp,
+    createdAt: now, updatedAt: now, indoor: false, scheduled: false,
+    trainingLoad: {} as Activity['trainingLoad'], metrics: { durationSeconds: 45 * 60 }, ...overrides,
+  });
+  const prior = record(4, { actualDurationMinutes: 40 });
+  const imported = [
+    activity('alias', 4, { legacyWorkoutId: prior.id }),
+    activity('import', 6, { workoutInstanceId: 'imported-run' }),
+    activity('import-duplicate', 6, { workoutInstanceId: 'imported-run' }),
+    activity('current-week', 0), activity('ride', 5, { activityType: 'cycling' }),
+    activity('partial', 3, { status: 'partial' }),
+  ];
+  const stage = input({ runningHistory: [prior], importedRunActivities: imported, weeklyMileage: 0 });
+  const budget = runningVolumeBudget(stage, []);
+  assert.equal(budget.source, 'actual_full_weeks');
+  assert.equal(budget.minutes, 85);
+  assert.equal(budget.decision, 'hold');
+  assert.equal(runningSpecificityDecision(stage).stage, 'easy');
+  assert.equal(runningVolumeBudget({ ...stage, runningHistory: [], importedRunActivities: imported.slice(1) }, []).source, 'conservative_start');
+});
+
+test('recent longest distance bounds an easy starting run without raising weekly time', () => {
+  const stage = input({ runningHistory: [], weeklyMileage: 10, trainingPhase: 'foundation', currentWeek: 1,
+    runDays: ['Tue', 'Thu'], longestRunLastSixMonthsMiles: 1.2, runningDistanceReportedAt: Date.now() - DAY });
+  const fitted = generateRichWeek(stage);
+  const budget = runningVolumeBudget(stage, []);
+  assert.equal(budget.minutes, 100);
+  assert.equal(budget.startingRunCapMinutes, 12);
+  const runs = fitted.workouts.filter(workout => workout.durationMinutes > 0 && !['strength', 'mobility'].includes(workout.richType));
+  assert.ok(runs.length > 0 && runs.every(workout => workout.durationMinutes <= 12 && !workout.intervals));
+  assert.equal(runningVolumeBudget({ ...stage, runningDistanceReportedAt: Date.now() - 184 * DAY }, []).startingRunCapMinutes, undefined);
+  assert.equal(runningVolumeBudget({ ...stage, runningHistory: history() }, []).startingRunCapMinutes, undefined);
 });
 
 test('easy volume only gains a small ceiling from repeated explicit manageable actuals', () => {

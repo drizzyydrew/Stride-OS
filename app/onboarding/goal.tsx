@@ -1,328 +1,100 @@
-import { StyleSheet, Text, TextInput, View, Pressable } from 'react-native';
+import { useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
-import SupportingGoals from '../../src/components/goals/SupportingGoals';
-import { normalizeSupportingGoals } from '../../src/utils/trainingGoals';
 import OnboardingShell from '../../src/components/onboarding/OnboardingShell';
 import { useOnboardingStore } from '../../src/store/onboardingStore';
-import { colors }  from '../../src/theme/colors';
-import { spacing } from '../../src/theme/spacing';
-import { FontSize, FontWeight, Radius } from '../../src/theme/tokens';
-import type { GoalType } from '../../src/store/onboardingStore';
-import type { TrainingGoalType, RacePriority } from '../../src/types/plan';
-import type { RaceDistance } from '../../src/types/training';
-import { parseYMD } from '../../src/utils/calendarEngine';
-import StrideDateField from '../../src/components/ui/StrideDateField';
-import { todayDateOnly } from '../../src/utils/dateOnly';
+import { useColors } from '../../src/theme/useColors';
+import { GOAL_PROFILE_LABELS, legacyGoalForProfile, legacySupportingForIntent, profileForLegacyGoal } from '../../src/utils/goalIntent';
+import type { GoalProfileId } from '../../src/types/goalIntent';
 
-const GOAL_TYPES: { key: TrainingGoalType; label: string; desc: string }[] = [
-  { key: 'general_running',  label: 'General Running',        desc: 'Build aerobic fitness and consistency — no race on the calendar.' },
-  { key: 'get_faster', label: 'Get faster', desc: 'Build running speed from your current level, with earned faster work and recovery — no race required.' },
-  { key: 'general_strength', label: 'General Strength',       desc: 'Strength-first program, with running to support it.' },
-  { key: 'race_prep',        label: 'Race Preparation',       desc: 'Train toward a specific race with a periodized build.' },
-  { key: 'hybrid',           label: 'Hybrid — Run + Lift',    desc: 'Balance meaningful mileage with real strength work.' },
-];
+const OPTIONS: GoalProfileId[] = ['running', 'aerobic_base', 'get_faster', 'run_farther', 'get_stronger', 'race_prep', 'hybrid', 'general_fitness'];
 
-const RACE_DISTANCES: { key: RaceDistance; label: string }[] = [
-  { key: '5k',            label: '5K' },
-  { key: '10k',           label: '10K' },
-  { key: 'half_marathon', label: 'Half Marathon' },
-  { key: 'marathon',      label: 'Marathon' },
-];
-
-const PRIORITIES: { key: RacePriority; label: string }[] = [
-  { key: 'A',        label: 'A — Goal Race' },
-  { key: 'B',        label: 'B — Secondary' },
-  { key: 'tune_up',  label: 'Tune-Up' },
-];
-
-function isValidYMD(s: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
-  const d = parseYMD(s);
-  return !Number.isNaN(d.getTime());
-}
-
-function isTodayOrFuture(s: string): boolean {
-  const d = parseYMD(s);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return d.getTime() >= today.getTime();
-}
-
-// Maps the new plan-spine goal type to the legacy GoalType so downstream
-// code that still reads onboardingData.primaryGoal keeps working.
-function toLegacyGoal(goalType: TrainingGoalType, raceDistance: RaceDistance): GoalType {
-  if (goalType === 'race_prep') return raceDistance;
-  return 'general_fitness';
+function ReorderGoal({ goal, index, count, move }: { goal: GoalProfileId; index: number; count: number; move: (offset: number) => void }) {
+  const C = useColors();
+  const offset = useSharedValue(0);
+  const dragging = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
+  const gesture = Gesture.Pan().activateAfterLongPress(180).runOnJS(true).onUpdate(event => { offset.value = event.translationY; })
+    .onEnd(event => { move(Math.round(event.translationY / 54)); }).onFinalize(() => { offset.value = withTiming(0, { duration: 130 }); });
+  return <Animated.View style={[s.row, { backgroundColor: C.card, borderColor: C.border }, dragging]}>
+    <Text style={[s.copy, { color: C.text }]}>{index + 1}. {GOAL_PROFILE_LABELS[goal]}</Text>
+    <GestureDetector gesture={gesture}>
+      <View accessible accessibilityRole="adjustable" accessibilityLabel={'Reorder ' + GOAL_PROFILE_LABELS[goal]}
+        accessibilityValue={{ min: 1, max: count, now: index + 1 }}
+        accessibilityActions={[{ name: 'increment', label: 'Move lower' }, { name: 'decrement', label: 'Move higher' }]}
+        onAccessibilityAction={event => move(event.nativeEvent.actionName === 'increment' ? 1 : -1)} style={s.handle}>
+        <View style={{ width: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 2 }} accessible={false}>
+          {Array.from({ length: 6 }, (_, dot) => <View key={dot} style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: C.textMuted }} />)}
+        </View>
+      </View>
+    </GestureDetector>
+  </Animated.View>;
 }
 
 export default function GoalScreen() {
+  const C = useColors();
   const { data, updateData } = useOnboardingStore();
-  const [selected, setSelected]   = useState<TrainingGoalType>(data.goalType);
-  const [secondaryGoalTypes, setSecondaryGoalTypes] = useState<TrainingGoalType[]>(data.secondaryGoalTypes ?? []);
-  const [goalLabel, setGoalLabel] = useState(data.goalRaceLabel);
-
-  const [raceName, setRaceName]         = useState(data.raceName);
-  const [raceDistance, setRaceDistance] = useState<RaceDistance>(data.raceDistance);
-  const [raceDate, setRaceDate]         = useState(data.raceDate);
-  const [racePriority, setRacePriority] = useState<RacePriority>(data.racePriority);
-  const [raceDateError, setRaceDateError] = useState('');
-  const [raceNameError, setRaceNameError] = useState('');
-
-  const [programStartDate, setProgramStartDate] = useState(data.programStartDate || todayDateOnly());
-  const [startDateError, setStartDateError] = useState('');
-
-  function handleNext() {
-    setRaceDateError('');
-    setRaceNameError('');
-    setStartDateError('');
-
-    const startDate = programStartDate.trim();
-    if (!isValidYMD(startDate)) {
-      setStartDateError('Choose a valid date as MM/DD/YYYY.');
-      return;
-    }
-
-    let raceDateFinal = '';
-    if (selected === 'race_prep') {
-      if (!raceName.trim()) {
-        setRaceNameError('Give your race a name.');
-        return;
-      }
-      if (!isValidYMD(raceDate)) {
-        setRaceDateError('Choose a valid date as MM/DD/YYYY.');
-        return;
-      }
-      if (!isTodayOrFuture(raceDate)) {
-        setRaceDateError('Race date must be today or in the future.');
-        return;
-      }
-      raceDateFinal = raceDate;
-    }
-
-    updateData({
-      primaryGoal:      toLegacyGoal(selected, raceDistance),
-      goalRaceLabel:    goalLabel,
-      goalType:         selected,
-      secondaryGoalTypes: normalizeSupportingGoals(selected, secondaryGoalTypes),
-      raceName:         selected === 'race_prep' ? raceName.trim() : '',
-      raceDistance,
-      raceDate:         raceDateFinal,
-      racePriority,
-      programStartDate: startDate,
-    });
-    router.push('/onboarding/experience');
+  const scroller = useRef<ScrollView>(null);
+  const [goals, setGoals] = useState<GoalProfileId[]>(() => data.goalIntent?.priorities ?? (data.programStartDate
+    ? [profileForLegacyGoal(data.goalType), ...(data.secondaryGoalTypes ?? []).map(profileForLegacyGoal)] : []));
+  const [error, setError] = useState('');
+  function toggle(goal: GoalProfileId) {
+    setError('');
+    if (goals.includes(goal)) setGoals(current => current.filter(item => item !== goal));
+    else if (goals.length < 3) setGoals(current => [...current, goal]);
+    else setError('Choose up to three goals. Deselect one to add another.');
   }
-
-  return (
-    <OnboardingShell
-      step={2}
-      title="What's your primary goal?"
-      subtitle="We'll build your training system around this focus."
-      onNext={handleNext}
-      onBack={() => router.back()}
-    >
-      <View style={styles.goals}>
-        {GOAL_TYPES.map(g => (
-          <Pressable
-            key={g.key}
-            style={[styles.goal, selected === g.key && styles.goalActive]}
-            onPress={() => setSelected(g.key)}
-          >
-            <Text style={[styles.goalLabel, selected === g.key && styles.goalLabelActive]}>
-              {g.label}
-            </Text>
-            <Text style={styles.goalDesc}>{g.desc}</Text>
-          </Pressable>
-        ))}
-      </View>
-
-      <SupportingGoals primary={selected} value={secondaryGoalTypes} onChange={setSecondaryGoalTypes} />
-
-      {selected === 'race_prep' && (
-        <View style={styles.raceSection}>
-          <View style={styles.customRow}>
-            <Text style={styles.customLabel}>RACE NAME</Text>
-            <TextInput
-              style={styles.input}
-              value={raceName}
-              onChangeText={setRaceName}
-              placeholder="e.g. Portland Marathon"
-              placeholderTextColor={colors.textSubtle}
-            />
-            {raceNameError ? <Text style={styles.errorText}>{raceNameError}</Text> : null}
-          </View>
-
-          <View style={styles.customRow}>
-            <Text style={styles.customLabel}>DISTANCE</Text>
-            <View style={styles.pillRow}>
-              {RACE_DISTANCES.map(d => (
-                <Pressable
-                  key={d.key}
-                  style={[styles.pill, raceDistance === d.key && styles.pillActive]}
-                  onPress={() => setRaceDistance(d.key)}
-                >
-                  <Text style={[styles.pillText, raceDistance === d.key && styles.pillTextActive]}>{d.label}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-
-          <View style={styles.customRow}>
-            <StrideDateField
-              label="Race Date"
-              value={raceDate || todayDateOnly()}
-              onChange={setRaceDate}
-              title="Race Date"
-              minDate={todayDateOnly()}
-              error={raceDateError || null}
-              accessibilityHint="Opens a calendar. Past race dates are disabled."
-            />
-            {raceDateError ? <Text style={styles.errorText}>{raceDateError}</Text> : null}
-          </View>
-
-          <View style={styles.customRow}>
-            <Text style={styles.customLabel}>PRIORITY</Text>
-            <View style={styles.pillRow}>
-              {PRIORITIES.map(p => (
-                <Pressable
-                  key={p.key}
-                  style={[styles.pill, racePriority === p.key && styles.pillActive]}
-                  onPress={() => setRacePriority(p.key)}
-                >
-                  <Text style={[styles.pillText, racePriority === p.key && styles.pillTextActive]}>{p.label}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-        </View>
-      )}
-
-      {selected !== 'race_prep' && (
-        <View style={styles.customRow}>
-          <Text style={styles.customLabel}>GOAL RACE OR MILESTONE (OPTIONAL)</Text>
-          <TextInput
-            style={styles.input}
-            value={goalLabel}
-            onChangeText={setGoalLabel}
-            placeholder="e.g. Sub 4-hour marathon, Spring 5K PR"
-            placeholderTextColor={colors.textSubtle}
-          />
-        </View>
-      )}
-
-      <View style={styles.customRow}>
-        <StrideDateField
-          label="Program Start Date"
-          value={programStartDate}
-          onChange={setProgramStartDate}
-          title="Program Start Date"
-          minDate={todayDateOnly()}
-          error={startDateError || null}
-          accessibilityHint="Opens a calendar. Past start dates are disabled."
-        />
-        {startDateError ? <Text style={styles.errorText}>{startDateError}</Text> : null}
-        <Text style={styles.note}>Defaults to today. Set a future date if you want your plan to start later.</Text>
-      </View>
-    </OnboardingShell>
-  );
+  function move(index: number, offset: number) {
+    const destination = Math.max(0, Math.min(goals.length - 1, index + offset));
+    if (destination === index) return;
+    const next = [...goals];
+    next.splice(destination, 0, next.splice(index, 1)[0]!);
+    setGoals(next);
+  }
+  function advance(skip: boolean) {
+    const priorities = skip || !goals.length ? ['general_fitness' as const] : goals;
+    const primary = legacyGoalForProfile(priorities[0]!);
+    const goalIntent = { version: 1 as const, priorities };
+    updateData({ goalIntent, goalType: primary, secondaryGoalTypes: legacySupportingForIntent(goalIntent),
+      primaryGoal: primary === 'race_prep' ? data.raceDistance : 'general_fitness',
+      ...(priorities.includes('race_prep') ? {} : { raceName: '', raceDate: '' }) });
+    router.push('/onboarding/goal-details' as never);
+  }
+  return <OnboardingShell step={2} displayStep={5} title="What are your goals?"
+    subtitle="Choose up to three in priority order. You can reorder them below."
+    scrollRef={scroller} onBack={() => router.back()} onNext={() => advance(false)} nextEnabled={goals.length > 0}
+    showSkip onSkip={() => advance(true)}
+    accessory={goals.length ? <Pressable accessibilityRole="button" accessibilityLabel="Go to goal order"
+      onPress={() => scroller.current?.scrollToEnd({ animated: true })}
+      style={[s.jump, { backgroundColor: C.card, borderColor: C.border }]}><Ionicons name="arrow-down" size={21} color={C.text} /></Pressable> : null}>
+    <View style={{ gap: 8 }}>
+      {OPTIONS.map(goal => {
+        const position = goals.indexOf(goal);
+        const selected = position >= 0;
+        return <Pressable key={goal} accessibilityRole="button" accessibilityState={{ selected }}
+          accessibilityValue={selected ? { text: 'Priority ' + (position + 1) } : undefined} onPress={() => toggle(goal)}
+          style={[s.row, { backgroundColor: selected ? C.primaryDim : C.card, borderColor: selected ? C.primary : C.border }]}>
+          <Text style={[s.copy, { color: C.text }]}>{goal === 'general_fitness' ? 'Just here for a good time' : GOAL_PROFILE_LABELS[goal]}</Text>
+          {selected ? <Text style={[s.number, { backgroundColor: C.primary, color: C.bg }]}>{position + 1}</Text> : null}
+        </Pressable>;
+      })}
+    </View>
+    {error ? <Text accessibilityRole="alert" style={{ color: C.critical }}>{error}</Text> : null}
+    {goals.length ? <View style={{ gap: 6 }}>
+      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 18, fontWeight: '700' }}>Your goal order</Text>
+      <Text style={{ color: C.textMuted }}>Press and hold a handle to reorder.</Text>
+      {goals.map((goal, index) => <ReorderGoal key={goal} goal={goal} index={index} count={goals.length} move={offset => move(index, offset)} />)}
+    </View> : null}
+  </OnboardingShell>;
 }
 
-const styles = StyleSheet.create({
-  goals: {
-    gap: spacing.sm,
-  },
-  goal: {
-    backgroundColor: colors.card,
-    borderRadius:    12,
-    padding:         spacing.md,
-    borderWidth:     1,
-    borderColor:     colors.border,
-    gap:             2,
-  },
-  goalActive: {
-    backgroundColor: colors.primaryDim,
-    borderColor:     colors.primary,
-  },
-  goalLabel: {
-    color:      colors.text,
-    fontSize:   FontSize.base,
-    fontWeight: FontWeight.bold,
-  },
-  goalLabelActive: {
-    color: colors.primary,
-  },
-  goalDesc: {
-    color:    colors.textMuted,
-    fontSize: FontSize.xs,
-  },
-  raceSection: {
-    gap: spacing.md,
-  },
-  customRow: {
-    gap: spacing.xs,
-  },
-  customLabel: {
-    color:         colors.textMuted,
-    fontSize:      10,
-    fontWeight:    FontWeight.black,
-    letterSpacing: 0.6,
-  },
-  input: {
-    backgroundColor: colors.card,
-    borderRadius:    Radius.sm,
-    borderWidth:     1,
-    borderColor:     colors.border,
-    color:           colors.text,
-    fontSize:        FontSize.base,
-    padding:         spacing.md,
-  },
-  dateButton: {
-    backgroundColor: colors.card,
-    borderRadius:    Radius.sm,
-    borderWidth:     1,
-    borderColor:     colors.border,
-    minHeight:       52,
-    justifyContent:  'center',
-    padding:         spacing.md,
-  },
-  dateText: {
-    color:      colors.text,
-    fontSize:   FontSize.base,
-    fontWeight: FontWeight.bold,
-  },
-  note: {
-    color:    colors.textSubtle,
-    fontSize: FontSize.xs,
-    lineHeight: 16,
-  },
-  errorText: {
-    color:    colors.critical,
-    fontSize: FontSize.xs,
-  },
-  pillRow: {
-    flexDirection: 'row',
-    flexWrap:      'wrap',
-    gap:           spacing.xs,
-  },
-  pill: {
-    paddingHorizontal: spacing.md,
-    paddingVertical:   spacing.sm,
-    borderRadius:      Radius.sm,
-    backgroundColor:   colors.border,
-  },
-  pillActive: {
-    backgroundColor: colors.primaryDim,
-    borderWidth:     1,
-    borderColor:     colors.primary,
-  },
-  pillText: {
-    color:    colors.textDim,
-    fontSize: FontSize.sm,
-  },
-  pillTextActive: {
-    color:      colors.primary,
-    fontWeight: FontWeight.bold,
-  },
+const s = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, borderRadius: 10, borderWidth: 1, paddingHorizontal: 12, gap: 8 },
+  copy: { flex: 1, fontSize: 15, fontWeight: '700', paddingVertical: 7 },
+  number: { width: 25, lineHeight: 25, textAlign: 'center', borderRadius: 12, overflow: 'hidden', fontWeight: '800' },
+  handle: { height: 46, width: 44, alignItems: 'center', justifyContent: 'center' },
+  jump: { alignSelf: 'flex-end', width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginBottom: 7 },
 });

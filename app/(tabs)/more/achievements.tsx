@@ -107,6 +107,12 @@ export default function AchievementHubScreen() {
               <Ionicons name="chevron-forward" size={17} color={C.textMuted} />
             </Pressable>
           </FeatureTourTarget>
+          <Pressable accessibilityRole="button"
+            onPress={() => router.push({ pathname: '/(tabs)/more/achievement-collection', params: { family: 'elevation' } })}
+            style={({ pressed }) => [s.row, { borderColor: C.border }, pressed && { backgroundColor: C.cardAlt }]}>
+            <Text style={[s.rowTitle, { color: C.text }]}>Elevation milestones</Text>
+            <Ionicons name="chevron-forward" size={17} color={C.textMuted} />
+          </Pressable>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: showDetails }}
             onPress={() => setShowDetails(value => !value)}
             style={({ pressed }) => [s.row, { borderColor: C.border }, pressed && { backgroundColor: C.cardAlt }]}>

@@ -1,3 +1,4 @@
+import { achievementActivities } from './achievementEligibility';
 import type { Activity } from '../types/activity';
 import type { Shoe } from '../store/gearStore';
 import type { UnitSystem } from '../store/settingsStore';
@@ -95,6 +96,7 @@ export type BuildStrideReportInput = {
   now?: Date | number;
   upcomingFocus?: string;
   awardedAchievementIds?: readonly AchievementId[];
+  achievementEligibleSince?: number | null;
 };
 
 export type StrideReportSharePayload = {
@@ -467,7 +469,9 @@ export function buildStrideReport(input: BuildStrideReportInput): StrideReport {
     .filter(activity => (safeNumber(activity.metrics.elevationGainMeters) ?? 0) > 0)
     .sort((a, b) => (safeNumber(b.metrics.elevationGainMeters) ?? 0) - (safeNumber(a.metrics.elevationGainMeters) ?? 0))[0];
   const topShoe = input.shoes ? mostUsedShoe(periodActivities, input.shoes) : null;
-  const achievementIds = evaluateAchievements(periodActivities, input.awardedAchievementIds ?? []);
+  const achievementEvidence = input.achievementEligibleSince === undefined ? periodActivities
+    : achievementActivities(periodActivities, input.achievementEligibleSince ?? undefined);
+  const achievementIds = evaluateAchievements(achievementEvidence, input.awardedAchievementIds ?? []);
   const healthyAchievements: StrideReportHighlight[] = [];
   for (const id of achievementIds) {
     const definition = HEALTHY_ACHIEVEMENTS.find(item => item.id === id);

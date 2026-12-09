@@ -17,7 +17,7 @@
       "associatedDomains": [
         "webcredentials:strideosfitness.com"
       ],
-      "buildNumber": "133",
+      "buildNumber": "134",
       "backgroundColor": "#11100F",
       "entitlements": {
         "com.apple.security.application-groups": [
@@ -27,8 +27,10 @@
       "infoPlist": {
         "UIBackgroundModes": [
           "audio",
-          "location"
+          "location",
+          "processing"
         ],
+        "BGTaskSchedulerPermittedIdentifiers": ["com.mooremovement.strideos.health-restore.*"],
         "NSSupportsLiveActivities": true,
         "NSSupportsLiveActivitiesFrequentUpdates": true,
         "NSLocationWhenInUseUsageDescription": "StrideOS uses your location to track distance and pace during GPS runs.",

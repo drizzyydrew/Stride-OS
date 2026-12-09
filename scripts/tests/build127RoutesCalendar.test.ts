@@ -114,7 +114,7 @@ test('Calendar switches between the date strip and a full weekday ledger with th
     scheduledWeekProgress: () => ({ completed: 1, planned: 3, due: 3 }),
     toYMD: (day: Date) => String(day.getDate()), sameDay: (a: Date, b: Date) => a.getTime() === b.getTime(),
     DAY_LABELS: ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'], CALENDAR_STATUS_LABEL: { rest: 'Rest' },
-    STATE_COLOR: {}, styles: {}, C: {}, rowState: () => 'rest',
+    scheduleDot: () => ({ color: 'transparent', label: '' }), styles: {}, C: {}, rowState: () => 'rest',
     formatDayTitle: (day: Date) => day.toLocaleDateString('en-US', { weekday: 'long' }),
     entriesForDate: () => ({ entries: [], macroWeek: null }),
     renderAgendaDay: (day: Date) => day.toLocaleDateString('en-US', { weekday: 'long' }),
@@ -147,7 +147,7 @@ test('Calendar switches between the date strip and a full weekday ledger with th
   assert.ok(allText.includes('1 of 3 complete'));
   assert.ok(allText.includes('Tuesday') && allText.includes('Saturday'));
   interactive.get('Edit week')!();
-  assert.equal((calls[0] as { params: { mode: string } }).params.mode, 'edit-week');
+  assert.equal((calls[0] as { params: { mode: string } }).params.mode, 'week');
   interactive.get('Selected day')!();
   assert.equal(context.weekAtGlance, false);
 });

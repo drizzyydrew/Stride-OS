@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { canMoveScheduledWorkout } from '../../src/utils/adaptationWorkflow';
 
-function harness(action = 'rebuild_week') {
+function harness(action = 'rebuild_week', selectedMoveDate: string | null = action === 'moved' ? '2026-11-17' : null) {
   const filename = 'app/(tabs)/training/adapt.tsx';
   const source = ts.createSourceFile(filename, fs.readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const screen = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'AdaptMyWeekScreen') as ts.FunctionDeclaration;
@@ -28,9 +28,9 @@ function harness(action = 'rebuild_week') {
     useAdaptationStore: { getState: () => ({ confirmed }) }, previewContext,
     requireProAccess: async (feature: string) => { assert.equal(feature, 'schedule-changes'); reads++; await pending; if (!allowed) throw new Error('Pro required'); },
     Alert: { alert: (_title: string, message: string) => { messages.push(message); } },
-    scheduled: { weekSessions: [{ scheduledSessionId: 's1', date: '2026-11-16', title: 'Easy run', subtype: 'easy' }], canonicalWeekSessions: [] },
+    scheduled: { todayYMD: '2026-11-16', weekSessions: [{ scheduledSessionId: 's1', date: '2026-11-16', title: 'Easy run', subtype: 'easy' }], canonicalWeekSessions: [] },
     weekPlan: { weekStartDate: new Date('2026-11-15T12:00:00'), metadata: { startsOn: '2026-11-15' } },
-    selectedMoveDate: null, availableDays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], weekKey: 'week:2026-11-15', reason: 'schedule_conflict',
+    selectedMoveDate, availableDays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], weekKey: 'week:2026-11-15', reason: 'schedule_conflict',
     toYMD: (date: Date) => date.toISOString().slice(0, 10),
     addCalendarDays: (date: Date, count: number) => new Date(date.getTime() + count * 86_400_000),
     createAdaptationPreview: () => { generations++; return { overlays: [] }; },
@@ -78,3 +78,9 @@ for (const action of ['rest', 'reduced', 'remove_intensity', 'unchanged', 'remov
     assert.match(h.messages[0], /Pro required/);
   });
 }
+
+test('moving a workout requires a destination before reading membership or preparing a preview', async () => {
+  const h = harness('moved', null);
+  await h.run();
+  assert.deepEqual(h.counts(), { reads: 0, generations: 0, writes: 0 });
+});

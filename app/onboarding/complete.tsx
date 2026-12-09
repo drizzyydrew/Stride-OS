@@ -31,9 +31,8 @@ import { useOnboardingStore }    from '../../src/store/onboardingStore';
 import { useProfileStore }       from '../../src/store/profileStore';
 import { useAthleteStore }       from '../../src/store/athleteStore';
 import { useTrainingPlanStore, saveTrainingPlanChoice } from '../../src/store/trainingPlanStore';
-import { toYMD }                 from '../../src/utils/calendarEngine';
-import { todayDateOnly }         from '../../src/utils/dateOnly';
-import { vdotFromRacePR, estimateHRMax } from '../../src/utils/calibrationEngine';
+import { addDaysToDateOnly, isValidDateOnly, todayDateOnly }         from '../../src/utils/dateOnly';
+import { vdotFromRacePR } from '../../src/utils/calibrationEngine';
 import { buildGoalRaceLabel } from '../../src/utils/goalRaceEngine';
 import { colors }  from '../../src/theme/colors';
 import { spacing } from '../../src/theme/spacing';
@@ -130,9 +129,6 @@ export default function CompleteScreen() {
     setWeeklyMileage: setAthleteWeeklyMileage,
     setAthleteName,
   } = useAthleteStore();
-  const {
-    setGoalType, setProgramStartDate, addRace, races,
-  } = useTrainingPlanStore();
 
   const [lease] = useState(() => captureOwnerLease());
   const [initialAthleteId] = useState(activeAthleteId);
@@ -167,7 +163,6 @@ export default function CompleteScreen() {
     : null;
   const vdotFinal  = vdotCalc ?? estimateVdotFromProfile(data.weeklyMileage, data.yearsRunning);
   const resolvedAge = profileAge(data);
-  const hrMaxEst   = resolvedAge > 0 ? estimateHRMax(resolvedAge) : null;
   const identity = onboardingIdentityForCompletion(data, useProfileStore.getState().getActiveProfile());
   const displayName = identity.ok ? getProfileIdentity(identity.patch).primaryLabel : 'Athlete';
 
@@ -222,8 +217,6 @@ export default function CompleteScreen() {
         weightKg:              data.weightKg,
         weightProvenance:      data.weightProvenance ?? null,
         hrResting:             data.hrResting,
-        hrMax:                 hrMaxEst,
-        hrMaxManual:           false,
         trainingAgeYears:      data.yearsRunning,
         availableDays:         data.availableDays,
         runDays:               data.runDays,
@@ -277,30 +270,24 @@ export default function CompleteScreen() {
       // its setup choices remain saved for a later personalized goal.
       const trainingChoice = onboardingTrainingChoice({ billingEnabled: proMembershipEnabled(),
         hasExistingPlan: useTrainingPlanStore.getState().initialized, proAllowed: getProAccess().allowed });
-      const startDate = data.programStartDate || toYMD(new Date());
-      if (trainingChoice === 'structured') {
-        useTrainingPlanStore.getState().ensureInitialized({
-          goalType:         data.goalType,
-          programStartDate: startDate,
-        });
+      const startDate = isValidDateOnly(data.programStartDate) ? data.programStartDate : todayDateOnly();
+      const hasRace = data.goalIntent?.priorities.includes('race_prep') || data.goalType === 'race_prep';
+      const race = hasRace && data.raceName && isValidDateOnly(data.raceDate) && data.raceDate >= startDate
+        ? { name: data.raceName, date: data.raceDate, distance: data.raceDistance, priority: data.racePriority }
+        : undefined;
+      if (trainingChoice === 'open') {
+        await saveTrainingPlanChoice(currentLease!, { open: true }, current);
       }
-      // Confirm open mode on disk before unlocking the main tabs. A close or
-      // storage failure here must not leave a new unpaid account structured.
-      if (trainingChoice === 'open') await saveTrainingPlanChoice(currentLease!, { open: true }, current);
       if (trainingChoice === 'structured') {
-        setGoalType(data.goalType, data.secondaryGoalTypes);
-        setProgramStartDate(startDate);
-      }
-      if (trainingChoice === 'structured' && data.goalType === 'race_prep' && data.raceName && data.raceDate) {
-        const alreadyAdded = races.some(r => r.name === data.raceName && r.date === data.raceDate);
-        if (!alreadyAdded) {
-          addRace({
-            name:     data.raceName,
-            date:     data.raceDate,
-            distance: data.raceDistance,
-            priority: data.racePriority,
-          });
-        }
+        await saveTrainingPlanChoice(currentLease!, {
+          goalType: data.goalType,
+          goalIntent: data.goalIntent,
+          secondaryGoalTypes: data.secondaryGoalTypes,
+          title: data.goalRaceLabel.trim() || race?.name || goalRaceStr || 'Training plan',
+          startDate,
+          endDate: race?.date ?? addDaysToDateOnly(startDate, 55),
+          race,
+        }, current);
       }
 
       // 6. Mark onboarding complete — root layout will redirect to tabs
@@ -381,9 +368,6 @@ export default function CompleteScreen() {
           <SummaryRow label="VDOT (from PR)" value={vdotCalc.toFixed(1)} />
         ) : (
           <SummaryRow label="VDOT (estimated)" value={vdotFinal.toString()} />
-        )}
-        {hrMaxEst && (
-          <SummaryRow label="Est. HRmax" value={`${hrMaxEst} bpm`} />
         )}
       </View>
 

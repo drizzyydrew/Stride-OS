@@ -39,7 +39,9 @@ export function runCompletionKey(workoutInstanceId: string | null | undefined, s
 }
 
 /** Schedule linkage and time proximity are not proof that two recordings are one. */
-export function sameRecording(a: ActivityLineage, b: ActivityLineage): boolean {
+type RecordingIdentity = Pick<ActivityLineage, 'id' | 'activityType' | 'legacyWorkoutId' | 'workoutInstanceId' | 'healthKit'>;
+
+export function sameRecording<A extends RecordingIdentity, B extends RecordingIdentity>(a: A, b: B): boolean {
   if (a.id === b.id) return true;
   if (a.workoutInstanceId && b.workoutInstanceId) return a.workoutInstanceId === b.workoutInstanceId;
   if (a.activityType === b.activityType && a.legacyWorkoutId && b.legacyWorkoutId && a.legacyWorkoutId === b.legacyWorkoutId) return true;

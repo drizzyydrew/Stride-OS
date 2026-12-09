@@ -13,6 +13,7 @@ export type ExperienceLevel = 'new' | 'some_experience' | 'experienced';
 export type CrossTrainingUse = 'replace_easy_aerobic' | 'additional_training' | 'either';
 
 export const CROSS_TRAINING_ACTIVITY_TYPES = [
+  'ski_touring',
   'cycling',
   'indoor_cycling',
   'swimming',

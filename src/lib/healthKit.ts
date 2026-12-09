@@ -343,6 +343,8 @@ type HealthWorkoutHistoryOptions = {
   uuid?: string;
   onReadPhase?: (phase: 'details' | 'route' | 'metrics') => void;
   onProgress?: (processed: number, total: number) => void;
+  shouldReadCandidate?: (candidate: HealthKitWorkoutCandidate) => boolean;
+  consumeCandidate?: (candidate: HealthKitWorkoutCandidate) => Promise<void>;
 };
 
 export type HealthWorkoutHistoryResult = {
@@ -373,26 +375,31 @@ export async function readHealthKitWorkoutHistory(options: HealthWorkoutHistoryO
   });
 
   const candidates: HealthKitWorkoutCandidate[] = [];
+  let skippedCount = 0;
   for (let index = 0; index < samples.length; index += 1) {
     const proxy = samples[index]!;
     const read: { phase: 'details' | 'route' | 'metrics'; callbackFailure?: { error: unknown } } = { phase: 'details' };
+    let candidate: HealthKitWorkoutCandidate | null;
     try {
       const raw = typeof proxy.toJSON === 'function' ? proxy.toJSON() : proxy;
-      const candidate = await candidateFromWorkoutProxy(raw, proxy, Boolean(options.includeRoutes), options.metadataOnly,
+      candidate = await candidateFromWorkoutProxy(raw, proxy, Boolean(options.includeRoutes), options.metadataOnly,
         next => {
           read.phase = next;
           try { options.onReadPhase?.(next); }
           catch (error) { read.callbackFailure = { error }; throw error; }
-        }, Boolean(options.uuid), Boolean(options.uuid && options.distanceOnly));
-      if (candidate) candidates.push(candidate);
+        }, Boolean(options.uuid), Boolean(options.uuid && options.distanceOnly), options.shouldReadCandidate);
     } catch (error) {
       if (read.callbackFailure) throw read.callbackFailure.error;
       if (error instanceof HealthDistanceReadError) throw new HealthDistanceReadError(error.code);
-      throw new Error(`An Apple Health workout could not be read safely (${read.phase}). Your saved activities have not been changed. ${read.phase === 'route' ? 'Check Workout Routes read access in Apple Health and retry the same selection.' : 'Retry the same selection.'}`);
+      const savedStatus = options.consumeCandidate ? 'Workouts already saved are still in Activity History.' : 'Your saved activities have not been changed.';
+      throw new Error(`An Apple Health workout could not be read safely (${read.phase}). ${savedStatus} ${read.phase === 'route' ? 'Check Workout Routes read access in Apple Health and retry the same selection.' : 'Retry the same selection.'}`);
     }
+    if (!candidate) skippedCount++;
+    else if (options.consumeCandidate) await options.consumeCandidate(candidate);
+    else candidates.push(candidate);
     options.onProgress?.(index + 1, samples.length);
   }
-  return { candidates, sampleCount: samples.length, skippedCount: samples.length - candidates.length };
+  return { candidates, sampleCount: samples.length, skippedCount };
 }
 
 export async function getHealthKitWorkoutByUuid(uuid: string, onReadPhase?: HealthWorkoutHistoryOptions['onReadPhase'],
@@ -545,7 +552,8 @@ export async function writeStrengthSession(session: StrengthLogRecord): Promise<
 }
 
 async function candidateFromWorkoutProxy(raw: HealthWorkoutProxy, proxy: HealthWorkoutProxy, includeRoutes = false, metadataOnly = false,
-  onReadPhase?: HealthWorkoutHistoryOptions['onReadPhase'], selectedWorkout = false, distanceOnly = false): Promise<HealthKitWorkoutCandidate | null> {
+  onReadPhase?: HealthWorkoutHistoryOptions['onReadPhase'], selectedWorkout = false, distanceOnly = false,
+  shouldRead?: HealthWorkoutHistoryOptions['shouldReadCandidate']): Promise<HealthKitWorkoutCandidate | null> {
   onReadPhase?.('details');
   const workoutUuid = raw.uuid ?? raw.id;
   if (typeof workoutUuid !== 'string' || !workoutUuid.trim()) return null;
@@ -579,7 +587,7 @@ async function candidateFromWorkoutProxy(raw: HealthWorkoutProxy, proxy: HealthW
       || typeof raw.metadata?.StrideOSActivityId === 'string',
   };
   // A selection list must not fetch every historical route and sensor summary.
-  if (metadataOnly) return candidate;
+  if (metadataOnly || shouldRead?.(candidate) === false) return candidate;
   onReadPhase?.('route');
   const readRoutes = includeRoutes && !distanceOnly;
   const routes = readRoutes && typeof proxy.getWorkoutRoutes === 'function'

@@ -3,18 +3,25 @@ import { captureOwnerLease, ownerLeaseIsCurrent } from './localDataOwner';
 import { waitForPersistedStoreHydration } from './trackingTaskHydration';
 import { getActivityRemovalRevision, useActivityStore } from '../store/activityStore';
 import { workoutWasDeleted } from '../utils/workoutDeletion';
-import { buildHealthKitActivityDraft, isDuplicateHealthKitWorkout } from '../utils/healthKitImport';
+import { buildHealthKitActivityDraft, isDuplicateHealthKitWorkout, type HealthKitWorkoutCandidate } from '../utils/healthKitImport';
+import type { ActivityDraft } from '../types/activity';
 
 const RESTORE_DAYS = 3650;
 const RESTORE_LIMIT = 2000;
 const MIN_WORKOUT_SECONDS = 60;
+const SAVE_BATCH_SIZE = 25;
 
-/** Explicit Health restore only; never guess identity or overwrite existing activity edits. */
-export async function restoreHealthActivityHistory(onProgress?: (done: number, total: number, phase?: 'reading' | 'saving') => void) {
+/** Keep the Health scan interruptible and confirm each batch on disk. */
+export async function restoreHealthActivityHistory(
+  onProgress?: (done: number, total: number, phase?: 'reading' | 'saving') => void,
+  checkRunning?: () => void,
+) {
   const lease = captureOwnerLease();
+  if (!lease) throw new Error('Local history is locked. Sign in and retry.');
   const removalRevision = getActivityRemovalRevision();
   const requireCurrent = () => {
-    if (!lease || !ownerLeaseIsCurrent(lease)) throw new Error('Account changed or local history is locked. Sign in with its original account and retry.');
+    checkRunning?.();
+    if (!ownerLeaseIsCurrent(lease)) throw new Error('Account changed or local history is locked. Sign in and retry.');
     if (getActivityRemovalRevision() !== removalRevision) throw new Error('Activity history changed during restore. Retry if you still want to restore from Apple Health.');
   };
   requireCurrent();
@@ -23,50 +30,67 @@ export async function restoreHealthActivityHistory(onProgress?: (done: number, t
     throw new Error('Saved activity history is not yet readable. Unlock your iPhone and retry.');
   }
   requireCurrent();
-  // Completion of the authorization request does not reveal private read grants.
   if (!await requestPermissions()) throw new Error('Apple Health authorization did not complete. Unlock your iPhone and retry.');
   requireCurrent();
-  const result = await readHealthKitWorkoutHistory({
-    days: RESTORE_DAYS,
-    limit: RESTORE_LIMIT,
-    includeRoutes: true,
-    onProgress: (done, total) => onProgress?.(done, total, 'reading'),
-  });
+  // Confirm previously published rows once, before using them to skip work on retry.
+  await useActivityStore.getState().awaitPersistence(lease);
   requireCurrent();
+
   let restored = 0;
   let withRoutes = 0;
   let alreadyPresent = 0;
   let tooShort = 0;
   let deletedCount = 0;
   let processed = 0;
-  onProgress?.(0, result.candidates.length, 'saving');
-  for (const candidate of result.candidates) {
-    requireCurrent();
-    if (candidate.durationSeconds < MIN_WORKOUT_SECONDS) {
-      tooShort += 1;
-      onProgress?.(++processed, result.candidates.length, 'saving');
-      continue;
-    }
-    const draft = buildHealthKitActivityDraft({ candidate });
+  let total = 0;
+  const pending: ActivityDraft[] = [];
+
+  function check(candidate: HealthKitWorkoutCandidate) {
+    if (candidate.durationSeconds < MIN_WORKOUT_SECONDS) return 'short';
     const { activities, deletedActivities } = useActivityStore.getState();
-    if (workoutWasDeleted(deletedActivities, 'activity_logs', draft)) {
-      deletedCount += 1;
-      onProgress?.(++processed, result.candidates.length, 'saving');
-      continue;
-    }
-    const exists = isDuplicateHealthKitWorkout(candidate, activities);
-    if (exists) alreadyPresent += 1;
-    // Existing in-memory rows also need a durable readback after a failed prior attempt.
-    await useActivityStore.getState().addActivityAndPersist(draft, lease!, {
-      onlyIfMissing: true,
-      isCurrent: () => { requireCurrent(); return true; },
-    });
-    requireCurrent();
-    if (!exists) {
-      restored += 1;
-      if (candidate.routeCoordinates?.length) withRoutes += 1;
-    }
-    onProgress?.(++processed, result.candidates.length, 'saving');
+    const draft = buildHealthKitActivityDraft({ candidate });
+    if (workoutWasDeleted(deletedActivities, 'activity_logs', draft)) return 'deleted';
+    if (isDuplicateHealthKitWorkout(candidate, activities)) return 'present';
+    return 'new';
   }
+
+  async function saveBatch() {
+    if (!pending.length) return;
+    requireCurrent();
+    onProgress?.(processed, total, 'saving');
+    const drafts = pending.splice(0);
+    const added = await useActivityStore.getState().addHealthRestoreBatch(drafts, lease!, requireCurrent);
+    restored += added.length;
+    withRoutes += added.filter(activity => activity.metrics.routeCoordinates?.length).length;
+  }
+
+  const result = await readHealthKitWorkoutHistory({
+    days: RESTORE_DAYS,
+    limit: RESTORE_LIMIT,
+    includeRoutes: true,
+    onReadPhase: requireCurrent,
+    shouldReadCandidate: candidate => check(candidate) === 'new',
+    consumeCandidate: async candidate => {
+      requireCurrent();
+      switch (check(candidate)) {
+        case 'short': tooShort++; break;
+        case 'deleted': deletedCount++; break;
+        case 'present': alreadyPresent++; break;
+        case 'new':
+          pending.push(buildHealthKitActivityDraft({ candidate }));
+          if (pending.length >= SAVE_BATCH_SIZE) await saveBatch();
+          break;
+      }
+    },
+    onProgress: (done, count) => {
+      requireCurrent();
+      processed = done;
+      total = count;
+      onProgress?.(done, count, 'reading');
+    },
+  });
+  requireCurrent();
+  await saveBatch();
+  requireCurrent();
   return { restored, withRoutes, alreadyPresent, tooShort, deletedCount, sampleCount: result.sampleCount, skippedCount: result.skippedCount };
 }

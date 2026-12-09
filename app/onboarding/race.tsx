@@ -42,12 +42,12 @@ export default function RaceScreen() {
       prDistance:    hasPR ? distance : null,
       prTimeSeconds: hasPR ? totalSec : 0,
     });
-    router.push('/onboarding/physiology');
+    router.push('/onboarding/availability');
   }
 
   return (
     <OnboardingShell
-      step={4}
+      step={4} displayStep={8}
       title="Recent race or time trial"
       subtitle="A recent PR lets us calculate your VDOT and calibrate pace zones precisely."
       onNext={handleNext}
@@ -55,7 +55,7 @@ export default function RaceScreen() {
       showSkip
       onSkip={() => {
         updateData({ hasPR: false });
-        router.push('/onboarding/physiology');
+        router.push('/onboarding/availability');
       }}
     >
       {/* Toggle */}

@@ -234,6 +234,13 @@ export function useWeekPlan(): WeekPlan {
     // Strength history
     strengthHistory,
     runningHistory: history,
+    importedRunActivities: activities,
+    longestRunLastSixMonthsMiles: onboardingData.longestRunLastSixMonthsMiles,
+    recentLongRunConfidence: onboardingData.recentLongRunConfidence,
+    weekdayWorkoutMinutes: onboardingData.weekdayWorkoutMinutes,
+    weekendWorkoutMinutes: onboardingData.weekendWorkoutMinutes,
+    workoutMinutesByDay: onboardingData.workoutMinutesByDay,
+    runningDistanceReportedAt: onboardingData.runningDistanceReportedAt,
   }), [
     goalRace, weeklyMileage, fatigueScore, recoveryScore,
     currentWeek, trainingPhase, progressionLevel,
@@ -244,7 +251,7 @@ export function useWeekPlan(): WeekPlan {
     acwrResult.acwr,
     recentIntensityDist, recentHardSessions,
     adherenceRate, consistencyScore, longRunConsistency,
-    completedWorkouts, history, strengthHistory, completedStrength,
+    completedWorkouts, history, activities, strengthHistory, completedStrength,
   ]);
 
   // ── Build and return the plan — re-runs only when engineInput changes ──

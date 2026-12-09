@@ -7,7 +7,7 @@ const PRODUCT_IDS = new Set(['strideos_pro_monthly', 'strideos_pro_annual']);
 let sdk: typeof Purchases | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 
-export type Entitlements = { hasAnalysisCredits: boolean; isPro: boolean; proExpiresAt?: number | null };
+export type Entitlements = { hasAnalysisCredits: boolean; isPro: boolean; proExpiresAt?: number | null; renewingTrial?: { startsAt: number; expiresAt: number } | null };
 export type SubscriptionOption = {
   id: string;
   period: 'month' | 'year';
@@ -49,8 +49,11 @@ export function billingIsConfigured() {
 function entitlements(info: CustomerInfo): Entitlements {
   const pro = info.entitlements.active.pro;
   const expiry = pro?.expirationDate ? Date.parse(pro.expirationDate) : NaN;
+  const startsAt = pro?.latestPurchaseDate ? Date.parse(pro.latestPurchaseDate) : NaN;
+  const renewingTrial = pro?.isActive && pro.willRenew && pro.periodType === 'TRIAL' &&
+    Number.isFinite(startsAt) && Number.isFinite(expiry) && expiry > startsAt ? { startsAt, expiresAt: expiry } : null;
   return { isPro: Boolean(pro?.isActive), hasAnalysisCredits: false,
-    proExpiresAt: Number.isFinite(expiry) ? expiry : null };
+    proExpiresAt: Number.isFinite(expiry) ? expiry : null, renewingTrial };
 }
 async function withPurchases<T>(action: (client: typeof Purchases, assertCurrent: () => void) => Promise<T>): Promise<T> {
   const lease = captureOwnerLease(true);
@@ -86,7 +89,7 @@ export async function initRevenueCat(_userId?: string): Promise<void> {
   await withPurchases(async () => undefined);
 }
 export async function checkEntitlements(): Promise<Entitlements> {
-  if (!billingIsConfigured()) return { isPro: false, proExpiresAt: null, hasAnalysisCredits: false };
+  if (!billingIsConfigured()) return { isPro: false, proExpiresAt: null, renewingTrial: null, hasAnalysisCredits: false };
   return withPurchases(async client => entitlements(await client.getCustomerInfo()));
 }
 export async function getSubscriptionOptions(): Promise<SubscriptionOption[]> {

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { addDaysToDateOnly, isValidDateOnly, todayDateOnly } from '../../src/utils/dateOnly';
 import { onboardingTrainingChoice } from '../../src/utils/pro-access';
 
 function harness(initialized = false, allowed = false) {
@@ -20,12 +21,23 @@ function harness(initialized = false, allowed = false) {
   let release!: () => void;
   let reject!: (reason: Error) => void;
   const saving = new Promise<void>((yes, no) => { release = yes; reject = no; });
-  const data = { goalType: 'race_prep', programStartDate: '2026-11-16', raceName: 'My race', raceDate: '2027-01-01', raceDistance: '5k', racePriority: 'A' };
+  const data = { goalType: 'race_prep', programStartDate: '2026-11-16', raceName: 'My race', raceDate: '2027-01-01', raceDistance: '5k', racePriority: 'A', goalRaceLabel: 'My race',
+    goalIntent: { version: 1, priorities: ['aerobic_base', 'race_prep'], eventDate: '2027-01-01' } };
+  data.goalType = 'general_running';
   const context = { onboardingTrainingChoice, proMembershipEnabled: () => true, getProAccess: () => ({ allowed }),
-    useTrainingPlanStore: { getState: () => state }, data, toYMD: () => '2026-11-16',
+    useTrainingPlanStore: { getState: () => state }, data, addDaysToDateOnly, isValidDateOnly, todayDateOnly, goalRaceStr: '',
     saveTrainingPlanChoice: async (_lease: unknown, choice: unknown, stillCurrent: () => boolean) => {
-      assert.deepEqual(JSON.parse(JSON.stringify(choice)), { open: true }); assert.equal(stillCurrent(), true);
-      events.push('open-start'); await saving; state.trainingMode = 'open'; events.push('open-confirmed');
+      const saved = JSON.parse(JSON.stringify(choice));
+      assert.equal(stillCurrent(), true);
+      if (saved.open) {
+        events.push('open-start'); await saving; state.trainingMode = 'open'; events.push('open-confirmed');
+      } else {
+        assert.equal(saved.startDate, '2026-11-16');
+        assert.equal(saved.endDate, '2027-01-01');
+        assert.deepEqual(saved.goalIntent.priorities, ['aerobic_base', 'race_prep']);
+        assert.deepEqual(saved.race, { name: 'My race', date: '2027-01-01', distance: '5k', priority: 'A' });
+        state.initialized = true; state.trainingMode = 'structured'; events.push('structured-confirmed');
+      }
     }, currentLease: { ownerUserId: 'owner' }, current: () => true,
     setGoalType: () => events.push('goal'), setProgramStartDate: () => events.push('start'), races: [], addRace: () => events.push('race'),
     finishSetup: async () => { events.push('onboarding-complete'); }, Date,
@@ -59,5 +71,5 @@ test('returning onboarding preserves an existing plan regardless of membership',
 
 test('new verified Pro onboarding creates the personalized spine and target race', async () => {
   const h = harness(false, true); await h.run();
-  assert.deepEqual(h.events, ['initialize', 'goal', 'start', 'race', 'onboarding-complete']);
+  assert.deepEqual(h.events, ['structured-confirmed', 'onboarding-complete']);
 });

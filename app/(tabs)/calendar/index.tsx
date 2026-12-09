@@ -170,12 +170,11 @@ function detailRouteForEntry(
   entryDateYMD: string,
 ): string | { pathname: string; params?: Record<string, string> } {
   if (['run', 'run_walk', 'walk'].includes(entry.type)) {
-    // richWeek.workouts and the detail route are Monday-indexed, while the
-    // canonical calendar window begins on Sunday.
-    const dayIndex = (parseYMD(entryDateYMD).getDay() + 6) % 7;
+    // A projected calendar entry has a date and intent, but no executable
+    // prescription. Looking up its weekday in the current week opens a different run.
     return {
-      pathname: '/(tabs)/training/[dayIndex]',
-      params: { dayIndex: String(dayIndex) },
+      pathname: '/(tabs)/training/workout-detail',
+      params: { projectedDate: entryDateYMD, projectedTitle: entry.label },
     };
   }
   return routeForEntry(entry);
@@ -359,16 +358,15 @@ export default function CalendarScreen() {
   function rowState(date: Date, entries: CalendarEntry[], beforeStart: boolean) {
     return calendarDayStatus(entries,beforeStart,toYMD(date)<todayYMD);
   }
-  const STATE_COLOR: Record<string,string> = {
-    empty:C.textMuted, rest:C.textMuted, planned:C.primary,
-    completed:C.positive, missed:C.critical, partial:C.warning,
-  };
-  function renderStatusLegend() {
-    return <View style={[styles.legendRow,{borderTopColor:C.border}]}>
-      {(['planned','completed','missed','partial'] as const).map(status=><View key={status} style={styles.legendItem}>
-        <View style={[styles.legendDot,{backgroundColor:STATE_COLOR[status]}]}/>
-        <Text style={[styles.legendText,{color:C.textMuted}]}>{CALENDAR_STATUS_LABEL[status]}</Text>
-      </View>)}
+  function renderScheduleLegend() {
+    return <View style={[styles.legendRow, { borderTopColor: C.border }]}>
+      {([{ label: 'Run', color: C.primary }, { label: 'Strength', color: C.positive },
+        { label: 'Run and strength', color: C.warning }, { label: 'Other activity', color: C.textMuted }]).map(({ label, color }) => (
+        <View key={label} style={styles.legendItem}>
+          <View style={[styles.legendDot, { backgroundColor: color }]} />
+          <Text style={[styles.legendText, { color: C.textMuted }]}>{label}</Text>
+        </View>
+      ))}
     </View>;
   }
 
@@ -497,6 +495,15 @@ export default function CalendarScreen() {
     );
   }
 
+  function scheduleDot(entries: CalendarEntry[]) {
+    const hasRun = entries.some(entry => ['run', 'run_walk', 'race'].includes(entry.type));
+    const hasStrength = entries.some(entry => entry.type === 'strength');
+    if (hasRun && hasStrength) return { color: C.warning, label: 'Run and strength' };
+    if (hasRun) return { color: C.primary, label: 'Run' };
+    if (hasStrength) return { color: C.positive, label: 'Strength' };
+    return { color: entries.some(entry => entry.type !== 'rest') ? C.textMuted : 'transparent', label: '' };
+  }
+
   function renderMonthView() {
     return (
       <View style={styles.monthCalendar}>
@@ -513,7 +520,7 @@ export default function CalendarScreen() {
             const isSelected = sameDay(date, selectedDate);
             const info = entriesForDate(date);
             const state = rowState(date, info.entries, info.beforeStart);
-            const dotColor = info.entries.length ? STATE_COLOR[state] : 'transparent';
+            const { color: dotColor } = scheduleDot(info.entries);
             return (
               <TouchableOpacity key={cell.key} style={styles.monthCell} accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
@@ -530,8 +537,8 @@ export default function CalendarScreen() {
             );
           })}
         </View>
-        {renderDisclosure('Status key', showMonthKey, () => setShowMonthKey(!showMonthKey))}
-        <DisclosureBody open={showMonthKey}>{showMonthKey ? renderStatusLegend() : null}</DisclosureBody>
+        {renderDisclosure('Workout colors', showMonthKey, () => setShowMonthKey(!showMonthKey))}
+        <DisclosureBody open={showMonthKey}>{showMonthKey ? renderScheduleLegend() : null}</DisclosureBody>
       </View>
     );
   }
@@ -673,7 +680,7 @@ export default function CalendarScreen() {
     const editWeek = canEditWeek ? (
       <Button label="Edit week" variant="tertiary" icon="create-outline" style={styles.editWeek} onPress={() => {
         setOpenActions(null);
-        router.push({ pathname: '/(tabs)/training/adapt', params: { mode: 'edit-week' } });
+        router.push({ pathname: '/(tabs)/training/adapt', params: { mode: 'week' } });
       }} />
     ) : null;
     const dueLabel = activityStatus === 'ready' && progress && progress.due > 0 && progress.due !== progress.planned
@@ -711,15 +718,15 @@ export default function CalendarScreen() {
                 const selected = index === selectedIndex;
                 const isToday = sameDay(day, today);
                 const status = rowState(day, info.entries, info.beforeStart);
+                const dot = scheduleDot(info.entries);
                 return (
                   <TouchableOpacity key={toYMD(day)} accessibilityRole="button" accessibilityState={{ selected }}
-                    accessibilityLabel={`${formatDayTitle(day)}${isToday ? ', today' : ''}. ${CALENDAR_STATUS_LABEL[status]}`}
+                    accessibilityLabel={`${formatDayTitle(day)}${isToday ? ', today' : ''}. ${CALENDAR_STATUS_LABEL[status]}. ${dot.label}`}
                     onPress={() => focusDate(day)} activeOpacity={0.72}
                     style={[styles.weekDate, selected && { backgroundColor: C.primaryDim }]}>
                     <Text maxFontSizeMultiplier={1.4} style={[styles.weekdayLabel, { color: C.textDim }]}>{DAY_LABELS[index]}</Text>
                     <Text maxFontSizeMultiplier={1.4} style={[styles.weekdayNumber, { color: C.text }]}>{day.getDate()}</Text>
-                    <View style={[styles.monthDot, { backgroundColor: info.entries.length || isToday
-                      ? isToday && !info.entries.length ? C.primary : STATE_COLOR[status] : 'transparent' }]} />
+                    <View style={[styles.monthDot, { backgroundColor: dot.color }]} />
                   </TouchableOpacity>
                 );
               })}

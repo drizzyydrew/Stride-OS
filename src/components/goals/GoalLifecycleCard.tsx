@@ -2,13 +2,14 @@ import { goalArchiveLink } from '../../utils/goal-archive-link';
 import { createElement, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Keyboard, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Button, Collapsible, Host, Picker, RNHostView, Text as NativeText, TextInput, useNativeState } from '@expo/ui';
+import { Button, Collapsible, Host, RNHostView, Text as NativeText, TextInput, useNativeState } from '@expo/ui';
 
 import { useGoalLifecycle } from '../../hooks/useGoalLifecycle';
 import { continueOpenTraining } from '../../lib/goalLifecycle';
 import { captureOwnerLease, ownerLeaseIsCurrent } from '../../lib/localDataOwner';
 import { useThemeMode } from '../../store/themeStore';
 import { useColors } from '../../theme/useColors';
+import ChoiceDisclosure from '../ui/ChoiceDisclosure';
 import { formatDateOnly } from '../../utils/dateOnly';
 
 // Universal controls do not forward aria-label. An implicit HTML label names the
@@ -73,34 +74,7 @@ export function GoalPicker<T extends string>({ label, value, options, onChange, 
   label: string; value: T; options: readonly { value: T; label: string }[];
   onChange: (value: T) => void; disabled?: boolean;
 }) {
-  const C = useColors();
-  const mode = useThemeMode();
-  return (
-    <GoalControlLabel label={label}>
-      <Host matchContents={{ vertical: true }} colorScheme={mode} seedColor={C.primary} style={{ width: '100%', minHeight: 44 }}>
-        {process.env.EXPO_OS === 'ios' ? <LabeledIOSPicker label={label} value={value} options={options} onChange={onChange} disabled={disabled} /> : <Picker selectedValue={value} onValueChange={onChange} enabled={!disabled}>
-          {options.map(option => <Picker.Item key={option.value} value={option.value} label={option.label} />)}
-        </Picker>}
-      </Host>
-    </GoalControlLabel>
-  );
-}
-
-// The universal Picker drops its label on iOS. Use its underlying native control
-// only on iOS, with the same menu/tag contract and an explicit accessible name.
-function LabeledIOSPicker<T extends string>({ label, value, options, onChange, disabled }: {
-  label: string; value: T; options: readonly { value: T; label: string }[];
-  onChange: (value: T) => void; disabled: boolean;
-}) {
-  if (process.env.EXPO_OS === 'ios') {
-    const { Picker: IOSPicker, Text: IOSText } = require('@expo/ui/swift-ui') as typeof import('@expo/ui/swift-ui');
-    const modifiers = require('@expo/ui/swift-ui/modifiers') as typeof import('@expo/ui/swift-ui/modifiers');
-    return <IOSPicker label={label} selection={value} onSelectionChange={onChange}
-      modifiers={[modifiers.pickerStyle('menu'), modifiers.disabled(disabled), modifiers.accessibilityLabel(label), modifiers.frame({ minHeight: 44 })]}>
-      {options.map(option => <IOSText key={option.value} modifiers={[modifiers.tag(option.value)]}>{option.label}</IOSText>)}
-    </IOSPicker>;
-  }
-  return null;
+  return <ChoiceDisclosure label={label} value={value} options={options} onChange={onChange} disabled={disabled} />;
 }
 
 export function GoalDisclosure({ label, children, compact = false }: { label: string; children: ReactNode; compact?: boolean }) {

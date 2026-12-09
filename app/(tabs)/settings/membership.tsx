@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, AppState, AccessibilityInfo, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Collapsible, Column, Host, Text as NativeText } from '@expo/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -11,7 +11,8 @@ import { useSubscriptionStore } from '../../../src/store/subscriptionStore';
 import { captureOwnerLease, ownerLeaseIsCurrent } from '../../../src/lib/localDataOwner';
 import { useAuthStore } from '../../../src/store/authStore';
 import { observability } from '../../../src/lib/observability';
-import { MEMBERSHIP_COMPARISON } from '../../../src/utils/membershipComparison';
+import Animated, { FadeInDown, FadeOutDown, useReducedMotion } from 'react-native-reanimated';
+import * as Haptics from 'expo-haptics';
 
 export default function MembershipScreen() {
   const C = useColors();
@@ -23,6 +24,13 @@ export default function MembershipScreen() {
   const [loadingPlans, setLoadingPlans] = useState(false);
   const [plansError, setPlansError] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [celebrating, setCelebrating] = useState(false);
+  const reducedMotion = useReducedMotion();
+  useEffect(() => {
+    if (!celebrating) return;
+    const timer = setTimeout(() => setCelebrating(false), 2300);
+    return () => clearTimeout(timer);
+  }, [celebrating]);
   const actionInFlight = useRef(false);
   const readRequest = useRef(0);
   const mounted = useRef(true);
@@ -131,45 +139,39 @@ export default function MembershipScreen() {
       return `${prefix}, but Pro access could not be verified in StrideOS. Retry the membership check. Check your Apple subscriptions before purchasing again.`;
     }
     setNeedsAccessRefresh(!access.isPro);
-    if (access.isPro) observability.track('membership_access_confirmed', { source });
-    return access.isPro ? 'Your Pro subscription is active.'
+    if (access.isPro) {
+      observability.track('membership_access_confirmed', { source });
+      if (source === 'purchase') {
+        setCelebrating(true);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+        AccessibilityInfo.announceForAccessibility('You are now a Pro subscriber');
+      }
+    }
+    return access.isPro ? 'Your Pro membership is active.'
       : 'Pro access is not active in StrideOS. A purchase may be pending or the subscription may have ended. Check your Apple subscriptions before purchasing again, or retry the membership check.';
   }
   const disabled = busy || loadingPlans || accessLoading;
   return <View style={{ flex: 1, backgroundColor: C.bg }}>
     <ScreenHeader eyebrow="MEMBERSHIP" title="Membership" onBack={() => router.back()} />
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={s.content}>
-      <Text style={[s.heading, { color: C.text }]}>Training that grows with you</Text>
-      <Text style={[s.copy, { color: C.textMuted }]}>One membership for personalized plans, thoughtful adjustments, your AI Coach and Movement Lab.</Text>
-      <View style={[s.benefits, { borderColor: C.border }]}>
-        {[
-          ['Personalized plans', 'Running and hybrid training built around your goal.'],
-          ['A plan that changes with life', 'When life changes, adjust today, this week, or the rest of your plan to fit your time and needs.'],
-          ['AI Coach', 'Ask questions using the training context you choose. Pro includes up to 20 messages per day. See your reset time in AI Coach.'],
-          ['Movement Lab', 'Record, import and review movement videos, assessments and results while Pro is active. Saved content is retained if Pro ends and unlocks when you resume.'],
-        ].map(([title, detail]) => <View key={title} style={s.benefit}>
-          <Ionicons name="checkmark-circle-outline" size={21} color={C.primary} />
-          <View style={s.flex}><Text style={[s.benefitTitle, { color: C.text }]}>{title}</Text><Text style={[s.copy, { color: C.textMuted }]}>{detail}</Text></View>
-        </View>)}
-      </View>
-      <View style={[s.comparison, { borderColor: C.border }]} accessibilityLabel="Free and Pro membership comparison">
-        <Text style={[s.benefitTitle, { color: C.text }]}>Free vs Pro</Text>
-        <View style={[s.comparisonRow, { borderColor: C.border }]}>
-          <Text style={[s.comparisonFeature, { color: C.textMuted }]}>Feature</Text>
-          <Text style={[s.comparisonValue, { color: C.text }]}>Free</Text>
-          <Text style={[s.comparisonValue, { color: C.primary }]}>Pro</Text>
+      {!active ? <>
+        <Text style={[s.heading, { color: C.text }]}>Training that grows with you</Text>
+        <View style={[s.benefits, { borderColor: C.border }]}>
+          {[
+            ['Personalized plans', 'Training built around your goals and schedule.'],
+            ['Automatic plan updates', 'Adjust your week as your training and availability change.'],
+            ['AI Coach', 'Ask up to 20 questions a day with the training context you choose.'],
+            ['Movement Lab', 'Record and review movement with video analysis.'],
+          ].map(([title, detail]) => <View key={title} style={s.benefit}>
+            <Ionicons name="checkmark-circle-outline" size={21} color={C.primary} />
+            <View style={s.flex}><Text style={[s.benefitTitle, { color: C.text }]}>{title}</Text><Text style={[s.copy, { color: C.textMuted }]}>{detail}</Text></View>
+          </View>)}
         </View>
-        {MEMBERSHIP_COMPARISON.map(row => <View key={row.feature} style={[s.comparisonRow, { borderColor: C.border }]}>
-          <Text style={[s.comparisonFeature, { color: C.text }]}>{row.feature}</Text>
-          <Text style={[s.comparisonValue, { color: C.textMuted }]}>{row.free}</Text>
-          <Text style={[s.comparisonValue, { color: C.primary }]}>{row.pro}</Text>
-        </View>)}
-        <Text style={[s.finePrint, { color: C.textMuted }]}>*AI Coach needs your separate sharing permission and is subject to availability. Extra message purchases are not available in this build.</Text>
-      </View>
+      </> : null}
       {!configured ? <Text style={[s.copy, { color: C.text }]}>Purchases are not available in this build. No payment will be taken.</Text> : <>
         <View accessibilityLiveRegion="polite" style={[s.status, { borderColor: active ? C.primary : C.border }]}>
           {(loadingPlans || accessLoading) && !busy ? <ActivityIndicator color={C.primary} /> : null}
-          <Text selectable style={[s.benefitTitle, { color: C.text }]}>{active ? 'Your Pro subscription is active.'
+          <Text selectable style={[s.benefitTitle, { color: C.text }]}>{active ? 'Your Pro membership is active.'
             : accessLoading || loadingPlans ? 'Checking your membership…'
               : accessError || !verified ? 'Membership has not been verified.' : 'Choose your Pro membership'}</Text>
           {accessError && !busy ? <Text style={[s.copy, { color: C.textMuted }]}>Connect and retry the membership check. Your saved training remains available.</Text> : null}
@@ -202,6 +204,9 @@ export default function MembershipScreen() {
             }, true); }}><Text style={[s.action, { color: C.onPrimary }]}>{option.freeTrial ? `Start ${option.freeTrial} free trial` : `Subscribe for ${option.price} per ${option.period}`}</Text></TouchableOpacity> : null}
           {!loadingPlans && (!visibleOptions?.length || plansError) ? <TouchableOpacity style={[s.command, { borderColor: C.border }]} disabled={busy} accessibilityRole="button"
             onPress={() => { void loadMembership(() => true); }}><Ionicons name="refresh-outline" size={18} color={C.primary} /><Text style={[s.copy, { color: C.primary }]}>Reload plans</Text></TouchableOpacity> : null}
+          {option?.freeTrial && /^(?:[7-9]|\d{2,})-day$|-(?:month|year)$/.test(option.freeTrial) ? <Text style={[s.finePrint, { color: C.textMuted }]}>
+            Open StrideOS on or after day five for a reminder while your trial is active.
+          </Text> : null}
           <Text style={[s.finePrint, { color: C.textMuted }]}>Auto-renews at the selected price unless cancelled at least 24 hours before the period ends. Apple confirms any eligible trial and payment before you subscribe.</Text>
         </> : null}
         {busy ? <View style={s.status}><ActivityIndicator color={C.primary} /><Text style={[s.copy, { color: C.textMuted }]}>Completing your request…</Text></View> : null}
@@ -229,6 +234,17 @@ export default function MembershipScreen() {
         void Linking.openURL(LEGAL_URLS[key]).catch(() => { if (mounted.current) setMessage('This link could not be opened. Please try again.'); });
       }}><Text style={[s.copy, { color: C.primary }]}>{key === 'privacy' ? 'Privacy policy' : key === 'terms' ? 'Terms of use' : 'Manage Apple subscriptions'}</Text></TouchableOpacity>)}
     </ScrollView>
+    {celebrating ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+      {!reducedMotion ? Array.from({ length: 22 }, (_, index) => <Animated.View key={index} accessible={false}
+        entering={FadeInDown.delay(index * 43).duration(520)} exiting={FadeOutDown.duration(460)}
+        style={{ position: 'absolute', top: `${(index * 31) % 73 + 8}%`, left: `${(index * 47) % 92 + 4}%`,
+          width: 5, height: 9, borderRadius: 2, transform: [{ rotate: `${index * 21}deg` }],
+          backgroundColor: [C.primary, C.warning, C.positive][index % 3] }} />) : null}
+      <View style={[s.status, { backgroundColor: C.card, borderColor: C.primary, margin: 24, padding: 20, alignItems: 'center' }]}>
+        <Ionicons name="star" size={28} color={C.primary} />
+        <Text style={[s.benefitTitle, { color: C.text }]}>You are now a Pro subscriber</Text>
+      </View>
+    </View> : null}
   </View>;
 }
 const s = StyleSheet.create({

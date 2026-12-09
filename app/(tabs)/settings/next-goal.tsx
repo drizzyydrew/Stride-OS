@@ -53,20 +53,19 @@ export default function NextGoalScreen() {
       hasProgrammedBefore: !!(plan.programmingStartedAt || plan.goalBlockId || plan.activePresetGoal || plan.goalTitle),
       data: useOnboardingStore.getState().data, today: todayDateOnly() });
   });
-  const [primaryProfile, setPrimaryProfile] = useState<GoalProfileId>(() => GOAL_PROFILE_OPTIONS.find(goal => goal.value === params.focus)?.value ?? profileForLegacyGoal(setupDraft?.goalType ?? GOALS.find(goal => goal.value === params.focus)?.value ?? 'general_running'));
-  const [supportingProfiles, setSupportingProfiles] = useState<GoalProfileId[]>(() => (setupDraft?.secondaryGoalTypes ?? []).map(profileForLegacyGoal));
+  const [primaryProfile, setPrimaryProfile] = useState<GoalProfileId>(() => GOAL_PROFILE_OPTIONS.find(goal => goal.value === params.focus)?.value ?? setupDraft?.goalIntent?.priorities[0] ?? profileForLegacyGoal(setupDraft?.goalType ?? GOALS.find(goal => goal.value === params.focus)?.value ?? 'general_running'));
+  const [supportingProfiles, setSupportingProfiles] = useState<GoalProfileId[]>(() => setupDraft?.goalIntent?.priorities.slice(1) ?? (setupDraft?.secondaryGoalTypes ?? []).map(profileForLegacyGoal));
   const [season, setSeason] = useState<NonNullable<GoalIntent['season']>>('general');
   const [hasEvent, setHasEvent] = useState<'no' | 'yes'>('no');
   const [eventName, setEventName] = useState('');
   const [eventDate, setEventDate] = useState(() => addDaysToDateOnly(todayDateOnly(), 55));
-  const intent: GoalIntent = { version: 1, priorities: [primaryProfile, ...supportingProfiles.filter(profile => profile !== primaryProfile)].slice(0, 3), season,
-    ...(hasEvent === 'yes' && primaryProfile !== 'race_prep' ? { eventDate, eventName } : {}) };
   const [title, setTitle] = useState(setupDraft?.title ?? '');
   const [raceName, setRaceName] = useState(setupDraft?.raceName ?? '');
   const [distance, setDistance] = useState<RaceDistance>(setupDraft?.distance ?? '5k');
   const [priority, setPriority] = useState<RacePriority>(setupDraft?.priority ?? 'A');
   const [dateMode, setDateMode] = useState<'duration' | 'date'>('duration');
   const [weeks, setWeeks] = useState('8');
+  const [modifyDuration, setModifyDuration] = useState(false);
   const [endDate, setEndDate] = useState(() => addDaysToDateOnly(todayDateOnly(), 55));
   const [raceDate, setRaceDate] = useState(() => setupDraft?.raceDate ?? addDaysToDateOnly(todayDateOnly(), 56));
   const [busy, setBusy] = useState<'save' | 'skip' | null>(null);
@@ -74,7 +73,10 @@ export default function NextGoalScreen() {
   const inFlight = useRef(false);
   const ready = lifecycle.status === 'ready' && lifecycle.isDefaultAthlete;
   const selectedGoalType = legacyGoalForProfile(primaryProfile);
-  const isRace = primaryProfile === 'race_prep';
+  const isRace = primaryProfile === 'race_prep' || supportingProfiles.includes('race_prep');
+  const intent: GoalIntent = { version: 1, priorities: [primaryProfile, ...supportingProfiles.filter(profile => profile !== primaryProfile)].slice(0, 3), season,
+    ...(isRace ? { eventDate: raceDate, eventName: raceName.trim() }
+      : hasEvent === 'yes' ? { eventDate, eventName } : {}) };
   useEffect(() => {
     if (!params.repeatArchiveId || repeatLoaded.current || !ready) return;
     const lease = captureOwnerLease();
@@ -160,12 +162,14 @@ export default function NextGoalScreen() {
             ]} />
             <StrideDateField label="Race date" value={raceDate} onChange={setRaceDate} minDate={todayDateOnly()} disabled={!ready || !!busy} />
           </> : <>
-            <GoalPicker label="Block length" value={dateMode} onChange={setDateMode} disabled={!ready || !!busy}
-              options={[{ value: 'duration', label: 'Number of weeks' }, { value: 'date', label: 'Choose an end date' }]} />
-            {dateMode === 'duration' ? <>
-              <GoalField label="Duration in weeks · 1–104" value={weeks} onChange={setWeeks} numeric disabled={!ready || !!busy} />
-              <GoalMessage>End date: {goalDate(plannedEnd)}</GoalMessage>
-            </> : <StrideDateField label="Block end date" value={endDate} onChange={setEndDate} minDate={todayDateOnly()} disabled={!ready || !!busy} />}
+            <GoalAction secondary label={modifyDuration ? 'Done adjusting duration' : 'Modify block length'} onPress={() => setModifyDuration(value => !value)} />
+            {modifyDuration ? <>
+              <GoalPicker label="Block length" value={dateMode} onChange={setDateMode} disabled={!ready || !!busy}
+                options={[{ value: 'duration', label: 'Number of weeks' }, { value: 'date', label: 'Choose an end date' }]} />
+              {dateMode === 'duration'
+                ? <GoalField label="Duration in weeks · 1–104" value={weeks} onChange={setWeeks} numeric disabled={!ready || !!busy} />
+                : <StrideDateField label="Block end date" value={endDate} onChange={setEndDate} minDate={todayDateOnly()} disabled={!ready || !!busy} />}
+            </> : <GoalMessage>{dateMode === 'duration' ? `${weeks} weeks · ` : ''}Ends {goalDate(plannedEnd)}</GoalMessage>}
           </>}
           {!isRace ? <>
             <GoalPicker label="Preparing for a specific event?" value={hasEvent} onChange={setHasEvent} disabled={!ready || !!busy} options={[

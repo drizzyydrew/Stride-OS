@@ -31,16 +31,17 @@ export default function CrossTrainingOnboardingScreen() {
         typicalDurationMinutes: 45,
         experienceLevel: 'some_experience',
         use: 'either',
-        seasonalMonths: activityType.includes('skiing') ? [1, 2, 3, 11, 12] : undefined,
+        seasonalMonths: (activityType.includes('skiing') || activityType === 'ski_touring') ? [1, 2, 3, 11, 12] : undefined,
       });
     }
   }
 
   return (
     <OnboardingShell
-      step={10}
-      title="Would you like cross-training included in your program?"
-      subtitle="Choose only what you actually use. You can change these preferences later."
+      step={10} displayStep={14}
+      title="Do you do other activities?"
+      subtitle="Cross-training is activity like biking, swimming, or ski touring alongside your main workouts."
+      showSkip onSkip={() => router.push('/onboarding/complete')}
       onNext={() => router.push('/onboarding/complete')}
       onBack={() => router.back()}
     >

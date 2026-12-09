@@ -35,10 +35,11 @@ export default function AvailabilityScreen() {
 
   return (
     <OnboardingShell
-      step={6}
+      step={6} displayStep={9}
       title="Training availability"
       subtitle="Which days can you run? We'll schedule around your life."
-      onNext={handleNext}
+      onNext={handleNext} nextEnabled={days.length >= sessions}
+      showSkip onSkip={() => router.push('/onboarding/strength')}
       onBack={() => router.back()}
     >
       {/* Day picker */}
@@ -65,7 +66,7 @@ export default function AvailabilityScreen() {
       <View style={s.section}>
         <Text style={s.label}>TARGET SESSIONS / WEEK</Text>
         <View style={s.stepRow}>
-          <Pressable style={s.btn} onPress={() => setSessions(v => Math.max(2, v - 1))}>
+          <Pressable style={s.btn} onPress={() => setSessions(v => Math.max(1, v - 1))}>
             <Text style={s.btnTxt}>−</Text>
           </Pressable>
           <View style={s.sessionInfo}>
@@ -81,7 +82,7 @@ export default function AvailabilityScreen() {
       <Text style={s.note}>
         {days.length} days selected · {sessions} planned sessions.
         {days.length < sessions
-          ? '\n⚠ Consider adding more days or reducing target sessions.'
+          ? '\nChoose another training day or lower your session target to continue.'
           : ''}
       </Text>
     </OnboardingShell>

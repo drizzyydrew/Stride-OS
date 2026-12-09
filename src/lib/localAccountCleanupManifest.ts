@@ -1,7 +1,7 @@
 // Single-device stores belong to the verified local data owner. Never use clear()
 // or delete another owner's explicitly scoped records.
 export const ACCOUNT_DATA_KEYS = [
-  'achievement-store', 'action-plan-store', 'active-activity-store', 'active-indoor-ride-store-v1',
+  'achievement-store', 'apple-health-restore-pending', 'action-plan-store', 'active-activity-store', 'active-indoor-ride-store-v1',
   'active-run-store-v1', 'active-strength-session-v1', 'activity-store', 'adaptation-store',
   'assessment-store', 'athlete-store', 'beginner-plan-store', 'checkin-store', 'custom-workout-store',
   'exercise-store', 'feature-tour-store', 'gear-store', 'hydration-planner-inputs', 'integrations-store',

@@ -1,19 +1,20 @@
 import ProfileChecklist from '../../../src/components/onboarding/ProfileChecklist';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { usePageSafeAreaInsets as useSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { LAYOUT } from '../../../src/constants/layout';
+import { healthRestoreSnapshot, loadHealthRestoreStatus, subscribeHealthRestore } from '../../../src/lib/healthRestoreJob';
+import ListRow from '../../../src/components/ui/ListRow';
 import { useColors } from '../../../src/theme/useColors';
 import ScreenHeader from '../../../src/components/layout/ScreenHeader';
 import { experienceModeAllows, useExperienceMode } from '../../../src/hooks/useExperienceMode';
 import { useScheduledSessions } from '../../../src/hooks/useScheduledSessions';
 import { useWeekPlan } from '../../../src/hooks/useWeekPlan';
 import type { ExperienceMode } from '../../../src/store/settingsStore';
-import { useActivityStore } from '../../../src/store/activityStore';
-import { useAchievementStore } from '../../../src/store/achievementStore';
+import { useAchievementEvidence } from '../../../src/hooks/useAchievementEvidence';
 import { evaluateAchievementAwards, HEALTHY_ACHIEVEMENTS } from '../../../src/utils/achievements';
 
 type NavItem = {
@@ -78,8 +79,9 @@ export default function MoreScreen() {
   const C = useColors();
   const experienceMode = useExperienceMode();
   const visibleItems = ITEMS.filter(item => !item.minMode || experienceModeAllows(experienceMode, item.minMode));
-  const activities = useActivityStore(state => state.activities);
-  const awarded = useAchievementStore(state => state.awarded);
+  const { activities, awarded } = useAchievementEvidence();
+  const restore = useSyncExternalStore(subscribeHealthRestore, healthRestoreSnapshot);
+  useEffect(() => { void loadHealthRestoreStatus().catch(() => {}); }, []);
   const weekPlan = useWeekPlan();
   const { weekSessions } = useScheduledSessions(weekPlan);
   const earnedAwards = useMemo(
@@ -101,6 +103,11 @@ export default function MoreScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
+        {restore.status === 'running' || restore.status === 'paused' || restore.status === 'error' ? (
+          <ListRow title={restore.status === 'running' ? 'Apple Health restore' : 'Resume Apple Health restore'}
+            subtitle={restore.progress ?? restore.message} showChevron
+            onPress={() => router.push({ pathname: '/(tabs)/settings/details', params: { topic: 'backup' } })} />
+        ) : null}
         <ProfileChecklist />
         <View style={s.grid}>
           {visibleItems.map(item => (

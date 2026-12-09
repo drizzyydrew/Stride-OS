@@ -8,7 +8,6 @@ import { colors }  from '../../src/theme/colors';
 import { spacing } from '../../src/theme/spacing';
 import { FontSize, FontWeight, Radius } from '../../src/theme/tokens';
 import type { StrengthLevel } from '../../src/store/onboardingStore';
-import StrengthSessionFit, { type StrengthSessionFitValue } from '../../src/components/strength/StrengthSessionFit';
 import { saveStrengthFitDraft } from '../../src/utils/strengthSessionFit';
 import { captureOwnerLease, ownerLeaseIsCurrent } from '../../src/lib/localDataOwner';
 
@@ -45,10 +44,8 @@ const STRENGTH_OPTIONS: {
 ];
 
 export default function StrengthScreen() {
-  const { data, updateData } = useOnboardingStore();
+  const { data } = useOnboardingStore();
   const [level, setLevel] = useState<StrengthLevel>(data.strengthLevel);
-  const [fit, setFit] = useState<StrengthSessionFitValue>({ strengthLevel: data.strengthLevel,
-    strengthSessionMinutes: data.strengthSessionMinutes, strengthEquipment: data.strengthEquipment });
   const [ready, setReady] = useState(() => useOnboardingStore.persist.hasHydrated());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -60,7 +57,6 @@ export default function StrengthScreen() {
     const hydrateDraft = () => {
       const saved = useOnboardingStore.getState().data;
       setLevel(saved.strengthLevel);
-      setFit({ strengthLevel: saved.strengthLevel, strengthSessionMinutes: saved.strengthSessionMinutes, strengthEquipment: saved.strengthEquipment });
       setReady(true);
     };
     const finished = useOnboardingStore.persist.onFinishHydration(hydrateDraft);
@@ -74,21 +70,21 @@ export default function StrengthScreen() {
     busy.current = true; setSaving(true); setError('');
     const lease = captureOwnerLease();
     try {
-      await saveStrengthFitDraft({ ...fit, strengthLevel: level }, {
+      await saveStrengthFitDraft({ strengthLevel: level, strengthSessionMinutes: data.strengthSessionMinutes, strengthEquipment: data.strengthEquipment }, {
         ready: () => useOnboardingStore.persist.hasHydrated(), capture: () => lease,
         isCurrent: current => ownerLeaseIsCurrent(current), write: draft => {
           if (!lease) throw new Error('Profile is not ready');
           return saveStrengthPlanningPreferences(draft, lease);
         },
       });
-      if (mounted.current && ownerLeaseIsCurrent(lease)) router.push('/onboarding/injury');
+      if (mounted.current && ownerLeaseIsCurrent(lease)) router.push('/onboarding/workout-fit');
     } catch { if (mounted.current) setError('Could not save your choices. They are still here—please try again.'); }
     finally { busy.current = false; if (mounted.current) setSaving(false); }
   }
 
   return (
     <OnboardingShell
-      step={7}
+      step={7} displayStep={10} showSkip onSkip={() => router.push('/onboarding/workout-fit')}
       title="Strength background"
       subtitle="Helps us balance running load with strength work safely."
       onNext={handleNext}
@@ -120,7 +116,6 @@ export default function StrengthScreen() {
         })}
       </View>
 
-      <StrengthSessionFit value={{ ...fit, strengthLevel: level }} disabled={saving} onChange={patch => setFit(previous => ({ ...previous, ...patch }))} />
       <Text style={s.note}>Running and lifting experience are used separately. You can update these choices in Profile → Training Availability.</Text>
       </>}
       {error ? <Text accessibilityRole="alert" style={[s.note, { color: colors.critical }]}>{error}</Text> : null}

@@ -1,13 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Alert, Image, Platform, Pressable, StyleSheet, Text } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import Animated, { FadeInDown, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSequence, withTiming } from 'react-native-reanimated';
-import { SvgXml } from 'react-native-svg';
+import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
+import { Ionicons } from '@expo/vector-icons';
 import OnboardingShell from '../../src/components/onboarding/OnboardingShell';
-import { CAMERA_BLINK, CAMERA_SMILE } from '../../src/components/onboarding/onboardingIllustrations';
 import { prepareProfilePhoto, ProfilePhotoSizeError } from '../../src/lib/profilePhoto';
 import { captureOwnerLease, ownerLeaseIsCurrent } from '../../src/lib/localDataOwner';
 import { useOnboardingStore } from '../../src/store/onboardingStore';
@@ -17,12 +16,6 @@ export default function OnboardingPhotoScreen() {
   const [lease] = useState(captureOwnerLease);
   const [picking, setPicking] = useState(false);
   const uri = useOnboardingStore(s => s.data.profilePhotoUri);
-  const reduceMotion = useReducedMotion();
-  const blink = useSharedValue(0);
-  useEffect(() => {
-    if (!reduceMotion && !uri) blink.value = withDelay(870, withSequence(withTiming(1, { duration: 75 }), withTiming(0, { duration: 120 })));
-  }, [blink, reduceMotion, uri]);
-  const blinkStyle = useAnimatedStyle(() => ({ opacity: blink.value }));
   const quick = entry === 'track';
   function advance() {
     if (!ownerLeaseIsCurrent(lease)) return;
@@ -70,15 +63,12 @@ export default function OnboardingPhotoScreen() {
       { text: 'Cancel', style: 'cancel' },
     ]);
   }
-  return <OnboardingShell step={1} displayStep={3} quickStart={quick} title="Put a face to your pace."
+  return <OnboardingShell step={1} displayStep={quick ? 3 : 4} quickStart={quick} title="Put a face to your pace."
     subtitle="Add a photo now or come back in Profile." onBack={() => router.back()} onNext={advance} showSkip onSkip={advance} nextEnabled={!picking}>
     <Animated.View entering={FadeInDown.duration(320).reduceMotion(ReduceMotion.System)} style={styles.picture}>
       <Pressable accessibilityRole="button" accessibilityLabel={uri ? 'Change profile photo' : 'Add a profile photo'}
         style={styles.press} onPress={openPicker} disabled={picking}>
-        {uri ? <Image source={{ uri }} style={styles.image} resizeMode="cover" /> : <>
-          <SvgXml xml={CAMERA_SMILE} width={107} height={107} />
-          <Animated.View style={[styles.blink, blinkStyle]} pointerEvents="none"><SvgXml xml={CAMERA_BLINK} width={107} height={107} /></Animated.View>
-        </>}
+        {uri ? <Image source={{ uri }} style={styles.image} resizeMode="cover" /> : <Ionicons name="camera-outline" size={78} color="#dcc0a7" /> }
         <Text style={styles.plus}>+</Text>
       </Pressable>
     </Animated.View>
@@ -92,6 +82,5 @@ const styles = StyleSheet.create({
   image: { width: '92%', height: '92%', borderRadius: 29 },
   plus: { position: 'absolute', bottom: 4, right: 4, width: 42, height: 42, borderRadius: 21, textAlign: 'center', lineHeight: 42,
     fontSize: 24, color: '#232c22', backgroundColor: '#bfd0b0', fontWeight: '700' },
-  blink: { position: 'absolute', width: 107, height: 107, backgroundColor: '#28251e' },
   note: { textAlign: 'center', color: '#a89b8d' },
 });

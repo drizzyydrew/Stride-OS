@@ -13,53 +13,32 @@ const STYLE_OPTIONS: {
   key:    TrainingStyle;
   label:  string;
   desc:   string;
-  detail: string;
 }[] = [
-  {
-    key:    'polarized',
-    label:  'Polarized',
-    desc:   '80% easy, 20% hard — no moderate zone',
-    detail: 'Based on Seiler research. Most aerobic work at easy pace; quality sessions at VO₂ max. Avoids the "grey zone" trap.',
-  },
-  {
-    key:    'threshold',
-    label:  'Threshold',
-    desc:   'Regular tempo and lactate threshold work',
-    detail: 'Higher proportion of moderate-to-hard steady efforts. Common in 5K–10K specialists and coached programs.',
-  },
-  {
-    key:    'mixed',
-    label:  'Mixed / Pyramid',
-    desc:   'Balanced across easy, moderate, and hard',
-    detail: 'Blends all intensities. Most accessible for intermediate runners. Adapts well to life and schedule variability.',
-  },
-  {
-    key:    'base_only',
-    label:  'Aerobic Base',
-    desc:   'Easy aerobic mileage only — no hard work',
-    detail: 'For rebuilding fitness, early-phase training, or low-stress seasons. Ideal for return-to-running or health focus.',
-  },
+  { key: 'base_only', label: 'Easy and steady', desc: 'Keep the effort comfortable.' },
+  { key: 'polarized', label: 'Mostly easy, some hard', desc: 'Keep most days easy and save hard efforts for a few sessions.' },
+  { key: 'threshold', label: 'Steady hard efforts', desc: 'Practice holding a challenging pace.' },
+  { key: 'mixed', label: 'A mix of efforts', desc: 'Blend easy, moderate, and hard sessions.' },
 ];
 
 export default function StyleScreen() {
   const { data, updateData } = useOnboardingStore();
-  const [style, setStyle] = useState<TrainingStyle>(data.trainingStyle);
+  const [style, setStyle] = useState<TrainingStyle | 'default'>(data.trainingStyle);
 
   function handleNext() {
-    updateData({ trainingStyle: style });
+    updateData({ trainingStyle: style === 'default' ? 'mixed' : style });
     router.push('/onboarding/cross-training' as never);
   }
 
   return (
     <OnboardingShell
-      step={9}
-      title="Training philosophy"
-      subtitle="How should your weekly runs be distributed? This shapes intensity balance."
+      step={9} displayStep={13}
+      title="How do you like to train?"
+      showSkip onSkip={() => router.push('/onboarding/cross-training')}
       onNext={handleNext}
       onBack={() => router.back()}
     >
       <View style={s.options}>
-        {STYLE_OPTIONS.map(opt => {
+        {[...STYLE_OPTIONS, { key: 'default' as const, label: 'Dude, I don’t know', desc: 'Use the standard mix and start at your level.' }].map(opt => {
           const active = style === opt.key;
           return (
             <Pressable
@@ -74,18 +53,11 @@ export default function StyleScreen() {
                   <Text style={s.desc}>{opt.desc}</Text>
                 </View>
               </View>
-              {active && (
-                <Text style={s.detail}>{opt.detail}</Text>
-              )}
             </Pressable>
           );
         })}
       </View>
 
-      <Text style={s.note}>
-        StrideOS will calibrate the proportion of easy, moderate, and quality sessions to match
-        your chosen philosophy. You can switch styles anytime from Profile.
-      </Text>
     </OnboardingShell>
   );
 }

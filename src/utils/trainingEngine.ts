@@ -39,6 +39,8 @@ import {
   parseYMD,
   addDays,
 } from './calendarEngine';
+import { resizeRunningEasyWorkout } from './training/runningVolume';
+import { estimateStrengthSessionMinutes, fitStrengthSessionToTime } from './strengthDesign';
 import { plannedStrengthWorkingSets } from './goalProfileProgramming';
 import { intentAllowsRunningQuality } from './goalIntent';
 import { trainingGoalBlend } from './trainingGoals';
@@ -115,7 +117,14 @@ export type EngineInput = {
 
   // ── Strength history (from strengthStore) ────────────────────────────────────
   strengthHistory: StrengthLogRecord[];
-  runningHistory?: import('../types/training').CompletedWorkoutRecord[];
+  runningHistory?: WorkoutEngineInput['runningHistory'];
+  importedRunActivities?: WorkoutEngineInput['importedRunActivities'];
+  longestRunLastSixMonthsMiles?: number;
+  recentLongRunConfidence?: number;
+  weekdayWorkoutMinutes?: number;
+  weekendWorkoutMinutes?: number;
+  workoutMinutesByDay?: Partial<Record<TrainingDay, number>>;
+  runningDistanceReportedAt?: number;
 
   // ── Environment (optional) ─────────────────────────────────────────────────
   temperatureCelsius?: number;
@@ -295,6 +304,10 @@ export function buildWeekPlan(input: EngineInput): WeekPlan {
     goalIntent: input.goalIntent,
     goalScopeId: input.goalScopeId,
     runningHistory: input.runningHistory,
+    importedRunActivities: input.importedRunActivities,
+    longestRunLastSixMonthsMiles: input.longestRunLastSixMonthsMiles,
+    recentLongRunConfidence: input.recentLongRunConfidence,
+    runningDistanceReportedAt: input.runningDistanceReportedAt,
     referenceDate: macroWeek.startDate,
     raceDistance: input.goalType === 'race_prep' && input.programStartDate ? pickTargetRace(input.races, input.programStartDate)?.distance : undefined,
     calibration:            input.calibration,
@@ -497,6 +510,44 @@ export function buildWeekPlan(input: EngineInput): WeekPlan {
       richWeek = { ...richWeek, workouts, weekScore: computeWeekScore(workouts), progressionNote: `${richWeek.progressionNote} ${guarded.notes.join(' ')}` };
     }
     adaptations.push(...guarded.notes);
+  }
+  if (!input.activeBeginnerPlan && (input.weekdayWorkoutMinutes || input.weekendWorkoutMinutes || input.workoutMinutesByDay)) {
+    const weekdays: TrainingDay[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const adjustedRuns = new Map<string, RichWorkout>();
+    const adjustedLifts = new Map<string, StrengthWeek['sessions'][number]>();
+    for (const [date, entries] of calendarMap) {
+      const dayIndex = parseYMD(date).getDay();
+      const day = weekdays[dayIndex]!;
+      const minutes = input.workoutMinutesByDay?.[day] ?? (dayIndex === 0 || dayIndex === 6 ? input.weekendWorkoutMinutes : input.weekdayWorkoutMinutes);
+      if (!Number.isFinite(minutes) || minutes! < 15 || minutes! > 120 || date < todayYMD) continue;
+      calendarMap.set(date, entries.map(entry => {
+        if (entry.completed || entry.missed || entry.status === 'in_progress') return entry;
+        const run = richWeek.workouts.find(workout => workout.id === entry.workout?.id);
+        if (run && run.id !== input.activeRunningWorkoutId && run.durationMinutes > minutes! &&
+            entry.type !== 'race') {
+          const workout = resizeRunningEasyWorkout(run, minutes!, input.calibration !== null, 'Fits your available workout time.');
+          adjustedRuns.set(run.id, workout);
+          return { ...entry, workout, label: workout.title };
+        }
+        const lift = entry.session;
+        if (lift && lift.id !== input.activeStrengthSessionId && lift.targetDuration > minutes!) {
+          const exercises = fitStrengthSessionToTime(lift.exercises, minutes!);
+          if (!exercises.length) return entry;
+          const session = { ...lift, exercises, targetDuration: estimateStrengthSessionMinutes(exercises) };
+          adjustedLifts.set(lift.id, session);
+          return { ...entry, session };
+        }
+        return entry;
+      }));
+    }
+    if (adjustedRuns.size) {
+      const workouts = richWeek.workouts.map(workout => adjustedRuns.get(workout.id) ?? workout);
+      richWeek = { ...richWeek, workouts, weekScore: computeWeekScore(workouts) };
+    }
+    if (adjustedLifts.size) {
+      const sessions = strengthWeek.sessions.map(session => adjustedLifts.get(session.id) ?? session);
+      strengthWeek = { ...strengthWeek, sessions, weeklyVolumeSets: plannedStrengthWorkingSets(sessions, input.goalIntent) };
+    }
   }
   const reconciled = reconcileMissedSessions({ calendarMap, todayYMD });
   calendarMap = reconciled.calendarMap;

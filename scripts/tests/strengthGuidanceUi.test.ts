@@ -38,6 +38,8 @@ function load(filename: string, extra: Record<string, unknown> = {}) {
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     '../../../src/components/layout/PageSafeAreaView': 'SafeAreaView',
     '../../../src/components/layout/ScreenHeader': 'ScreenHeader',
+    '../../../src/components/ui/ChoiceDisclosure': { __esModule: true, default: 'ChoiceDisclosure' },
+    '../../../src/components/ui/PickerWheel': { __esModule: true, default: 'PickerWheel' },
     '../../../src/components/layout/NavigationEscape': { useFixedBackAction() {} },
     '../../store/themeStore': { useThemeMode: () => 'dark' }, '../../theme/useColors': { useColors: () => ({}) },
     '../../../src/store/themeStore': { useThemeMode: () => 'dark' }, '../../../src/theme/useColors': { useColors: () => ({}) },

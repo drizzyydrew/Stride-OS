@@ -7,6 +7,7 @@ import ts from 'typescript';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { LocalDataOwner } from '../../src/lib/localDataOwner';
+import * as eligibility from '../../src/utils/achievementEligibility';
 import * as planner from '../../src/utils/racePrAwards';
 import { createAccountStorageBarrier } from '../../src/lib/localAccountCleanup';
 import type { RacePR } from '../../src/types/athlete';
@@ -61,6 +62,9 @@ async function harness(existing?: Map<string, string>) {
     './localDataOwner': { ownerLeaseIsCurrent: (lease: Parameters<LocalDataOwner['isCurrent']>[0]) => owner.isCurrent(lease) },
     '../store/persistStorage': { getAppStorage: () => storage },
     '../store/achievementStore': { useAchievementStore: awards },
+    '../store/authStore': { useAuthStore: { getState: () => ({ user: { created_at: '2026-11-01T16:00:00Z' } }) } },
+    '../store/activityStore': { useActivityStore: { getState: () => ({ activities: [] }) } },
+    '../utils/achievementEligibility': eligibility,
     '../store/profileStore': { useProfileStore: { getState: () => state } }, '../utils/racePrAwards': planner,
   }, Clock);
   const reconcile = (records = state.profiles.athlete_default.racePRs, now = NOW) => {

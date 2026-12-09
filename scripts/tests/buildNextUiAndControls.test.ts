@@ -19,7 +19,7 @@ test('user-facing date helpers display MM/DD/YYYY and store ISO without timezone
 });
 
 test('onboarding date and PR inputs use picker sheets instead of free-text ISO or steppers', () => {
-  const goal = readFileSync('app/onboarding/goal.tsx', 'utf8');
+  const goal = readFileSync('app/onboarding/goal-details.tsx', 'utf8');
   const race = readFileSync('app/onboarding/race.tsx', 'utf8');
 
   assert.match(goal, /StrideDateField/);

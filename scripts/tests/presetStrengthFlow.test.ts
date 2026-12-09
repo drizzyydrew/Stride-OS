@@ -21,8 +21,10 @@ test('preset workouts use detail, persistent active-session, completion, history
   const completion = read('app/(tabs)/strength/preset-complete.tsx');
   const activeStore = read('src/store/activeStrengthSessionStore.ts');
   const presets = library.slice(library.indexOf('function PresetsTabContent'), library.indexOf('const presetStyles'));
-  assert.match(presets, /useState<'recommended' \| 'all'>\('recommended'\)/);
+  assert.match(presets, /useState<'recommended' \| 'all'>\(mobilityFirst \? 'all' : 'recommended'\)/);
   assert.match(presets, /accessibilityRole="tablist"[\s\S]*renderPresetRow\(featured, true\)[\s\S]*<WorkoutLibraryFilters[\s\S]*catalog\.map/);
+  assert.match(presets, /label: 'Mobility'/);
+  assert.match(presets, /mobility\.map\(workout => renderPresetRow/);
   assert.match(presets, /featured \? filteredPresets\.filter\(workout => workout\.id !== featured\.id\)/);
   assert.match(presets, /router\.push\(\{ pathname: '\/\(tabs\)\/strength\/preset\/\[id\]'/);
   assert.doesNotMatch(presets, /RECOMMENDED FOR YOU|ALL PRESETS|Choose a ready-made session/);

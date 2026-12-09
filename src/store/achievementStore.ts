@@ -15,6 +15,8 @@ export type AwardedAchievement = {
 
 type AchievementStore = {
   awarded: AwardedAchievement[];
+  eligibleSince?: number;
+  applyEligibility: (since: number, revoked: ReadonlySet<AchievementId>, verified: readonly Omit<AwardedAchievement, 'awardedAt'>[]) => void;
   unlockQueue: AwardedAchievement[];
   recordAwards: (ids: (AchievementId | Omit<AwardedAchievement, 'awardedAt'> | AwardedAchievement)[], awardedAt?: number) => void;
   publishRacePrAwards: (owned: AwardedAchievement[], notifications: AwardedAchievement[], current: () => boolean) => Promise<void>;
@@ -26,6 +28,19 @@ export const useAchievementStore = create<AchievementStore>()(
   persist(
     set => ({
       awarded: [],
+      applyEligibility: (since, revoked, verified) => set(state => {
+        if (state.eligibleSince === since && !revoked.size) return state;
+        const validEvidence = new Map(verified.map(award => [award.id, award]));
+        return {
+          eligibleSince: since,
+          awarded: state.awarded.flatMap(award => {
+            if (!revoked.has(award.id)) return [award];
+            const corrected = validEvidence.get(award.id);
+            return corrected ? [{ ...corrected, awardedAt: Math.max(award.awardedAt, since) }] : [];
+          }),
+          unlockQueue: state.unlockQueue.filter(award => !revoked.has(award.id)),
+        };
+      }),
       unlockQueue: [],
       recordAwards: (ids, awardedAt = Date.now()) => set(state => {
         const existing = new Set(state.awarded.map(item => item.id));
@@ -64,7 +79,7 @@ export const useAchievementStore = create<AchievementStore>()(
       name: 'achievement-store',
       version: 1,
       storage: createAppJSONStorage(),
-      partialize: state => ({ awarded: state.awarded }),
+      partialize: state => ({ awarded: state.awarded, eligibleSince: state.eligibleSince }),
       merge: (persisted, current) => {
         const saved = persisted as Partial<AchievementStore> | undefined;
         return { ...current, ...saved, awarded: saved?.awarded ?? [], unlockQueue: [] };

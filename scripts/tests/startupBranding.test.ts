@@ -51,7 +51,7 @@ test('native splash uses the brand and yields once the fonts settle', () => {
   assert.equal(cfg.dark?.backgroundColor, '#11100F');
 
   const layout = read('app/_layout.tsx');
-  assert.match(layout, /if \(loaded \|\| error\) \{\s*SplashScreen\.hideAsync\(\)/);
+  assert.match(layout, /if \(loaded \|\| error\) (?:\{\s*)?(?:void )?SplashScreen\.hideAsync\(\)/);
   assert.doesNotMatch(layout, /showBrandSplash|SPLASH_IMAGE_WIDTH/);
 
   // The startup asset actually exists and gets bundled.

@@ -10,6 +10,7 @@ import { useWeekPlan } from '../../../src/hooks/useWeekPlan';
 import { useScheduledSessions } from '../../../src/hooks/useScheduledSessions';
 import { activityTypeFromScheduledSession } from '../../../src/utils/activityCompletion';
 import { displayLabel } from '../../../src/utils/displayLabels';
+import { parseYMD, toYMD } from '../../../src/utils/calendarEngine';
 import { canStartScheduledWorkout, scheduledWorkoutSetup, scheduledWorkoutStatus, scheduledWorkoutSummary } from '../../../src/utils/todayTraining';
 import { TrainingBrief, TrainingBriefAction, TrainingBriefLink, trainingIcon } from '../../../src/components/today/training-brief';
 import { useScheduledSessionSelectionStore } from '../../../src/store/scheduledSessionSelectionStore';
@@ -71,12 +72,21 @@ function StrengthMainSet({ session }: { session: StrengthSession }) {
 export default function ScheduledWorkoutDetailScreen() {
   const C = useColors();
   const router = useRouter();
-  const { scheduledSessionId } = useLocalSearchParams<{ scheduledSessionId?: string }>();
+  const { scheduledSessionId, projectedDate, projectedTitle } = useLocalSearchParams<{
+    scheduledSessionId?: string;
+    projectedDate?: string;
+    projectedTitle?: string;
+  }>();
   const weekPlan = useWeekPlan();
   const scheduled = useScheduledSessions(weekPlan);
   const selectForDate = useScheduledSessionSelectionStore(state => state.selectForDate);
   const units = useSettingsStore(state => state.units);
   const session = scheduledSessionId ? scheduled.getSessionById(scheduledSessionId) : null;
+  const projectionDate = typeof projectedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(projectedDate)
+    ? parseYMD(projectedDate) : null;
+  const projected = !scheduledSessionId && typeof projectedTitle === 'string' && projectedTitle.trim()
+    && projectionDate && toYMD(projectionDate) === projectedDate
+    ? { title: projectedTitle, date: projectionDate } : null;
   const workout = session?.richWorkout ?? null;
   const strength = session?.strengthSession;
   const hasStrengthExercises = !!strength?.exercises.length;
@@ -127,7 +137,15 @@ export default function ScheduledWorkoutDetailScreen() {
         router.canGoBack() ? router.back() : router.navigate('/(tabs)/dashboard')}
         right={session ? <InfoButton term={workout?.type ?? session.activityType} /> : undefined} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {!session ? (
+        {projected ? (
+          <TrainingBrief
+            label="Training plan · Preview"
+            title={projected.title}
+            meta={projected.date.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}
+            note="Workout details will be available in the scheduled week."
+            icon="calendar-outline"
+          />
+        ) : !session ? (
           <TrainingBrief label="Training plan" title="Workout unavailable" icon="calendar-outline"
             meta="This workout is no longer in the current plan. Check Calendar for the latest schedule.">
             <TrainingBriefAction label="Open calendar" onPress={() => router.navigate('/(tabs)/calendar')} />

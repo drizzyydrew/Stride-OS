@@ -43,6 +43,10 @@ export default function AchievementDetailScreen() {
 
   function goBack() {
     setSharePanel(null);
+    if (from === 'collection' && router.canGoBack()) {
+      router.back();
+      return;
+    }
     router.navigate((from === 'collection' ? '/(tabs)/more/achievement-collection' : '/(tabs)/more/achievements') as never);
   }
 

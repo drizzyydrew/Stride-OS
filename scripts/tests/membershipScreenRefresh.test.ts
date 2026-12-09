@@ -113,8 +113,10 @@ function membershipHarness(enabled = true, initiallyPro = false, source?: string
   const subscriptionStore = Object.assign((selector: (value: typeof access) => unknown) => selector(access), { getState: () => access });
   const mocks: Record<string, any> = {
     react,
+    'react-native-reanimated': { __esModule: true, default: { View: 'AnimatedView' }, useReducedMotion: () => true },
+    'expo-haptics': { notificationAsync: async () => undefined, NotificationFeedbackType: { Success: 'success' } },
     'react-native': { ActivityIndicator: 'ActivityIndicator', AppState: appState, ScrollView: 'ScrollView', Text: 'Text',
-      TouchableOpacity: 'TouchableOpacity', View: 'View', Linking: { openURL: async () => {} },
+      TouchableOpacity: 'TouchableOpacity', View: 'View', AccessibilityInfo: { announceForAccessibility() {} }, Linking: { openURL: async () => {} },
       StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 } },
     '@expo/ui': { Host: 'Host', Collapsible: 'Collapsible', Column: 'Column', Text: 'NativeText' },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-router': { router: { back() {}, push(route: unknown) { routes.push(route); } },
@@ -142,7 +144,7 @@ function membershipHarness(enabled = true, initiallyPro = false, source?: string
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
     jsxFactory: 'h', jsxFragmentFactory: 'Fragment', esModuleInterop: true,
   } }).outputText;
-  runInNewContext(code, { module, exports: module.exports, Error, Fragment: 'Fragment',
+  runInNewContext(code, { module, exports: module.exports, Error, setTimeout, clearTimeout, Fragment: 'Fragment',
     require: (id: string) => { assert.ok(id in mocks, `unexpected module ${id}`); return mocks[id]; },
     h: (type: string, props: any, ...children: any[]) => ({ type, props: props ?? {}, children: children.flat(Infinity) }) });
   const render = () => { cursor = 0; tree = module.exports.default(); for (const effect of effects.splice(0)) effect(); };
@@ -179,10 +181,10 @@ test('membership loads plans and access on focus and foreground without restorin
 
 test('same-owner active membership remains visible after reopening without Restore or another purchase', async () => {
   const h = membershipHarness(true, true); await h.ready();
-  assert.match(h.text(), /Your Pro subscription is active/); assert.equal(h.button('Subscribe for'), undefined);
+  assert.match(h.text(), /Your Pro membership is active/); assert.equal(h.button('Subscribe for'), undefined);
   assert.ok(h.button('Choose your training goal'));
   h.transition('background'); h.transition('active'); await h.ready();
-  assert.match(h.text(), /Your Pro subscription is active/); assert.equal(h.counts.restores, 0); assert.equal(h.counts.purchases, 0);
+  assert.match(h.text(), /Your Pro membership is active/); assert.equal(h.counts.restores, 0); assert.equal(h.counts.purchases, 0);
   assert.equal(h.events.filter(event => event.name === 'membership_access_confirmed').length, 0, 'automatic reads are not purchase conversions');
 });
 
@@ -213,19 +215,19 @@ for (const action of ['purchase', 'restore'] as const) {
     const h = membershipHarness(); await h.ready();
     h.refreshOutcome(async () => { h.access.isPro = false; h.access.error = 'Membership could not be verified'; });
     await start(h); assert.match(h.text(), /request finished, but Pro access could not be verified/);
-    assert.doesNotMatch(h.text(), /Your Pro subscription is active/); const before = h.counts;
+    assert.doesNotMatch(h.text(), /Your Pro membership is active/); const before = h.counts;
     h.refreshOutcome(async () => { h.access.error = null; h.access.isPro = true; });
     h.press('Retry membership check'); await tick(); h.render();
-    assert.match(h.text(), /Your Pro subscription is active/); assert.equal(h.counts.purchases, before.purchases);
+    assert.match(h.text(), /Your Pro membership is active/); assert.equal(h.counts.purchases, before.purchases);
     assert.equal(h.counts.restores, before.restores); assert.equal(h.counts.refreshes, before.refreshes + 1);
   });
   test(`${action} uses refreshed denied access instead of the SDK's earlier Pro result`, async () => {
     const h = membershipHarness(); h.refreshOutcome(async () => { h.access.isPro = false; });
     await start(h); assert.match(h.text(), /Pro access is not active in StrideOS/);
-    assert.doesNotMatch(h.text(), /Your Pro subscription is active/);
+    assert.doesNotMatch(h.text(), /Your Pro membership is active/);
   });
   test(`${action} confirms active only after same-owner verification succeeds`, async () => {
-    const h = membershipHarness(); await start(h); assert.match(h.text(), /Your Pro subscription is active/);
+    const h = membershipHarness(); await start(h); assert.match(h.text(), /Your Pro membership is active/);
     assert.equal(h.events.filter(event => event.name === 'membership_access_confirmed' && event.properties.source === action).length, 1);
   });
   test(`${action} cannot publish the old owner's outcome after owner change during verification`, async () => {

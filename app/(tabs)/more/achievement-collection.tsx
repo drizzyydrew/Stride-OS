@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import SafeAreaView, { usePageSafeAreaInsets } from '../../../src/components/layout/PageSafeAreaView';
 import ScreenHeader from '../../../src/components/layout/ScreenHeader';
 import AchievementTile from '../../../src/components/achievements/AchievementTile';
@@ -15,13 +15,16 @@ import {
 } from '../../../src/utils/achievementSystem';
 
 const FAMILY_FILTERS: Array<'all' | AchievementFamily> = [
-  'firsts', 'run_levels', 'strength', 'streaks', 'recovery', 'personal_records',
-  'lifetime_running', 'lifetime_cycling', 'weekly_distance', 'monthly_challenges',
-  'elevation', 'challenges', 'recent', 'all',
+  'all', 'elevation', 'recent', 'firsts', 'run_levels', 'strength', 'streaks', 'recovery',
+  'personal_records', 'lifetime_running', 'lifetime_cycling', 'weekly_distance', 'monthly_challenges', 'challenges',
 ];
 
 function canonicalListForFilter(achievements: readonly EvaluatedAchievement[], filter: 'all' | AchievementFamily): EvaluatedAchievement[] {
   const sorted = badgeFamilyPresentationRows(achievements, filter).sort((a, b) => {
+    if (filter === 'all') {
+      const featuredFamily = Number(b.family === 'elevation') - Number(a.family === 'elevation');
+      if (featuredFamily) return featuredFamily;
+    }
     const earnedDifference = Number(a.state === 'locked') - Number(b.state === 'locked');
     if (earnedDifference) return earnedDifference;
     if (filter === 'challenges' || filter === 'strength') return 0;
@@ -39,7 +42,8 @@ export default function AchievementCollectionScreen() {
   const insets = usePageSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
   const { achievements, units } = useAchievementCatalog();
-  const [filter, setFilter] = useState<'all' | AchievementFamily>('firsts');
+  const { family } = useLocalSearchParams<{ family?: string }>();
+  const [filter, setFilter] = useState<'all' | AchievementFamily>(family === 'elevation' ? 'elevation' : 'all');
   const badges = useMemo(() => canonicalListForFilter(achievements, filter), [achievements, filter]);
   const columns = fontScale >= 1.45 || width < 320 ? 2 : 3;
   const tileWidth = (width - 36 - (columns - 1) * 8) / columns;
@@ -58,7 +62,7 @@ export default function AchievementCollectionScreen() {
                 style={({ pressed }) => [s.chip, { backgroundColor: active ? C.primaryDim : pressed ? C.cardAlt : C.card,
                   borderColor: active ? C.primary : C.border }]}>
                 <Text style={[s.chipText, { color: active ? C.primary : C.textMuted }]}>
-                  {item === 'all' ? 'All' : ACHIEVEMENT_SYSTEM_CATEGORY_LABELS[item]}
+                  {item === 'all' ? 'All' : item === 'elevation' ? 'Elevation' : ACHIEVEMENT_SYSTEM_CATEGORY_LABELS[item]}
                 </Text>
               </Pressable>
             );

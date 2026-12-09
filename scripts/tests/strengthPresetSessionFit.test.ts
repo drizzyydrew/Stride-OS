@@ -47,6 +47,7 @@ function harness() {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx },
     'react-native': { Alert: { alert: (...args: any[]) => alerts.push({ title: args[0], message: args[1], buttons: args[2] ?? [] }) },
       ScrollView: 'ScrollView', Text: 'Text', TouchableOpacity: 'TouchableOpacity', View: 'View', StyleSheet: { create: (value: any) => value } },
+    '../../../../src/components/ui/ChoiceDisclosure': { __esModule: true, default: 'ChoiceDisclosure' },
     '@expo/ui': { Host: 'Host', Picker },
     'expo-router': { useLocalSearchParams: () => ({ id }), useRouter: () => ({ push: (value: any) => routes.push(['push', value]),
       replace: (value: any) => routes.push(['replace', value]), back: () => routes.push(['back']) }) },
@@ -94,7 +95,9 @@ function harness() {
   const button = (label: string, alert = alerts.at(-1)) => { const found = alert?.buttons.find((item: any) => item.text === label);
     assert.ok(found, `${alert?.title}: ${label}`); return found; };
   const chooseSets = (value: number) => { const picker = elements(render()).find(element => element.type?.name === 'MainSetPicker'); assert.ok(picker);
-    const ui = picker.type(picker.props), menu = elements(ui).find(element => element.props.appearance === 'menu'); assert.ok(menu); menu.props.onValueChange(value); render(); };
+    const control = elements(picker.type(picker.props)).find(element => element.type === 'ChoiceDisclosure'); assert.ok(control);
+    assert.deepEqual(Array.from(control.props.options, (option: { value: number }) => option.value), [3, 4, 5]);
+    control.props.onChange(value); render(); };
   return { render, pressStart, button, chooseSets, alerts, routes, starts, native, active, athlete, onboarding,
     retire: () => { current = false; }, switchOwner: () => { owner = 'different-owner'; generation++; current = true; },
     hydrate: (value: boolean) => { hydrated = value; }, conflict: (value: any) => { conflict = value; },

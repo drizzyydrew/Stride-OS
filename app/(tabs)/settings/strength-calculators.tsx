@@ -5,10 +5,12 @@ import { Ionicons } from '@expo/vector-icons';
 import SafeAreaView from '../../../src/components/layout/PageSafeAreaView';
 import ScreenHeader from '../../../src/components/layout/ScreenHeader';
 import { useFixedBackAction } from '../../../src/components/layout/NavigationEscape';
-import { Button, Host, Picker, TextInput, useNativeState } from '@expo/ui';
+import { Button, Host, TextInput, useNativeState } from '@expo/ui';
 import { useColors } from '../../../src/theme/useColors';
 import { useThemeMode } from '../../../src/store/themeStore';
 import { useSettingsStore } from '../../../src/store/settingsStore';
+import ChoiceDisclosure from '../../../src/components/ui/ChoiceDisclosure';
+import PickerWheel from '../../../src/components/ui/PickerWheel';
 import { LAYOUT } from '../../../src/constants/layout';
 import {
   estimateOneRepMax, estimateRepMaxWeight, estimateRepetitions, parseStrengthCalculatorNumber, percentageLoads,
@@ -48,40 +50,14 @@ const CONVENTIONS = [
   { value: 'machine', label: 'Machine: displayed load' }, { value: 'other', label: 'Other external load' },
 ];
 
-function Choice({ label, value, options, onChange }: {
-  label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void;
-}) {
-  const C = useColors(), theme = useThemeMode();
-  return <View style={{ gap: 4, minWidth: 0 }}>
-    <Text style={{ color: C.text, fontWeight: '600', fontSize: 14 }}>{label}</Text>
-    <Host matchContents={{ vertical: true }} colorScheme={theme} seedColor={C.primary} style={{ width: '100%', minHeight: 44 }}>
-      {process.env.EXPO_OS === 'ios'
-        ? <IOSChoice label={label} value={value} options={options} onChange={onChange} />
-        : <Picker selectedValue={value} onValueChange={onChange} appearance="menu">
-          {options.map(option => <Picker.Item key={option.value} {...option} />)}
-        </Picker>}
-    </Host>
-  </View>;
-}
+const REP_VALUES = Array.from({ length: 15 }, (_, index) => index + 1);
 
-// Explicit native label avoids the universal iOS menu's unlabeled appearance.
-function IOSChoice({ label, value, options, onChange }: {
-  label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void;
-}) {
-  if (process.env.EXPO_OS !== 'ios') return null;
-  const { Picker: IOSPicker, Text: IOSText } = require('@expo/ui/swift-ui') as typeof import('@expo/ui/swift-ui');
-  const { pickerStyle, accessibilityLabel, frame, tag } = require('@expo/ui/swift-ui/modifiers') as typeof import('@expo/ui/swift-ui/modifiers');
-  return <IOSPicker label={label} selection={value} onSelectionChange={onChange}
-    modifiers={[pickerStyle('menu'), accessibilityLabel(label), frame({ minHeight: 44 })]}>
-    {options.map(option => <IOSText key={option.value} modifiers={[tag(option.value)]}>{option.label}</IOSText>)}
-  </IOSPicker>;
-}
-
-function NumberField({ label, value, onChange, whole = false }: {
-  label: string; value: string; onChange: (value: string) => void; whole?: boolean;
+function NumberField({ label, value, onChange, whole = false, wheel }: {
+  label: string; value: string; onChange: (value: string) => void; whole?: boolean; wheel?: readonly number[];
 }) {
   const C = useColors(), theme = useThemeMode(), text = useNativeState(value);
   const { fontScale } = useWindowDimensions();
+  const [showWheel, setShowWheel] = useState(false);
   useEffect(() => { if (text.value !== value) text.value = value; }, [text, value]);
   return <View style={{ gap: 6, minWidth: 0 }}>
     <Text style={{ color: C.text, fontWeight: '600', fontSize: 14 }}>{label}</Text>
@@ -94,6 +70,14 @@ function NumberField({ label, value, onChange, whole = false }: {
         cursorColor={C.primary} textStyle={{ color: C.text, fontSize: 16 * fontScale }}
         style={{ padding: 12, borderRadius: 10, backgroundColor: C.cardAlt, borderWidth: 1, borderColor: C.border }} />
     </Host>
+    {wheel ? <>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Choose ${label.toLowerCase()} on picker wheel`}
+        onPress={() => { Keyboard.dismiss(); setShowWheel(true); }} style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' }}>
+        <Text style={{ color: C.primary, fontWeight: '600' }}>Choose on wheel</Text>
+      </Pressable>
+      {showWheel ? <PickerWheel visible title={label} values={[...wheel]} selectedValue={Number(value) || wheel[0] || 1}
+        onClose={() => setShowWheel(false)} onConfirm={next => { onChange(String(next)); setShowWheel(false); }} /> : null}
+    </> : null}
   </View>;
 }
 
@@ -108,6 +92,7 @@ export default function StrengthCalculatorsScreen() {
   const selected = TOOLS[tool];
   const [unit, setUnit] = useState<StrengthCalculatorUnit>(settingsUnits === 'imperial' ? 'lb' : 'kg');
   const method = 'sheet_average' as const;
+  const weightWheel = useMemo(() => Array.from({ length: unit === 'kg' ? 400 : 600 }, (_, index) => (index + 1) * (unit === 'kg' ? 1 : 2.5)), [unit]);
   const [convention, setConvention] = useState('barbell');
   const [weight, setWeight] = useState(''), [reps, setReps] = useState(''), [maximum, setMaximum] = useState('');
   const [effort, setEffort] = useState('unadjusted'), [rir, setRir] = useState('');
@@ -167,20 +152,20 @@ export default function StrengthCalculatorsScreen() {
       {selectedTool ? <>
         <Text style={copy}>{selected.description}</Text>
         <View style={card}>
-          <Choice label="Weight unit" value={unit} options={[{ value: 'lb', label: 'Pounds (lb)' }, { value: 'kg', label: 'Kilograms (kg)' }]}
+          <ChoiceDisclosure label="Weight unit" value={unit} options={[{ value: 'lb', label: 'Pounds (lb)' }, { value: 'kg', label: 'Kilograms (kg)' }]}
             onChange={value => { if (value !== unit) { setUnit(value as StrengthCalculatorUnit); setWeight(''); setMaximum(''); setAttempted(false); } }} />
-          <Choice label="Load convention" value={convention} options={CONVENTIONS} onChange={value => {
+          <ChoiceDisclosure label="Load convention" value={convention} options={CONVENTIONS} onChange={value => {
             if (value !== convention) { setConvention(value); setWeight(''); setMaximum(''); setAttempted(false); }
           }} />
           <Text style={copy}>{convention === 'barbell' ? 'Enter bar plus plates together.'
             : convention === 'dumbbell' ? 'Enter the load of one dumbbell. Results remain per hand; do not add both dumbbells together.'
               : convention === 'machine' ? 'Enter the displayed load. Results apply only to the same machine, settings and setup.'
                 : 'Use a repeatable external-load convention for the same exercise and setup.'} These calculators do not support bodyweight, bands, timed holds or carries.</Text>
-          {tool !== 'one_rm' ? <NumberField label={`One-rep max (${unit})`} value={maximum} onChange={setMaximum} /> : null}
-          {tool === 'one_rm' || tool === 'repetitions' ? <NumberField label={tool === 'one_rm' ? `Weight lifted (${unit})` : `Weight to lift (${unit})`} value={weight} onChange={setWeight} /> : null}
-          {tool === 'one_rm' || tool === 'rep_max' ? <NumberField label={tool === 'one_rm' ? 'Reps completed (1–15)' : 'Target reps (1–15)'} value={reps} onChange={setReps} whole /> : null}
+          {tool !== 'one_rm' ? <NumberField label={`One-rep max (${unit})`} value={maximum} onChange={setMaximum} wheel={weightWheel} /> : null}
+          {tool === 'one_rm' || tool === 'repetitions' ? <NumberField label={tool === 'one_rm' ? `Weight lifted (${unit})` : `Weight to lift (${unit})`} value={weight} onChange={setWeight} wheel={weightWheel} /> : null}
+          {tool === 'one_rm' || tool === 'rep_max' ? <NumberField label={tool === 'one_rm' ? 'Reps completed (1–15)' : 'Target reps (1–15)'} value={reps} onChange={setReps} whole wheel={REP_VALUES} /> : null}
           {tool === 'one_rm' ? <>
-            <Choice label="Effort adjustment" value={effort} options={[{ value: 'unadjusted', label: 'Unadjusted' }, { value: 'reported_rir', label: 'Use actual reps in reserve' }]} onChange={setEffort} />
+            <ChoiceDisclosure label="Effort adjustment" value={effort} options={[{ value: 'unadjusted', label: 'Unadjusted' }, { value: 'reported_rir', label: 'Use actual reps in reserve' }]} onChange={setEffort} />
             {effort === 'reported_rir' ? <><NumberField label="Actual reps in reserve (0–4)" value={rir} onChange={setRir} whole />
               <Text style={copy}>How many more controlled reps could you actually have completed? Use your reported effort, not the workout’s target. Unknown effort is not zero RIR.</Text></> : null}
           </> : null}

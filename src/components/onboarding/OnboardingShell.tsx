@@ -1,5 +1,5 @@
 import Button from '../ui/Button';
-import { ReactNode } from 'react';
+import { ReactNode, type Ref } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -19,10 +19,11 @@ import { spacing } from '../../theme/spacing';
 import { FontSize, FontWeight } from '../../theme/tokens';
 import { ONBOARDING_TOTAL_STEPS } from '../../store/onboardingStore';
 import { useFixedBackAction } from '../layout/NavigationEscape';
-import BrandChevrons from '../ui/BrandChevrons';
 
 type Props = {
   displayStep?: number;
+  scrollRef?: Ref<ScrollView>;
+  accessory?: ReactNode;
   quickStart?: boolean;
   step:        number;      // 0 is Welcome. Review and build is the final step.
   title:       string;
@@ -39,6 +40,8 @@ type Props = {
 export default function OnboardingShell({
   step,
   displayStep,
+  scrollRef,
+  accessory,
   quickStart = false,
   title,
   subtitle,
@@ -65,8 +68,8 @@ export default function OnboardingShell({
         {/* ── Top bar ─────────────────────────────────────────────── */}
         <View style={styles.topBar}>
           {onBack && !fixedBack ? (
-            <Pressable onPress={onBack} style={styles.backBtn} hitSlop={12}>
-              <BrandChevrons />
+            <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} style={styles.backBtn} hitSlop={12}>
+              <Text style={styles.backText}>Back</Text>
             </Pressable>
           ) : (
             <View style={styles.backPlaceholder} />
@@ -90,6 +93,7 @@ export default function OnboardingShell({
 
         {/* ── Scrollable content ───────────────────────────────────── */}
         <ScrollView
+          ref={scrollRef}
           style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
@@ -102,6 +106,7 @@ export default function OnboardingShell({
 
         {/* ── Next button ──────────────────────────────────────────── */}
         <View style={styles.footer}>
+          {accessory}
           <Button label={nextLabel} onPress={() => {
             if (step > 0) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
             onNext();

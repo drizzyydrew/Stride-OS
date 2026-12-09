@@ -52,6 +52,7 @@ type SettingsStore = {
   liveActivitiesEnabled: boolean;
   strengthRestTimerEnabled: boolean;
   workoutHapticsEnabled: boolean;
+  dismissedTrialExpiry?: number;
   setStrengthRestTimerEnabled: (enabled: boolean) => void;
   setWorkoutHapticsEnabled: (enabled: boolean) => void;
   autoPauseMode: AutoPauseMode;

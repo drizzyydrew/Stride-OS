@@ -170,8 +170,10 @@ export default function AdaptMyWeekScreen() {
   const choices = useMemo(() => {
     if (!session) return [];
     const requests = isMissedMode(mode) ? missedWorkoutActions(session, reason) : alternativesForSession(session, reason);
-    return requests.map(request => request.action).filter(item => !workoutMode || item !== 'unchanged' && item !== 'removed');
-  }, [mode, reason, session, workoutMode]);
+    const actions = requests.map(request => request.action).filter(item => !workoutMode || item !== 'unchanged' && item !== 'removed');
+    return weekEditor && !isHealthMode(mode) && canMoveScheduledWorkout(session) && !actions.includes('moved')
+      ? [...actions, 'moved' as const] : actions;
+  }, [mode, reason, session, weekEditor, workoutMode]);
   const previewContext = useRef('');
   previewContext.current = JSON.stringify({ weekKey, selectedId, action, reason, selectedMoveDate, availableDays,
     sessions: scheduled.weekSessions });
@@ -186,6 +188,8 @@ export default function AdaptMyWeekScreen() {
   const unchangedSessions = moveReview
     ? scheduled.weekSessions.filter(item => moveReview.preview.unchangedSessionIds.includes(item.scheduledSessionId))
     : [];
+  const alreadyOnMoveDate = unchangedSessions.filter(item => item.date === moveDate && item.activityType !== 'rest');
+  const restOfWeek = unchangedSessions.filter(item => !alreadyOnMoveDate.includes(item));
   const appliedDate = applied?.moveDate;
   const updatedWeek = editWeekMode && appliedDate
     ? [...scheduled.weekSessions].sort((left, right) => left.date.localeCompare(right.date))
@@ -248,7 +252,7 @@ export default function AdaptMyWeekScreen() {
       Alert.alert('Workout cannot be moved', 'Open Calendar to review its current status.');
       return;
     }
-    if (editWeekMode && (!selectedMoveDate || selectedMoveDate === session.date || selectedMoveDate < scheduled.todayYMD)) return;
+    if (action === 'moved' && (!selectedMoveDate || selectedMoveDate === session.date || selectedMoveDate < scheduled.todayYMD)) return;
     const lease = captureOwnerLease();
     const athlete = useProfileStore.getState().activeAthleteId;
     const context = previewContext.current;
@@ -274,10 +278,8 @@ export default function AdaptMyWeekScreen() {
       const lockedDates = Array.from({ length: 7 }, (_, index) => addCalendarDays(weekPlan.weekStartDate, index))
         .filter(date => !availableDays.includes(dayLabels[date.getDay()]))
         .map(toYMD);
-      const nextDay = new Date(`${session.date}T12:00:00`);
-      nextDay.setDate(nextDay.getDate() + 1);
-      const moveToDate = action === 'moved' && (selectedMoveDate ?? toYMD(nextDay)) <= planEndDate
-        ? selectedMoveDate ?? toYMD(nextDay)
+      const moveToDate = action === 'moved' && selectedMoveDate && selectedMoveDate <= planEndDate
+        ? selectedMoveDate
         : undefined;
       if (action === 'moved' && !moveToDate) {
         Alert.alert('Same-week move unavailable', 'This session is already at the end of the displayed week. Cross-week moves are not applied automatically.');
@@ -370,10 +372,19 @@ export default function AdaptMyWeekScreen() {
                 <Text style={styles.moveDateValue}>{moveDateLabel(moveReview.date)}</Text>
               </View>
             </View>
-            {unchangedSessions.length > 0 ? (
+            {alreadyOnMoveDate.length > 0 ? (
+              <View style={styles.moveConflicts}>
+                <Text style={styles.moveSectionTitle} accessibilityRole="header">Already on {moveDateLabel(moveReview.date)}</Text>
+                {alreadyOnMoveDate.map(item => (
+                  <Text key={item.scheduledSessionId} style={styles.moveDateLabel}>{item.title}</Text>
+                ))}
+                <Text style={styles.copy}>Moving here adds this workout to the ones already scheduled.</Text>
+              </View>
+            ) : null}
+            {restOfWeek.length > 0 ? (
               <View>
                 <Text style={styles.moveSectionTitle} accessibilityRole="header">What stays in your week</Text>
-                {unchangedSessions.map(item => (
+                {restOfWeek.map(item => (
                   <View key={item.scheduledSessionId} style={styles.moveDateRow}>
                     <Text style={styles.moveDateLabel}>{item.title}</Text>
                     <Text style={styles.moveDay}>{moveDateLabel(item.date)}</Text>
@@ -394,7 +405,7 @@ export default function AdaptMyWeekScreen() {
               <Text style={styles.copy}>This move keeps the workout and its training target the same.</Text>
             )}
             <View style={styles.moveActions}>
-              <Button label="Confirm move" onPress={confirm} disabled={moveReview.preview.conflicts.length > 0} />
+              <Button label={alreadyOnMoveDate.length ? "Move and keep all workouts" : "Confirm move"} onPress={confirm} disabled={moveReview.preview.conflicts.length > 0} />
               <Button label="Choose another date" variant="secondary" onPress={() => setReview(undefined)} />
               {workoutMode ? <Button label="Keep scheduled date" variant="tertiary" onPress={() => router.back()} /> : null}
             </View>
@@ -464,19 +475,23 @@ export default function AdaptMyWeekScreen() {
               <Text style={styles.sectionTitle}>New date</Text>
               <View style={styles.chips}>
                 {Array.from({ length: 7 }, (_, index) => toYMD(addCalendarDays(weekPlan.weekStartDate, index)))
-                  .filter(date => date !== session.date && (!editWeekMode || date >= scheduled.todayYMD))
+                  .filter(date => date !== session.date && date >= scheduled.todayYMD)
                   .sort()
-                  .map(date => (
-                    <Pressable
-                      key={date}
-                      onPress={() => setSelectedMoveDate(date)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: selectedMoveDate === date }}
-                      style={[styles.chip, selectedMoveDate === date && styles.chipActive]}
-                    >
-                      <Text style={[styles.chipText, selectedMoveDate === date && styles.chipTextActive]}>{moveDateLabel(date)}</Text>
-                    </Pressable>
-                  ))}
+                  .map(date => {
+                    const workouts = scheduled.sessionsForDate(date).filter(item => item.activityType !== 'rest').length;
+                    const label = workouts ? moveDateLabel(date) + ' · ' + workouts + (workouts === 1 ? ' workout' : ' workouts') : moveDateLabel(date);
+                    return (
+                      <Pressable
+                        key={date}
+                        onPress={() => setSelectedMoveDate(date)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: selectedMoveDate === date }}
+                        style={[styles.chip, selectedMoveDate === date && styles.chipActive]}
+                      >
+                        <Text style={[styles.chipText, selectedMoveDate === date && styles.chipTextActive]}>{label}</Text>
+                      </Pressable>
+                    );
+                  })}
               </View>
             </View>
           ) : null}
@@ -519,7 +534,7 @@ export default function AdaptMyWeekScreen() {
         {!applied && (weekEditor || session && !workoutResolved && !skipFailed) && (
           <Button label={editWeekMode ? 'Preview move' : 'Preview change'} onPress={() => { void preview(); }}
             busyLabel={previewBusy ? 'Preparing preview…' : undefined} variant={editWeekMode ? 'primary' : 'secondary'}
-            disabled={(workoutMode || editWeekMode) && action === 'moved' && !selectedMoveDate} />
+            disabled={action === 'moved' && !selectedMoveDate} />
         )}
         {workoutMode && !workoutResolved && !applied && session?.date === scheduled.todayYMD && (
           <Button label={filteredFromToday ? 'Hidden from Today' : 'Hide from Today'} variant="tertiary"

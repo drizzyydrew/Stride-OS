@@ -13,7 +13,6 @@ export function validateGoalIntent(value: GoalIntent | undefined): GoalIntent | 
  if (value === undefined) return undefined;
  if (!value || value.version !== 1 || !Array.isArray(value.priorities) || value.priorities.length < 1 || value.priorities.length > 3
   || new Set(value.priorities).size !== value.priorities.length || value.priorities.some(id => !Object.prototype.hasOwnProperty.call(GOAL_PROFILE_LABELS, id))
-  || value.priorities.slice(1).includes('race_prep')
   || value.season !== undefined && !['general', 'off_season', 'in_season'].includes(value.season)
   || value.eventDate !== undefined && !isValidDateOnly(value.eventDate)) throw new Error('Choose one primary goal and up to two different supporting goals, with a valid season and event date.');
  return { version: 1, priorities: [...value.priorities], ...(value.season ? { season: value.season } : {}),

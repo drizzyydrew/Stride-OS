@@ -189,7 +189,7 @@ test('actual Strength tab labels have a noncollapsing native height, accessible 
     StyleSheet: { create: (styles: unknown) => styles }, require: () => ({ jsx, jsxs: jsx }) });
   const chosen: string[] = [];
   const result = nodes(module.exports.render({ segment: 'strength', setSegment: (value: string) => chosen.push(value), C: {} }));
-  for (const label of ['Strength', 'Presets', 'Mobility']) {
+  for (const label of ['Strength', 'Presets']) {
     assert.ok(result.some(node => node.type === 'Text' && node.props.children === label));
     const button = result.find(node => node.type === 'Button' && node.props.accessibilityLabel === label)!;
     assert.equal(button.props.accessibilityRole, 'tab');

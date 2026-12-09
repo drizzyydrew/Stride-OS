@@ -475,6 +475,7 @@ function runWalkIntervalsForSession(session: ReturnType<typeof useScheduledSessi
 
 // ─── Plan Tab ─────────────────────────────────────────────────────────────────
 function PlanTab() {
+  const [planDetailsOpen, setPlanDetailsOpen] = useState(false);
   const C = useColors();
   const router = useRouter();
   const mode = useThemeMode();
@@ -635,18 +636,17 @@ function PlanTab() {
                 </View>
               ))}
             </View>
-            {weekPlan.metadata.focus ? (
-              <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: C.border }}>
-                <Text style={[{ fontSize: 12, color: C.textMuted, lineHeight: 17 }]}>{weekPlan.metadata.focus}</Text>
-                {weekPlan.adaptations.length > 0 && (
-                  <View style={{ marginTop: 8, gap: 4 }}>
-                    {weekPlan.adaptations.map((note, i) => (
-                      <Text key={i} style={[{ fontSize: 11, color: C.textDim, lineHeight: 15 }]}>· {note}</Text>
-                    ))}
-                  </View>
-                )}
-              </View>
-            ) : null}
+            {weekPlan.metadata.focus || weekPlan.adaptations.length ? <>
+              <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: planDetailsOpen }}
+                onPress={() => setPlanDetailsOpen(open => !open)} style={{ minHeight: 44, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <Text style={{ color: C.primary, fontWeight: '600' }}>Plan details</Text>
+                <Ionicons name={planDetailsOpen ? 'chevron-up' : 'chevron-down'} size={14} color={C.primary} />
+              </TouchableOpacity>
+              {planDetailsOpen ? <View style={{ gap: 8 }}>
+                {weekPlan.metadata.focus ? <Text style={{ fontSize: 13, color: C.text, lineHeight: 19 }}>{weekPlan.metadata.focus}</Text> : null}
+                {weekPlan.adaptations.map(note => <Text key={note} style={{ fontSize: 12, color: C.textMuted, lineHeight: 17 }}>{note}</Text>)}
+              </View> : null}
+            </> : null}
           </>
         )}
       </View>

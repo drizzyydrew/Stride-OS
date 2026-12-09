@@ -35,9 +35,10 @@ export default function InjuryScreen() {
 
   return (
     <OnboardingShell
-      step={8}
+      step={8} displayStep={12}
       title="Current injuries"
       subtitle="Tell us about any areas you want to consider when adjusting your training."
+      showSkip onSkip={() => router.push('/onboarding/style')}
       onNext={handleNext}
       onBack={() => router.back()}
     >

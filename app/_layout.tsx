@@ -81,13 +81,8 @@ function AppRootContent() {
   });
 
   useEffect(() => { if (error) console.warn('[fonts]', error); }, [error]);
-  useEffect(() => {
-    if (loaded || error) {
-      SplashScreen.hideAsync();
-      initialize();
-    }
-    return undefined;
-  }, [loaded, error, initialize]);
+  useEffect(() => { void initialize(); }, [initialize]);
+  useEffect(() => { if (loaded || error) void SplashScreen.hideAsync(); }, [loaded, error]);
 
   // Expo Router delivers auth links to auth/callback. That screen owns the
   // exchange and recovery navigation, including cold-launch URL fragments.

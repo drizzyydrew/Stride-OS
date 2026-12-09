@@ -37,6 +37,7 @@ type ActivityStore = {
   /** Caller journals the first End before invoking this; resolves only after durable history readback. */
   addActivityAndPersist: (input: Activity | ActivityDraft, lease: OwnerLease, options?: { isCurrent?: () => boolean; onlyIfMissing?: boolean }) => Promise<string>;
   awaitPersistence: (lease: OwnerLease) => Promise<void>;
+  addHealthRestoreBatch: (drafts: readonly ActivityDraft[], lease: OwnerLease, requireCurrent: () => void) => Promise<Activity[]>;
   refreshHealthDistanceAndPersist: (id: string, evidence: HealthKitDistanceEvidence, lease: OwnerLease,
     options: { isCurrent: () => boolean; workoutInstanceId?: string; link?: HealthDistanceLink }) => Promise<void>;
   updateActivity: (id: string, patch: Partial<Activity>) => void;
@@ -223,6 +224,26 @@ export const useActivityStore = create<ActivityStore>()(
           return id;
         });
       },
+
+      addHealthRestoreBatch: (drafts, lease, requireCurrent) => serializeActivityCommit(async () => {
+        await waitForActivityHistory(lease);
+        requireCurrent();
+        const { activities, deletedActivities } = get();
+        const added: Activity[] = [];
+        for (const draft of drafts) {
+          const activity = normalizeActivity(draft);
+          if (workoutWasDeleted(deletedActivities, 'activity_logs', activity)
+            || activities.some(row => sameRecording(row, activity))
+            || added.some(row => sameRecording(row, activity))) continue;
+          added.push(activity);
+        }
+        if (!added.length) return added;
+        set({ activities: [...activities, ...added] });
+        await flushActivityHistory(lease);
+        requireCurrent();
+        runRecalculation('activity_added', get().activities);
+        return added;
+      }),
 
       awaitPersistence: lease => serializeActivityCommit(async () => {
         await waitForActivityHistory(lease);

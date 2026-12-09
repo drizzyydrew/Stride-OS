@@ -237,35 +237,26 @@ test('closing or unmounting invalidates a confirmation and ignores late save res
   }
 });
 
-test('bulk restore enters the Apple Health request directly and deduplicates a double tap', async () => {
-  const module = { exports: {} as any };
+test('bulk restore card subscribes to the shared job and exposes a resume action', () => {
+  const module = { exports: { default: () => null } };
   let requests = 0;
-  const alerts: unknown[][] = [];
-  let finish!: (result: object) => void;
-  const pending = new Promise<object>(resolve => { finish = resolve; });
   const source = ts.transpileModule(readFileSync('src/components/activity/HealthRestoreCard.tsx', 'utf8'), { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
   } }).outputText;
   const mocks: Record<string, unknown> = {
-    react: { useRef: (value: unknown) => ({ current: value }), useState: (value: unknown) => [value, () => {}] },
+    react: { useEffect: () => {}, useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read() },
     'react-native': { StyleSheet: { create: (styles: unknown) => styles },
-      Alert: { alert: (...args: unknown[]) => alerts.push(args) },
       ActivityIndicator: 'progress', Text: 'text', TouchableOpacity: 'restore-button', View: 'view' },
     '@expo/vector-icons': { Ionicons: 'icon' },
     '../../theme/useColors': { useColors: () => ({}) },
-    '../../lib/localDataOwner': { captureOwnerLease: () => ({}), ownerLeaseIsCurrent: () => true },
-    '../../store/onboardingStore': { useOnboardingStore: { getState: () => ({ updateData() {} }) } },
-    '../../lib/healthActivityRestore': { restoreHealthActivityHistory: () => { requests += 1; return pending; } },
+    '../../lib/healthRestoreJob': { subscribeHealthRestore: () => {}, healthRestoreSnapshot: () => ({ status: 'paused' }),
+      startHealthRestore: () => { requests += 1; } },
   };
   runInNewContext(source, { module, exports: module.exports, require: (id: string) => mocks[id],
     React: { createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }) } });
-  const tree = module.exports.default({});
-  const button = tree.children.find((child: { type?: string }) => child.type === 'restore-button');
-  button.props.onPress();
+  const tree = module.exports.default({}) as unknown as { children: Array<{ type?: string; props: { onPress(): void } }> };
+  const button = tree.children.find(child => child.type === 'restore-button')!;
+  assert.match(JSON.stringify(button), /Resume Apple Health restore/);
   button.props.onPress();
   assert.equal(requests, 1);
-  assert.deepEqual(alerts, []);
-  finish({ restored: 0, withRoutes: 0, deletedCount: 0, sampleCount: 0 });
-  await settle();
-  assert.equal(alerts[0]?.[0], 'No readable workouts returned');
 });

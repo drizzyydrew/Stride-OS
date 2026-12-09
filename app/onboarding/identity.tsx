@@ -3,6 +3,7 @@ import { StyleSheet, Text, TextInput } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useAuthStore } from '../../src/store/authStore';
 import OnboardingShell from '../../src/components/onboarding/OnboardingShell';
+import ChoiceDisclosure from '../../src/components/ui/ChoiceDisclosure';
 import ProfileIdentityFields from '../../src/components/profile/profile-identity-fields';
 import { useOnboardingStore } from '../../src/store/onboardingStore';
 import { onboardingIdentityDraft } from '../../src/utils/onboardingIdentity';
@@ -34,7 +35,7 @@ export default function IdentityScreen() {
     busy.current = true; setSaving(true);
     try {
       await updateData({ ...result.patch, identityConfigured: true });
-      if (canEdit()) router.push({ pathname: '/onboarding/discovery', params: { entry } } as never);
+      if (canEdit()) router.push({ pathname: entry === 'track' ? '/onboarding/discovery' : '/onboarding/physiology', params: { entry } } as never);
     } catch {
       setError('Your profile details could not be saved. Keep this screen open and retry.');
     } finally { busy.current = false; setSaving(false); }
@@ -46,10 +47,13 @@ export default function IdentityScreen() {
       setError('Your profile details could not be saved. Use Continue to retry.');
     });
   }
-  return <OnboardingShell step={1} quickStart={entry === 'track'} title="What should we call you?"
+  return <OnboardingShell step={1} quickStart={entry === 'track'} title="Tell us about yourself"
     subtitle="These details are optional. Choose whether your name, username, both or neither appear in the app."
     onBack={() => router.back()} onNext={() => { void next(); }} nextEnabled={!saving} nextLabel={saving ? 'Saving…' : 'Continue'}>
     <ProfileIdentityFields draft={draft} onChange={change} disabled={saving} />
+    <ChoiceDisclosure label="How would you describe your gender? · Optional" value={data.discoveryGender}
+      options={['Male', 'Female', 'Non-binary', 'Another identity', 'Prefer not to say'].map(value => ({ value, label: value }))}
+      onChange={discoveryGender => { if (canEdit()) updateData({ discoveryGender, sex: discoveryGender === 'Male' ? 'male' : discoveryGender === 'Female' ? 'female' : discoveryGender === 'Non-binary' ? 'non_binary' : 'prefer_not_to_say' }); }} />
     {email ? <Text style={{ color: C.textMuted }}>Account email · {email}</Text> : null}
     <Text style={{ color: C.textMuted }}>Phone number · Optional</Text>
     <TextInput accessibilityLabel="Phone number, optional" value={data.phoneNumber ?? ''} onChangeText={phoneNumber => {

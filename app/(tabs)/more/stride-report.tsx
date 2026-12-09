@@ -14,7 +14,7 @@ import ShareCardDataFocus from '../../../src/components/report/ShareCardDataFocu
 import ShareCardShoeReport from '../../../src/components/report/ShareCardShoeReport';
 import { LAYOUT } from '../../../src/constants/layout';
 import { shareCardUnavailableReason, shareReportCard } from '../../../src/lib/shareCard';
-import { useActivityStore } from '../../../src/store/activityStore';
+import { useAchievementEvidence } from '../../../src/hooks/useAchievementEvidence';
 import { useGearStore } from '../../../src/store/gearStore';
 import { useSettingsStore, type UnitSystem } from '../../../src/store/settingsStore';
 import { useColors } from '../../../src/theme/useColors';
@@ -86,7 +86,7 @@ export default function StrideReportScreen() {
   const [period, setPeriod] = useState<StrideReportPeriod>('weekly');
   const [variant, setVariant] = useState<StrideReportShareVariant>('clean_summary');
   const [shareMessage, setShareMessage] = useState<string | null>(shareCardUnavailableReason());
-  const activities = useActivityStore(state => state.activities);
+  const { allActivities: activities, eligibleSince } = useAchievementEvidence();
   const shoes = useGearStore(state => state.shoes);
   const units = useSettingsStore(state => state.units);
   const cardRef = useRef<View>(null);
@@ -95,10 +95,11 @@ export default function StrideReportScreen() {
     () => buildStrideReport({
       period,
       activities,
+      achievementEligibleSince: eligibleSince ?? null,
       shoes,
       upcomingFocus: 'Keep the next run controlled and consistent.',
     }),
-    [activities, period, shoes],
+    [activities, eligibleSince, period, shoes],
   );
   const sharePayload = useMemo(() => buildStrideReportSharePayload(report, variant, units), [report, units, variant]);
   const displayHighlights = useMemo(() => strideReportHighlightsForUnits(report, units), [report, units]);

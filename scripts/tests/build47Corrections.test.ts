@@ -115,7 +115,7 @@ test('Build 47 shared date component is used for editable calendar dates and man
   const manual = read('app/(tabs)/activity/manual.tsx');
   const settings = read('app/(tabs)/settings/details.tsx');
   const plans = read('app/(tabs)/activity/plans.tsx');
-  const onboarding = read('app/onboarding/goal.tsx');
+  const onboarding = read('app/onboarding/goal-details.tsx');
   const calibration = read('app/(tabs)/profile/calibration.tsx');
   const logModal = read('src/components/shared/LogWorkoutModal.tsx');
 

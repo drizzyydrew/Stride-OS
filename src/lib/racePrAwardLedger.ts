@@ -2,6 +2,9 @@ import type { OwnerLease } from './localDataOwner';
 import { ownerLeaseIsCurrent } from './localDataOwner';
 import { getAppStorage } from '../store/persistStorage';
 import { useAchievementStore, type AwardedAchievement } from '../store/achievementStore';
+import { useAuthStore } from '../store/authStore';
+import { useActivityStore } from '../store/activityStore';
+import { achievementStartTime, eligibleAchievementRacePrs } from '../utils/achievementEligibility';
 import { useProfileStore } from '../store/profileStore';
 import type { RacePR } from '../types/athlete';
 import { decodeRacePrLedger, nextRacePrLedger, RACE_PR_BADGE_IDS } from '../utils/racePrAwards';
@@ -28,7 +31,16 @@ export function reconcileRacePrAwards(lease: OwnerLease, records: readonly RaceP
     const raw = await storage.getItem(key);
     if (!current()) return;
     const previous = decodeRacePrLedger(raw, lease.ownerUserId);
-    const next = nextRacePrLedger(previous, records, lease.ownerUserId, now, sessionStartedAt);
+    const activities = useActivityStore.getState().activities;
+    const since = achievementStartTime(useAuthStore.getState().user?.created_at,
+      useAchievementStore.getState().eligibleSince, activities, now);
+    if (since === undefined) return;
+    const eligibleRecords = eligibleAchievementRacePrs(records, since, activities);
+    const eligibleDistances = new Set(eligibleRecords.map(record => record.distanceKey));
+    const excluded = new Set(records.filter(record => !eligibleDistances.has(record.distanceKey)).map(record => record.distanceKey));
+    const cleanPrevious = previous && { ...previous,
+      earnedDistances: previous.earnedDistances.filter(distance => !excluded.has(distance)) };
+    const next = nextRacePrLedger(cleanPrevious, eligibleRecords, lease.ownerUserId, now, sessionStartedAt);
     const encoded = JSON.stringify(next.ledger);
     if (raw !== encoded) {
       await storage.setItem(key, encoded);

@@ -35,10 +35,11 @@ export function TrailAuthCover({ signIn, signUp }: { signIn: () => void; signUp:
           <Text style={styles.tag}>Deschutes River Trail · Bend, OR</Text>
         </Pressable>
         {!reduced && <Pressable accessibilityRole="button" accessibilityLabel={paused ? 'Play scene' : 'Pause scene'} style={styles.motion} onPress={() => setPaused(value => !value)}>
-          <Ionicons name={paused ? 'play' : 'pause'} size={20} color="#faf2e7" />
+          <Ionicons name={paused ? 'play' : 'pause'} size={20} color="#171611" />
         </Pressable>}
       </View>
       <View style={styles.words}>
+        <View style={styles.headlineTint}>
         <View style={styles.brand}>
           <Svg viewBox="0 0 35 23" width={33} height={22} accessible={false}>
             {['#8b927c', '#dcc0a7', '#5e7e92'].map((color, i) => <Path key={color} d={`M${3 + 10.8 * i} 4 l7.5 7.5 -7.5 7.5`} fill="none" stroke={color} strokeWidth={4.4} strokeLinecap="round" strokeLinejoin="round" />)}
@@ -47,6 +48,7 @@ export function TrailAuthCover({ signIn, signUp }: { signIn: () => void; signUp:
         </View>
         <Text accessibilityRole="header" style={styles.title}>Find Your Stride.</Text>
         <Text style={styles.subtitle}>A personalized training program that adapts to your lifestyle.</Text>
+        </View>
         <Button label="Create account" onPress={signUp} />
         <Pressable accessibilityRole="button" onPress={signIn}
           style={({ pressed }) => [styles.signIn, pressed && styles.signInPressed]}>
@@ -58,25 +60,21 @@ export function TrailAuthCover({ signIn, signUp }: { signIn: () => void; signUp:
   );
 }
 
-const legibleOnPhoto = {
-  textShadowColor: '#0d0d0bea',
-  textShadowOffset: { width: 0, height: 1 },
-  textShadowRadius: 5,
-};
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#171611', overflow: 'hidden', paddingHorizontal: 20, justifyContent: 'space-between' },
   photo: { width: '100%', height: '100%' },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 9 },
   credit: { minHeight: 44, justifyContent: 'center', flexShrink: 1 },
-  tag: { color: '#faf2e7', fontSize: 12, fontWeight: '700', ...legibleOnPhoto },
-  motion: { height: 44, width: 44, borderRadius: 22, borderWidth: 1, borderColor: '#f1ece2', alignItems: 'center', justifyContent: 'center' },
+  tag: { alignSelf: 'flex-start', color: '#171611', backgroundColor: '#fff9ede6', paddingVertical: 4, paddingHorizontal: 7, borderRadius: 5, fontSize: 12, fontWeight: '700' },
+  motion: { height: 44, width: 44, borderRadius: 22, borderWidth: 1, borderColor: '#171611', backgroundColor: '#fff9ede6', alignItems: 'center', justifyContent: 'center' },
   words: { gap: 10 },
+  headlineTint: { gap: 8, borderRadius: 13, padding: 11, backgroundColor: 'rgba(255,249,237,0.82)', alignSelf: 'flex-start' },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  brandName: { color: '#faf2e7', fontSize: 19, fontWeight: '800', ...legibleOnPhoto },
-  title: { color: '#faf2e7', fontFamily: 'Georgia', fontSize: 49, lineHeight: 51, letterSpacing: -1.8, maxWidth: 260, ...legibleOnPhoto },
-  subtitle: { color: '#faf2e7', fontSize: 16, lineHeight: 23, marginBottom: 5, maxWidth: 328, ...legibleOnPhoto },
-  signIn: { minHeight: 52, borderWidth: 1, borderColor: '#f1ece2', borderRadius: 12, padding: 12, alignItems: 'center', justifyContent: 'center' },
-  signInPressed: { backgroundColor: '#17161166' },
-  signInLabel: { color: '#faf2e7', fontWeight: '700', fontSize: 16, ...legibleOnPhoto },
-  creditLine: { color: '#faf2e7', fontSize: 10, lineHeight: 14, ...legibleOnPhoto },
+  brandName: { color: '#171611', fontSize: 19, fontWeight: '800' },
+  title: { color: '#171611', fontFamily: 'Georgia', fontSize: 49, lineHeight: 51, letterSpacing: -1.8, maxWidth: 260 },
+  subtitle: { color: '#171611', fontSize: 16, lineHeight: 23, marginBottom: 5, maxWidth: 328 },
+  signIn: { minHeight: 52, borderWidth: 1, borderColor: '#171611', backgroundColor: 'rgba(255,249,237,0.82)', borderRadius: 12, padding: 12, alignItems: 'center', justifyContent: 'center' },
+  signInPressed: { backgroundColor: '#eee1cb' },
+  signInLabel: { color: '#171611', fontWeight: '700', fontSize: 16 },
+  creditLine: { color: '#171611', backgroundColor: '#fff9ede6', alignSelf: 'flex-start', borderRadius: 4, padding: 4, fontSize: 11, lineHeight: 15 },
 });

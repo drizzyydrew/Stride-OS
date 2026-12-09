@@ -32,9 +32,11 @@ test('goal intent validates ordered unique priorities and preserves lossy legacy
  assert.deepEqual(validateGoalIntent(value)?.priorities, value.priorities);
  assert.deepEqual(legacySupportingForIntent(value), ['general_strength', 'get_faster']);
  assert.equal(validateGoalIntent(undefined), undefined);
- for (const priorities of [[], ['running', 'running'], ['running', 'hiking', 'power', 'get_faster'], ['running', 'race_prep']]) {
+ for (const priorities of [[], ['running', 'running'], ['running', 'hiking', 'power', 'get_faster']]) {
   assert.throws(() => validateGoalIntent({ version: 1, priorities } as GoalIntent));
  }
+ assert.deepEqual(validateGoalIntent(intent('aerobic_base', { priorities: ['aerobic_base', 'race_prep'], eventDate: '2026-12-01' }))?.priorities,
+   ['aerobic_base', 'race_prep']);
  assert.throws(() => validateGoalIntent(intent('hiking', { eventDate: '2026-99-99' })));
 });
 

@@ -8,7 +8,7 @@ import { usePageSafeAreaInsets } from '../../../src/components/layout/PageSafeAr
 import ListRow from '../../../src/components/ui/ListRow';
 import RunLevelProgress, { currentRunLevel } from '../../../src/achievements/runLevels/RunLevelProgress';
 import { LAYOUT } from '../../../src/constants/layout';
-import { useActivityStore } from '../../../src/store/activityStore';
+import { useAchievementEvidence } from '../../../src/hooks/useAchievementEvidence';
 import { useSettingsStore } from '../../../src/store/settingsStore';
 import { useColors } from '../../../src/theme/useColors';
 import { calculateStrideLevels } from '../../../src/utils/achievements';
@@ -18,7 +18,7 @@ export default function ProfileProgressScreen() {
   const insets = usePageSafeAreaInsets();
   const router = useRouter();
   const withinSettings = usePathname().startsWith('/settings/');
-  const activities = useActivityStore(state => state.activities);
+  const { activities } = useAchievementEvidence();
   const units = useSettingsStore(state => state.units);
   const meters = useMemo(() => calculateStrideLevels(activities)[0]?.cumulativeMeters ?? 0, [activities]);
   const level = currentRunLevel(meters);

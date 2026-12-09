@@ -193,6 +193,10 @@ export type WorkoutEngineInput = {
   programmingVersion?: 1 | 2;
   goalType?: import('./plan').TrainingGoalType;
   runningHistory?: import('./training').CompletedWorkoutRecord[];
+  importedRunActivities?: readonly import('./activity').Activity[];
+  longestRunLastSixMonthsMiles?: number;
+  recentLongRunConfidence?: number;
+  runningDistanceReportedAt?: number;
   referenceDate?: string;
   // Calibration (null = use goalRace fallback paces)
   calibration:           CalibrationOutput | null;

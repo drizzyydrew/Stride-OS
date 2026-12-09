@@ -50,6 +50,14 @@ export type OnboardingData = {
   // Step 3: Experience
   yearsRunning:    number;
   weeklyMileage:   number;
+  longestRunEverMiles?: number;
+  longestRunEverDate?: string;
+  recentLongRunConfidence?: number;
+  weekdayWorkoutMinutes?: number;
+  weekendWorkoutMinutes?: number;
+  workoutMinutesByDay?: Partial<Record<TrainingDay, number>>;
+  longestRunLastSixMonthsMiles?: number;
+  runningDistanceReportedAt?: number;
 
   // Step 4: Race PR (optional)
   hasPR:           boolean;
@@ -92,6 +100,7 @@ export type OnboardingData = {
 
   // Build 33 plan spine — Step 2 (goal.tsx)
   goalType:         TrainingGoalType;
+  goalIntent?: import('../types/goalIntent').GoalIntent;
   secondaryGoalTypes?: TrainingGoalType[];
   raceName:         string;
   raceDistance:     RaceDistance;
@@ -139,7 +148,7 @@ const DEFAULT_DATA: OnboardingData = {
 
 // ─── Store shape ──────────────────────────────────────────────────────────────
 
-export const ONBOARDING_TOTAL_STEPS = 14;  // Welcome, identity, discovery, photo, and training setup
+export const ONBOARDING_TOTAL_STEPS = 16;  // Welcome, identity, discovery, photo, and training setup
 
 type OnboardingStore = {
   onboardingComplete: boolean;

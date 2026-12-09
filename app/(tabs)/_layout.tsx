@@ -4,6 +4,7 @@ import { View, StyleSheet, Text } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import TrialReminder from '../../src/components/subscription/TrialReminder';
 import { useProfileChecklist } from '../../src/components/onboarding/ProfileChecklist';
 import { useColors } from '../../src/theme/useColors';
 import { LAYOUT, TAB_BAR_VISUAL_CONTRACT, VISIBLE_BOTTOM_TABS } from '../../src/constants/layout';
@@ -79,6 +80,8 @@ export default function TabsLayout() {
   }, []);
 
   return (
+    <>
+    <TrialReminder />
     <Tabs
       screenOptions={{
         headerShown: false,
@@ -169,6 +172,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="more/achievement-collection" options={{ href: null }} />
       <Tabs.Screen name="more/achievement-detail" options={{ href: null }} />
     </Tabs>
+    </>
   );
 }
 

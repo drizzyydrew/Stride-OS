@@ -257,8 +257,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
         if (localOwnerAccessAllowed && !localOwnerAccessAllowed(null)) {
           localDataOwner.block('signed-out'); publishAccess(); return;
         }
-        await initializeLocalOwnership();
-        cached = await readCachedSupabaseSession();
+        [, cached] = await Promise.all([initializeLocalOwnership(), readCachedSupabaseSession()]);
         const supabaseState = getSupabaseAvailability();
         if (supabaseState.status !== 'available') {
           localDataOwner.block('signed-out');
