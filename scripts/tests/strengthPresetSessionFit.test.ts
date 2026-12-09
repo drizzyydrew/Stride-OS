@@ -97,7 +97,9 @@ function harness() {
   const chooseSets = (value: number) => { const picker = elements(render()).find(element => element.type?.name === 'MainSetPicker'); assert.ok(picker);
     const control = elements(picker.type(picker.props)).find(element => element.type === 'ChoiceDisclosure'); assert.ok(control);
     assert.deepEqual(Array.from(control.props.options, (option: { value: number }) => option.value), [3, 4, 5]);
-    control.props.onChange(value); render(); };
+    const option = control.props.options.find((choice: { value: number }) => choice.value === value);
+    if (option) control.props.onChange(option.value);
+    render(); };
   return { render, pressStart, button, chooseSets, alerts, routes, starts, native, active, athlete, onboarding,
     retire: () => { current = false; }, switchOwner: () => { owner = 'different-owner'; generation++; current = true; },
     hydrate: (value: boolean) => { hydrated = value; }, conflict: (value: any) => { conflict = value; },
